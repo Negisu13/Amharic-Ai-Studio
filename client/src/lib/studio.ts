@@ -1,0 +1,283 @@
+import { API_BASE } from "./queryClient";
+
+export type Script = { title: string; hook: string; body: string[]; cta: string; altHooks?: string[]; speakers?: ("A" | "B")[] };
+export type Segment = { text: string; start: number; end: number; kind: "hook" | "body" | "cta"; speaker?: "A" | "B" };
+export type CheckItem = { rule: string; ok: boolean; note: string };
+export type Check = {
+  status: "green" | "yellow" | "red"; summary: string; items: CheckItem[];
+  caption: string; hashtags: string[]; thumbnailText: string; replies: string[];
+};
+export type Brand = { name: string; tone: string; audience: string; banned: string; samples?: string };
+export type Style = {
+  fontSize: number; position: "low" | "mid"; lowerName: string; lowerRole: string; accent: string; showHookTitle: boolean;
+  font?: string; textAnim?: "none" | "pop" | "karaoke"; transition?: "fade" | "slide" | "zoom" | "cut";
+};
+export type PlatformPrediction = { platform: string; views: number; viewsLow?: number; viewsHigh?: number; retention: number; score: number; note?: string };
+export type Prediction = { retention: number; hookHold: number; engagement: string; score: number; reasons: string[]; fixes: string[]; altTitles: string[]; bestTime: string; at?: string; views?: number; platforms?: PlatformPrediction[] };
+export type Avatar = { skin: string; hair: string; shirt: string; style: "short" | "long" | "wrap" };
+export type Music = { style: "none" | "calm" | "upbeat" | "news"; volume: number; duck: boolean };
+export type Approval = { approved: boolean; by: string; at: string; note: string; aiLabel: boolean };
+
+export type ProjectData = {
+  niche: string; topic: string; studio: "solo" | "news" | "panel"; seconds: number;
+  script: Script | null; voice: string; audioUrl: string; duration: number;
+  bgUrl: string; presenterUrl: string; segments: Segment[]; style: Style;
+  check: Check | null; checkedText: string; approval: Approval; brand: Brand;
+  // proposal features (all optional for backwards compatibility)
+  language?: "am" | "ti" | "om" | "en";
+  voiceB?: string; presenterBUrl?: string;
+  presenterMode?: "auto" | "real" | "photo" | "avatar" | "wave" | "none";
+  stockA?: string; stockB?: string;          // photorealistic AI presenter ids (see PRESENTERS)
+  desk?: string;                              // studio desk: news | podcast | cultural | office | none
+  lighting?: string;                          // studio lighting preset (see LIGHTING)
+  camera?: boolean;                           // multi-camera cuts (wide / close-up)
+  tickerLabel?: string;                       // news ticker label, default "ሰበር ዜና"
+  // TikTok Mizan
+  category?: string;                          // news | sport | economic | political | tech | social
+  newsSource?: { title: string; titleAm?: string; summary?: string; link: string; source: string; at: string } | null;
+  evidence?: { url: string; note?: string; desc?: string; caution?: string }[]; // photos shown on the studio monitor
+  overlay?: { logo?: boolean; brandText?: string; clock?: boolean; weather?: boolean; ticker?: boolean }; // broadcast branding
+  tickerItems?: string[];                     // extra headlines for the scrolling ticker
+  backdrop?: string;                          // studio backdrop id, "ai" = generated bgUrl, "color" = solid colour
+  bgColor?: string; bgTint?: number;          // backdrop colour / tint strength 0..1
+  platforms?: string[];                       // multi-platform targets
+  posted?: Record<string, { at: string; ref?: string; manual?: boolean }>;
+  avatar?: Avatar; avatarB?: Avatar;
+  bgVideoUrl?: string; kenBurns?: boolean; ownVoice?: boolean;
+  broll?: string[]; logoUrl?: string; music?: Music;
+  prediction?: Prediction | null;
+  variantB?: string; activeVariant?: "A" | "B";
+  schedule?: { at: string; platform: string };
+  consentId?: number | null;
+  review?: { by: string; comment: string; at: string } | null;
+  thumbUrl?: string; template?: string;
+};
+export const LANGUAGES = [
+  { id: "am", label: "አማርኛ" }, { id: "ti", label: "ትግርኛ" }, { id: "om", label: "Afaan Oromoo" }, { id: "en", label: "English" },
+];
+export const FONTS = [
+  { id: "Noto Sans Ethiopic", label: "Noto Sans Ethiopic (ዘመናዊ)" },
+  { id: "Noto Serif Ethiopic", label: "Noto Serif Ethiopic (ባህላዊ)" },
+  { id: "Abyssinica SIL", label: "Abyssinica SIL (የመጽሐፍ)" },
+  { id: "Menbere", label: "Menbere (ቀላል)" },
+];
+export const defaultAvatar: Avatar = { skin: "#8d5a3b", hair: "#1b1410", shirt: "#1F5C4A", style: "short" };
+export const defaultAvatarB: Avatar = { skin: "#6e4429", hair: "#120c08", shirt: "#7a2f2a", style: "wrap" };
+
+export type StockPresenter = { id: string; url: string; gender: "m" | "f"; label: string };
+export const PRESENTERS: StockPresenter[] = [
+  { id: "f1", url: "./presenters/f1.jpg", gender: "f", label: "ሴት · የዜና አቅራቢ · ዘመናዊ" },
+  { id: "f2", url: "./presenters/f2.jpg", gender: "f", label: "ሴት · ፖድካስት · ባህላዊ ጥለት" },
+  { id: "f3", url: "./presenters/f3.jpg", gender: "f", label: "ሴት · ባለሙያ · ዘመናዊ" },
+  { id: "f4", url: "./presenters/f4.jpg", gender: "f", label: "ሴት · ወጣት · የሀበሻ ቀሚስ" },
+  { id: "f5", url: "./presenters/f5.jpg", gender: "f", label: "ሴት · ጎልማሳ (50ዎቹ) · ዘመናዊ" },
+  { id: "m1", url: "./presenters/m1.jpg", gender: "m", label: "ወንድ · የዜና አቅራቢ · ሱፍ" },
+  { id: "m2", url: "./presenters/m2.jpg", gender: "m", label: "ወንድ · ፖድካስት · ካዡዋል" },
+  { id: "m3", url: "./presenters/m3.jpg", gender: "m", label: "ወንድ · ተንታኝ · ጎልማሳ" },
+  { id: "m4", url: "./presenters/m4.jpg", gender: "m", label: "ወንድ · ወጣት · ዘመናዊ ካዡዋል" },
+  { id: "m5", url: "./presenters/m5.jpg", gender: "m", label: "ወንድ · አዛውንት · ባህላዊ ጋቢ" },
+];
+export const stockUrl = (id?: string) => PRESENTERS.find((p) => p.id === id)?.url || "";
+export const isStock = (url?: string) => !!url && url.includes("presenters/");
+export type Backdrop = { id: string; url: string; label: string; swatch: string };
+export const BACKDROPS: Backdrop[] = [
+  { id: "talk-green", url: "./backdrops/talk-green.jpg", label: "ኤመራልድ ቶክ-ሾው", swatch: "#14513f" },
+  { id: "news-blue", url: "./backdrops/news-blue.jpg", label: "ሰማያዊ የዜና ስቱዲዮ", swatch: "#1b4f9c" },
+  { id: "podcast-warm", url: "./backdrops/podcast-warm.jpg", label: "ሞቃት ፖድካስት", swatch: "#8a5a2b" },
+  { id: "neon-purple", url: "./backdrops/neon-purple.jpg", label: "ኒዮን ቴክ", swatch: "#6b2fa3" },
+  { id: "gold-luxury", url: "./backdrops/gold-luxury.jpg", label: "ወርቃማ ፕሪሚየም", swatch: "#a5812e" },
+  { id: "bright-white", url: "./backdrops/bright-white.jpg", label: "ብሩህ ነጭ", swatch: "#dfe7e6" },
+  { id: "cultural", url: "./backdrops/cultural.jpg", label: "ባህላዊ የኢትዮጵያ ስቱዲዮ", swatch: "#9a5b26" },
+  { id: "office", url: "./backdrops/office.jpg", label: "ሚኒማሊስት ቢሮ", swatch: "#c9ccd0" },
+];
+export const BG_COLORS = ["#0f3d30", "#123a6b", "#5b1f1f", "#3d1f5b", "#6b4a12", "#111111", "#e8ece9", "#b3261e"];
+export const defaultBackdrop = (studio: string) => (studio === "news" ? "news-blue" : studio === "panel" ? "talk-green" : "");
+export const backdropUrl = (d: { backdrop?: string; bgUrl: string; studio: string }) => {
+  const id = d.backdrop ?? defaultBackdrop(d.studio);
+  if (!id || id === "ai") return d.bgUrl;
+  if (id === "color") return "";
+  return BACKDROPS.find((b) => b.id === id)?.url || d.bgUrl;
+};
+export const DESKS = [
+  { id: "news", label: "የዜና ጠረጴዛ" },
+  { id: "podcast", label: "የፖድካስት ጠረጴዛ" },
+  { id: "cultural", label: "ባህላዊ ጠረጴዛ" },
+  { id: "office", label: "የቢሮ ጠረጴዛ" },
+  { id: "none", label: "ጠረጴዛ የለም" },
+];
+export const deskOf = (d: { desk?: string; studio: string; backdrop?: string }) =>
+  d.desk || (d.backdrop === "cultural" ? "cultural" : d.backdrop === "office" ? "office" : d.studio === "panel" ? "podcast" : d.studio === "news" ? "news" : "office");
+export const MIZAN_CATEGORIES = [
+  { id: "news", label: "ዜና", en: "News", color: "#b3261e" },
+  { id: "sport", label: "ስፖርት", en: "Sport", color: "#1f8a4c" },
+  { id: "economic", label: "ኢኮኖሚ", en: "Economic", color: "#a5812e" },
+  { id: "political", label: "ፖለቲካ", en: "Political", color: "#1b4f9c" },
+  { id: "tech", label: "ቴክኖሎጂ", en: "Tech", color: "#6b2fa3" },
+  { id: "social", label: "ማህበራዊ", en: "Social", color: "#c2185b" },
+];
+export const catOf = (id?: string) => MIZAN_CATEGORIES.find((c) => c.id === id);
+/** Broadcast overlay defaults: on for news and panel shows. */
+export const overlayOf = (d: { overlay?: ProjectData["overlay"]; studio: string }) => {
+  const on = d.studio !== "solo";
+  return { logo: d.overlay?.logo ?? true, brandText: d.overlay?.brandText ?? "TikTok Mizan", clock: d.overlay?.clock ?? on, weather: d.overlay?.weather ?? d.studio === "news", ticker: d.overlay?.ticker ?? d.studio === "news" };
+};
+export const ALL_PLATFORMS = ["TikTok", "YouTube Shorts", "Instagram Reels", "Facebook Reels"];
+export const platformsOf = (d: { platforms?: string[] }) => (d.platforms && d.platforms.length ? d.platforms : ALL_PLATFORMS);
+
+export const defaultBrand: Brand = { name: "", tone: "ተግባቢና ቀላል", audience: "ኢትዮጵያውያን ወጣቶች", banned: "" };
+
+export const emptyProject = (): ProjectData => ({
+  niche: "", topic: "", studio: "solo", seconds: 45, script: null, voice: "kore", audioUrl: "", duration: 0,
+  bgUrl: "", presenterUrl: "", segments: [],
+  style: { fontSize: 46, position: "low", lowerName: "", lowerRole: "", accent: "#E0B53A", showHookTitle: true },
+  check: null, checkedText: "", approval: { approved: false, by: "", at: "", note: "", aiLabel: true },
+  brand: { ...defaultBrand },
+});
+
+export const media = (u: string) => (u && u.startsWith("/api/") ? `${API_BASE}${u}` : u);
+/** Canvas-safe URL: bundled stock assets are loaded via the API (CORS) so recording works on the deployed site. */
+export const canvasUrl = (u: string) => {
+  const m = u && u.match(/^\.?\/?(presenters|backdrops|studio)\/([\w.-]+)$/);
+  return m ? `${API_BASE}/api/assets/${m[1]}/${m[2]}` : media(u);
+};
+
+export function scriptText(s: Script | null) {
+  if (!s) return "";
+  return [s.hook, ...s.body, s.cta].filter(Boolean).join(" ");
+}
+
+/** Distribute segment times proportional to character length across the audio duration. */
+export function buildSegments(s: Script, duration: number): Segment[] {
+  const parts = scriptParts(s);
+  const total = parts.reduce((a, p) => a + p.text.length, 0) || 1;
+  const d = duration > 0 ? duration : Math.max(10, total / 9);
+  let t = 0;
+  return parts.map((p) => {
+    const len = (p.text.length / total) * d;
+    const seg: Segment = { text: p.text, kind: p.kind, start: +t.toFixed(2), end: +(t + len).toFixed(2), ...(p.speaker ? { speaker: p.speaker } : {}) };
+    t += len;
+    return seg;
+  });
+}
+
+/** Transparent rule-based hook score (Phase 1 heuristic, not an ML prediction). */
+export function scoreHook(hook: string, seconds: number, hasSubs: boolean) {
+  const reasons: { ok: boolean; text: string }[] = [];
+  const words = hook.trim().split(/\s+/).filter(Boolean).length;
+  let score = 40;
+  if (words > 0 && words <= 9) { score += 15; reasons.push({ ok: true, text: `Hook አጭር ነው (${words} ቃላት)` }); }
+  else reasons.push({ ok: false, text: `Hook ረጅም ነው (${words} ቃላት) — ከ9 ቃላት በታች አሳጥር` });
+  if (/[?？፧]/.test(hook)) { score += 12; reasons.push({ ok: true, text: "በጥያቄ ይጀምራል" }); }
+  else reasons.push({ ok: false, text: "ጥያቄ ወይም ድፍረት ያለው አረፍተ ነገር ጨምር" });
+  if (/[0-9፩-፼]|!/.test(hook)) { score += 8; reasons.push({ ok: true, text: "ቁጥር ወይም ጠንካራ አጽንኦት አለው" }); }
+  if (/(እናንተ|አንተ|አንቺ|ታውቃላችሁ|ታውቃለህ|ታውቂያለሽ|ልንገራችሁ|ስንት)/.test(hook)) { score += 10; reasons.push({ ok: true, text: "ተመልካቹን በቀጥታ ያናግራል" }); }
+  if (seconds <= 60) { score += 8; reasons.push({ ok: true, text: `ርዝመቱ ለShort ተስማሚ ነው (${seconds} ሰ.)` }); }
+  else reasons.push({ ok: false, text: "ከ60 ሰከንድ በላይ — ለTikTok መቆያ ሊቀንስ ይችላል" });
+  if (hasSubs) { score += 7; reasons.push({ ok: true, text: "የአማርኛ ንዑስ-ርዕስ አለው" }); }
+  return { score: Math.min(100, score), reasons };
+}
+
+export async function postJSON<T = any>(url: string, body: any): Promise<T> {
+  const r = await fetch(`${API_BASE}${url}`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(body) });
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { msg = (await r.json()).message; } catch {}
+    throw new Error(msg);
+  }
+  return r.json();
+}
+
+export const VOICES = [
+  { id: "kore", label: "ኮሬ — ሴት፣ ጠንካራ" },
+  { id: "aoede", label: "አዮዴ — ሴት፣ ለስላሳ" },
+  { id: "leda", label: "ሌዳ — ሴት፣ ወጣት" },
+  { id: "charon", label: "ካሮን — ወንድ፣ የዜና ቃና" },
+  { id: "puck", label: "ፑክ — ወንድ፣ ደስተኛ" },
+  { id: "fenrir", label: "ፌንሪር — ወንድ፣ ጉልበት ያለው" },
+];
+
+
+/** Repairs projects saved with bad numbers (e.g. Infinity audio duration stored as null). */
+export function sanitizeProject<T extends { duration: any; segments: any[]; script: any }>(d: T): T {
+  const dur = Number(d.duration);
+  const duration = Number.isFinite(dur) && dur > 0 ? dur : 0;
+  const segs = Array.isArray(d.segments) ? d.segments : [];
+  const broken = segs.some((g) => !Number.isFinite(Number(g?.start)) || !Number.isFinite(Number(g?.end)) || g?.start === null || g?.end === null);
+  const segments = broken && d.script ? buildSegments(d.script, duration) : segs;
+  return { ...d, duration, segments };
+}
+
+/** Ordered script lines with kind and (for panel) speaker. */
+export function scriptParts(s: Script): { text: string; kind: Segment["kind"]; speaker?: "A" | "B" }[] {
+  const raw = [
+    { text: s.hook, kind: "hook" as const }, ...s.body.map((t) => ({ text: t, kind: "body" as const })), { text: s.cta, kind: "cta" as const },
+  ];
+  const sp = s.speakers && s.speakers.length ? s.speakers : undefined;
+  return raw.map((p, i) => ({ ...p, ...(sp ? { speaker: (sp[i] === "B" ? "B" : "A") as "A" | "B" } : {}) })).filter((p) => p.text && p.text.trim());
+}
+/** Segments from exact per-line timings (panel per-line TTS). */
+export function segmentsFromTimings(s: Script, timings: { start: number; end: number }[]): Segment[] {
+  return scriptParts(s).map((p, i) => ({ text: p.text, kind: p.kind, start: timings[i]?.start ?? 0, end: timings[i]?.end ?? 0, ...(p.speaker ? { speaker: p.speaker } : {}) }));
+}
+/** Session token kept in memory only (sandbox blocks storage APIs). */
+let TOKEN = "";
+export const setToken = (t: string) => { TOKEN = t; };
+export const authHeaders = (): Record<string, string> => (TOKEN ? { "x-studio-token": TOKEN } : {});
+export async function api<T = any>(method: string, url: string, body?: any): Promise<T> {
+  const r = await fetch(`${API_BASE}${url}`, { method, headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...authHeaders() }, body: body !== undefined ? JSON.stringify(body) : undefined });
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).message; } catch {} throw new Error(m); }
+  return r.json();
+}
+/** Simple ridge regression (closed form) for the personal performance model. */
+export function ridgeFit(X: number[][], y: number[], lambda = 1) {
+  const n = X[0]?.length || 0;
+  const A = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => X.reduce((a, r) => a + r[i] * r[j], 0) + (i === j && i > 0 ? lambda : 0)));
+  const b = Array.from({ length: n }, (_, i) => X.reduce((a, r, k) => a + r[i] * y[k], 0));
+  // Gaussian elimination
+  for (let i = 0; i < n; i++) {
+    let p = i; for (let k = i + 1; k < n; k++) if (Math.abs(A[k][i]) > Math.abs(A[p][i])) p = k;
+    [A[i], A[p]] = [A[p], A[i]]; [b[i], b[p]] = [b[p], b[i]];
+    const d = A[i][i] || 1e-9;
+    for (let k = i + 1; k < n; k++) { const f = A[k][i] / d; for (let j = i; j < n; j++) A[k][j] -= f * A[i][j]; b[k] -= f * b[i]; }
+  }
+  const w = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let j = i + 1; j < n; j++) s -= A[i][j] * w[j]; w[i] = s / (A[i][i] || 1e-9); }
+  return w;
+}
+
+export type Metric = { id: number; project_id: number | null; title: string; variant: string; platform: string; posted_at: string; views: number | null; retention: number | null; likes: number | null; shares: number | null; comments: number | null; features: string; created_at: string };
+export type Me = { id: number; name: string; role: "creator" | "reviewer" | "approver" | "admin" } | null;
+export const ROLES: Record<string, string> = { creator: "ፈጣሪ (Creator)", reviewer: "ገምጋሚ (Reviewer)", approver: "አጽዳቂ (Approver)", admin: "አስተዳዳሪ (Admin)" };
+export const PLATFORMS = ["TikTok", "YouTube Shorts", "Instagram Reels", "Facebook Reels"];
+export const UPLOAD_LINKS: Record<string, string> = {
+  TikTok: "https://www.tiktok.com/upload",
+  "YouTube Shorts": "https://studio.youtube.com",
+  "Instagram Reels": "https://www.instagram.com",
+  "Facebook Reels": "https://www.facebook.com/reels/create",
+};
+
+/** Feature vector recorded with each metric and used by the personal model. */
+export function featuresOf(d: ProjectData, hookScore: number) {
+  return {
+    hook: hookScore / 100, len: (d.duration || d.seconds) / 60,
+    news: d.studio === "news" ? 1 : 0, panel: d.studio === "panel" ? 1 : 0,
+    broll: (d.broll || []).filter(Boolean).length ? 1 : 0, music: d.music && d.music.style !== "none" ? 1 : 0,
+    video: d.bgVideoUrl ? 1 : 0, ownVoice: d.ownVoice ? 1 : 0,
+  };
+}
+const FKEYS = ["hook", "len", "news", "panel", "broll", "music", "video", "ownVoice"] as const;
+export function personalModel(metrics: Metric[], current: Record<string, number>) {
+  const rows = metrics.filter((m) => Number.isFinite(Number(m.views)) && m.features);
+  if (rows.length < 5) return { ready: false as const, n: rows.length };
+  const X = rows.map((m) => { let f: any = {}; try { f = JSON.parse(m.features); } catch {} return [1, ...FKEYS.map((k) => Number(f[k]) || 0)]; });
+  const y = rows.map((m) => Math.log1p(Number(m.views)));
+  const w = ridgeFit(X, y, 1);
+  const pred = (x: number[]) => x.reduce((a, v, i) => a + v * w[i], 0);
+  const mean = y.reduce((a, b) => a + b, 0) / y.length;
+  const ssTot = y.reduce((a, b) => a + (b - mean) ** 2, 0) || 1;
+  const ssRes = X.reduce((a, x, i) => a + (y[i] - pred(x)) ** 2, 0);
+  const cur = [1, ...FKEYS.map((k) => Number(current[k]) || 0)];
+  const effects = FKEYS.map((k, i) => ({ k, w: w[i + 1] })).sort((a, b) => Math.abs(b.w) - Math.abs(a.w));
+  return { ready: true as const, n: rows.length, r2: 1 - ssRes / ssTot, views: Math.round(Math.expm1(pred(cur))), effects };
+}
+export const FEATURE_LABELS: Record<string, string> = { hook: "የHook ጥንካሬ", len: "ርዝመት", news: "የዜና ስቱዲዮ", panel: "የውይይት ስቱዲዮ", broll: "B-roll ምስሎች", music: "የጀርባ ሙዚቃ", video: "የቪዲዮ ዳራ", ownVoice: "የራስ ድምጽ" };
