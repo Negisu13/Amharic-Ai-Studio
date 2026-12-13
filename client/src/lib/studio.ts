@@ -1,4 +1,4 @@
-import { API_BASE } from "./queryClient";
+import { API_BASE, setToken, authHeaders } from "./queryClient";
 
 export type Script = { title: string; hook: string; body: string[]; cta: string; altHooks?: string[]; speakers?: ("A" | "B")[] };
 export type Segment = { text: string; start: number; end: number; kind: "hook" | "body" | "cta"; speaker?: "A" | "B" };
@@ -220,9 +220,7 @@ export function segmentsFromTimings(s: Script, timings: { start: number; end: nu
   return scriptParts(s).map((p, i) => ({ text: p.text, kind: p.kind, start: timings[i]?.start ?? 0, end: timings[i]?.end ?? 0, ...(p.speaker ? { speaker: p.speaker } : {}) }));
 }
 /** Session token kept in memory only (sandbox blocks storage APIs). */
-let TOKEN = "";
-export const setToken = (t: string) => { TOKEN = t; };
-export const authHeaders = (): Record<string, string> => (TOKEN ? { "x-studio-token": TOKEN } : {});
+export { setToken, authHeaders };
 export async function api<T = any>(method: string, url: string, body?: any): Promise<T> {
   const r = await fetch(`${API_BASE}${url}`, { method, headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...authHeaders() }, body: body !== undefined ? JSON.stringify(body) : undefined });
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).message; } catch {} throw new Error(m); }

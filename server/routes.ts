@@ -5,15 +5,34 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { storage } from "./storage";
+import { storage, sqlite } from "./storage";
 import { geminiEnabled, geminiText, geminiTTS, geminiImage, NO_AI_MESSAGE } from "./gemini";
 import { insertProjectSchema } from "@shared/schema";
 import { registerFeatures, LANGS } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
 
 const ROOT = process.cwd();
-const MEDIA = path.join(ROOT, "media");
+const MEDIA = path.join(process.env.DATA_DIR || ROOT, "media");
 fs.mkdirSync(MEDIA, { recursive: true });
+
+// Hourly cleanup of old generated media. Files still referenced by a saved project are kept,
+// so reopening a project never shows broken audio/images. TTL: MEDIA_TTL_HOURS (default 24).
+function cleanMedia() {
+  try {
+    const ttl = Math.max(1, Number(process.env.MEDIA_TTL_HOURS) || 24) * 3600 * 1000;
+    const referenced = (sqlite.prepare("SELECT data FROM projects").all() as { data: string }[]).map((r) => r.data).join("\n");
+    let removed = 0;
+    for (const name of fs.readdirSync(MEDIA)) {
+      const f = path.join(MEDIA, name);
+      const st = fs.statSync(f);
+      if (!st.isFile() || Date.now() - st.mtimeMs < ttl || referenced.includes(name)) continue;
+      fs.unlinkSync(f); removed++;
+    }
+    if (removed) console.log(`[media-cleanup] ${removed} ፋይሎች ተሰርዘዋል`);
+  } catch (e) { console.error("media cleanup", e); }
+}
+setTimeout(cleanMedia, 15000);
+setInterval(cleanMedia, 3600 * 1000).unref();
 
 function runAI(payload: any, timeoutMs = 180000): Promise<any> {
   return new Promise((resolve, reject) => {

@@ -1,10 +1,14 @@
+import path from "node:path";
+import fs from "node:fs";
 import { projects } from '@shared/schema';
 import type { Project, InsertProject } from '@shared/schema';
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import Database from "better-sqlite3";
 import { eq, desc } from "drizzle-orm";
 
-const sqlite = new Database("data.db");
+const DATA_DIR = process.env.DATA_DIR || ".";
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const sqlite = new Database(path.join(DATA_DIR, "data.db"));
 sqlite.pragma("journal_mode = WAL");
 sqlite.exec(`CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft', data TEXT NOT NULL DEFAULT '{}')`);
 sqlite.exec(`

@@ -100,6 +100,13 @@ export function registerFeatures(app: Express, d: Deps) {
     return n;
   }
 
+  // ======== Auth guard: once a team exists, data routes require a valid session.
+  // (No users yet = owner mode, everything stays open so the first admin can be created.)
+  app.use(["/api/projects", "/api/audit", "/api/consents", "/api/metrics"], (req, res, next) => {
+    if (usersCount() === 0 || userFromReq(req)) return next();
+    res.status(401).json({ message: "እባክህ መጀመሪያ ግባ (Login)" });
+  });
+
   // ======== Auth / RBAC
   app.get("/api/auth/status", (req, res) => res.json({ hasUsers: usersCount() > 0, me: userFromReq(req) }));
   app.post("/api/users", (req, res) => {
