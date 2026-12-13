@@ -1,0 +1,179 @@
+// Direct Google Gemini API client (used when a Gemini key is configured).
+// Works with either:
+//  - a proxied credential: GEMINI_PROXY_URL_VAR / GEMINI_PROXY_TOKEN_VAR name the env vars
+//    holding the proxy base URL and token (sent as x-api-key), or
+//  - a plain key in GEMINI_API_KEY (sent as x-goog-api-key to Google directly).
+const URL_VAR = process.env.GEMINI_PROXY_URL_VAR || "CUSTOM_CRED_GENERATIVELANGUAGE_GOOGLEAPIS_COM_URL";
+const TOKEN_VAR = process.env.GEMINI_PROXY_TOKEN_VAR || "CUSTOM_CRED_GENERATIVELANGUAGE_GOOGLEAPIS_COM_PROXY_AUTH_KEY";
+
+function conn(): { base: string; headers: Record<string, string> } | null {
+  const pBase = URL_VAR ? process.env[URL_VAR] : undefined;
+  const pTok = TOKEN_VAR ? process.env[TOKEN_VAR] : undefined;
+  if (pBase && pTok) return { base: pBase.replace(/\/$/, ""), headers: { "x-api-key": pTok } };
+  if (process.env.GEMINI_API_KEY)
+    return { base: "https://generativelanguage.googleapis.com", headers: { "x-goog-api-key": process.env.GEMINI_API_KEY } };
+  return null;
+}
+
+export const geminiEnabled = () => conn() !== null;
+
+const TEXT_MODEL = process.env.GEMINI_TEXT_MODEL || "gemini-2.5-flash";
+const TTS_MODEL = process.env.GEMINI_TTS_MODEL || "gemini-2.5-flash-preview-tts";
+const IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
+
+async function generate(model: string, body: any, timeoutMs = 180000): Promise<any> {
+  const c = conn();
+  if (!c) throw new Error("Gemini API key አልተዘጋጀም");
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(`${c.base}/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...c.headers },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    const j: any = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j?.error?.message || `Gemini HTTP ${r.status}`);
+    return j;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+function parts(j: any): any[] {
+  return j?.candidates?.[0]?.content?.parts || [];
+}
+
+export async function geminiText(system: string, prompt: string): Promise<string> {
+  const j = await generate(TEXT_MODEL, {
+    systemInstruction: system ? { parts: [{ text: system }] } : undefined,
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: { temperature: 0.8 },
+  });
+  return parts(j).map((p: any) => p.text || "").join("");
+}
+
+function pcmToWav(pcm: Buffer, rate = 24000, channels = 1, bits = 16): Buffer {
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVE", 8);
+  h.write("fmt ", 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(channels, 22); h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE((rate * channels * bits) / 8, 28); h.writeUInt16LE((channels * bits) / 8, 32);
+  h.writeUInt16LE(bits, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+export async function geminiTTS(text: string, voice: string): Promise<Buffer> {
+  const voiceName = voice ? voice.charAt(0).toUpperCase() + voice.slice(1).toLowerCase() : "Kore";
+  const j = await generate(TTS_MODEL, {
+    contents: [{ role: "user", parts: [{ text: `Read aloud in clear, natural Amharic (am-ET), warm and energetic social-media tone:\n${text}` }] }],
+    generationConfig: {
+      responseModalities: ["AUDIO"],
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } },
+    },
+  }, 240000);
+  const p = parts(j).find((x: any) => x.inlineData?.data);
+  if (!p) throw new Error("Gemini TTS ድምጽ አልመለሰም");
+  const mime: string = p.inlineData.mimeType || "";
+  const raw = Buffer.from(p.inlineData.data, "base64");
+  if (/wav|mpeg|mp3/.test(mime)) return raw;
+  const rate = Number(mime.match(/rate=(\d+)/)?.[1] || 24000);
+  return pcmToWav(raw, rate);
+}
+
+export async function geminiImage(prompt: string, aspectRatio = "9:16"): Promise<Buffer> {
+  const j = await generate(IMAGE_MODEL, {
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio } },
+  }, 240000);
+  const p = parts(j).find((x: any) => x.inlineData?.data);
+  if (!p) throw new Error("Gemini ምስል አልመለሰም");
+  return Buffer.from(p.inlineData.data, "base64");
+}
+
+const VIDEO_MODEL = process.env.GEMINI_VIDEO_MODEL || "veo-3.0-fast-generate-001";
+const cap = (v: string) => (v ? v.charAt(0).toUpperCase() + v.slice(1).toLowerCase() : "Kore");
+
+/** Two-speaker dialogue TTS. lines: [{speaker:"A"|"B", text}] ; voices: {A:"kore",B:"charon"} */
+export async function geminiDialogue(lines: { speaker: string; text: string }[], voices: Record<string, string>): Promise<Buffer> {
+  const script = lines.map((l) => `${l.speaker}: ${l.text}`).join("\n");
+  const j = await generate(TTS_MODEL, {
+    contents: [{ role: "user", parts: [{ text: `TTS the following Amharic conversation between A and B, natural and lively:\n${script}` }] }],
+    generationConfig: {
+      responseModalities: ["AUDIO"],
+      speechConfig: {
+        multiSpeakerVoiceConfig: {
+          speakerVoiceConfigs: Object.entries(voices).map(([speaker, v]) => ({ speaker, voiceConfig: { prebuiltVoiceConfig: { voiceName: cap(v) } } })),
+        },
+      },
+    },
+  }, 300000);
+  const p = parts(j).find((x: any) => x.inlineData?.data);
+  if (!p) throw new Error("Gemini dialogue ድምጽ አልመለሰም");
+  const raw = Buffer.from(p.inlineData.data, "base64");
+  const mime: string = p.inlineData.mimeType || "";
+  if (/wav|mpeg|mp3/.test(mime)) return raw;
+  return pcmToWav(raw, Number(mime.match(/rate=(\d+)/)?.[1] || 24000));
+}
+
+/** Speech-to-text / media understanding with an inline audio or video file. */
+export async function geminiTranscribe(data: Buffer, mime: string, prompt: string): Promise<string> {
+  const j = await generate(TEXT_MODEL, {
+    contents: [{ role: "user", parts: [{ inlineData: { mimeType: mime, data: data.toString("base64") } }, { text: prompt }] }],
+    generationConfig: { temperature: 0.2 },
+  }, 300000);
+  return parts(j).map((p: any) => p.text || "").join("");
+}
+
+/** Image-to-image edit (e.g. place presenter in a studio). */
+export async function geminiImageEdit(prompt: string, img: Buffer, mime: string, aspectRatio = "9:16"): Promise<Buffer> {
+  const j = await generate(IMAGE_MODEL, {
+    contents: [{ role: "user", parts: [{ inlineData: { mimeType: mime, data: img.toString("base64") } }, { text: prompt }] }],
+    generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio } },
+  }, 240000);
+  const p = parts(j).find((x: any) => x.inlineData?.data);
+  if (!p) throw new Error("Gemini ምስል አልመለሰም");
+  return Buffer.from(p.inlineData.data, "base64");
+}
+
+/** Veo text/image-to-video (long-running operation, polled). */
+export async function geminiVideo(prompt: string, img?: { data: Buffer; mime: string }): Promise<Buffer> {
+  const c = conn();
+  if (!c) throw new Error("Gemini API key አልተዘጋጀም");
+  const instance: any = { prompt };
+  if (img) instance.image = { bytesBase64Encoded: img.data.toString("base64"), mimeType: img.mime };
+  const r = await fetch(`${c.base}/v1beta/models/${VIDEO_MODEL}:predictLongRunning`, {
+    method: "POST", headers: { "content-type": "application/json", ...c.headers },
+    body: JSON.stringify({ instances: [instance], parameters: { aspectRatio: "9:16" } }),
+  });
+  let op: any = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(op?.error?.message || `Veo HTTP ${r.status}`);
+  const t0 = Date.now();
+  while (!op.done) {
+    if (Date.now() - t0 > 6 * 60 * 1000) throw new Error("Veo timeout");
+    await new Promise((s) => setTimeout(s, 8000));
+    const g = await fetch(`${c.base}/v1beta/${op.name}`, { headers: c.headers });
+    op = await g.json();
+  }
+  if (op.error) throw new Error(op.error.message || "Veo error");
+  const uri: string = op.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri;
+  if (!uri) throw new Error("Veo ቪዲዮ አልመለሰም");
+  const dl = uri.replace("https://generativelanguage.googleapis.com", c.base);
+  const v = await fetch(dl, { headers: c.headers, redirect: "follow" });
+  if (!v.ok) throw new Error(`Veo download HTTP ${v.status}`);
+  return Buffer.from(await v.arrayBuffer());
+}
+
+/** Describe an image (evidence photo) with Gemini vision. */
+export async function geminiVision(data: Buffer, mime: string, system: string, prompt: string): Promise<string> {
+  const j = await generate(TEXT_MODEL, {
+    systemInstruction: system ? { parts: [{ text: system }] } : undefined,
+    contents: [{ role: "user", parts: [{ inlineData: { mimeType: mime, data: data.toString("base64") } }, { text: prompt }] }],
+    generationConfig: { temperature: 0.2 },
+  }, 120000);
+  return parts(j).map((p: any) => p.text || "").join("");
+}
+
+export const NO_AI_MESSAGE =
+  "AI አልተዘጋጀም — በ .env ፋይል ውስጥ GEMINI_API_KEY ያስገቡና ሰርቨሩን እንደገና ያስጀምሩ (ናሙና፦ .env.example)።";

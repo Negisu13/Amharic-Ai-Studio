@@ -1,0 +1,215 @@
+// TikTok Mizan UI: category tabs + AI guardrail, hourly news radar, evidence photos, broadcast branding.
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { queryClient } from "@/lib/queryClient";
+import { type ProjectData, MIZAN_CATEGORIES, catOf, overlayOf, postJSON, media } from "@/lib/studio";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import { Loader2, Radar, RefreshCw, ExternalLink, ShieldCheck, AlertTriangle, Upload, Trash2, Wand2, Tv } from "lucide-react";
+
+type Up = (p: Partial<ProjectData>) => void;
+export type RadarItem = { id: string; title: string; titleAm: string; summary: string; link: string; source: string; scope: "et" | "world"; at: string; category: string };
+export type Guard = { best: string; match: boolean; confidence: number; reason: string; bestAm: string; selectedAm: string; selected: string; topic: string } | null;
+
+function ago(iso: string) {
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (m < 60) return `ከ${m} ደቂቃ በፊት`;
+  const h = Math.round(m / 60); return h < 24 ? `ከ${h} ሰዓት በፊት` : `ከ${Math.round(h / 24)} ቀን በፊት`;
+}
+
+/** Calls the AI guardrail; returns the result (also when the category matches). */
+export async function checkCategory(topic: string, category: string, script = ""): Promise<Guard> {
+  if (!topic.trim()) return null;
+  try {
+    const r = await postJSON<any>("/api/category-check", { topic, category, script });
+    return { ...r, topic };
+  } catch { return null; }
+}
+
+export function CategoryTabs({ data, up, guard, setGuard, onProceed }: { data: ProjectData; up: Up; guard: Guard; setGuard: (g: Guard) => void; onProceed?: (cat: string) => void }) {
+  const cur = data.category || "news";
+  const [checking, setChecking] = useState(false);
+  const pick = async (id: string) => {
+    up({ category: id });
+    if (data.topic) { setChecking(true); const g = await checkCategory(data.topic, id, data.script?.title || ""); setChecking(false); setGuard(g && !g.match ? g : null); }
+  };
+  return (
+    <div className="space-y-2 rounded-xl border border-border bg-card p-4" data-testid="panel-mizan-category">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm font-semibold">TikTok Mizan — የዜና ዘርፍ</div>
+        {checking ? <span className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> AI እየፈተሸ ነው...</span> : <span className="flex items-center gap-1 text-xs text-muted-foreground"><ShieldCheck className="h-3 w-3" /> AI አራሚ በርቷል</span>}
+      </div>
+      <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6" role="tablist">
+        {MIZAN_CATEGORIES.map((c) => (
+          <button key={c.id} type="button" role="tab" aria-selected={cur === c.id} onClick={() => pick(c.id)}
+            className={`rounded-lg border px-2 py-2 text-center text-sm font-medium transition ${cur === c.id ? "border-transparent text-white" : "border-border hover:border-primary"}`}
+            style={cur === c.id ? { background: c.color } : undefined} data-testid={`tab-category-${c.id}`}>
+            {c.label}<div className={`text-[10px] ${cur === c.id ? "text-white/80" : "text-muted-foreground"}`}>{c.en}</div>
+          </button>
+        ))}
+      </div>
+      {guard && !guard.match && (
+        <div className="space-y-2 rounded-lg border border-[#E0B53A] bg-[#E0B53A]/10 p-3" data-testid="card-category-guard">
+          <div className="flex items-start gap-2 text-sm"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#a5812e]" />
+            <div><b>ይህ ርዕስ የ{guard.selectedAm} ሳይሆን የ{guard.bestAm} ክፍል ነው፤ ወደ {guard.bestAm} ልቀይረው?</b>{guard.reason ? <div className="mt-1 text-xs text-muted-foreground">{guard.reason}</div> : null}</div></div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => { up({ category: guard.best }); setGuard(null); onProceed?.(guard.best); }} data-testid="button-guard-accept">አዎ፣ ወደ {guard.bestAm} ቀይር</Button>
+            <Button size="sm" variant="ghost" onClick={() => { setGuard(null); onProceed?.(guard.selected); }} data-testid="button-guard-keep">አይ፣ {guard.selectedAm} ይቆይ</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function NewsRadar({ data, onMake, busy }: { data: ProjectData; onMake: (it: RadarItem, all: RadarItem[]) => void; busy: boolean }) {
+  const [scope, setScope] = useState<"all" | "et" | "world">("all");
+  const [onlyCat, setOnlyCat] = useState(false);
+  const [ask, setAsk] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const q = useQuery<any>({ queryKey: ["/api/news-radar"], staleTime: 30 * 60 * 1000, refetchInterval: 60 * 60 * 1000 });
+  const refresh = async () => {
+    setRefreshing(true);
+    try { const r = await fetch(`${(await import("@/lib/queryClient")).API_BASE}/api/news-radar?refresh=1`).then((x) => x.json()); queryClient.setQueryData(["/api/news-radar"], r); } finally { setRefreshing(false); }
+  };
+  const all: RadarItem[] = q.data?.items || [];
+  const cat = data.category || "news";
+  const list = all.filter((x) => (scope === "all" || x.scope === scope) && (!onlyCat || cat === "news" || x.category === cat)).slice(0, 24);
+  return (
+    <div className="rounded-xl border border-border bg-card p-4" data-testid="panel-news-radar">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 font-semibold"><Radar className="h-4 w-4 text-primary" /> የዓለምና የኢትዮጵያ ትኩስ ክስተቶች (በየሰዓቱ)</div>
+        <Button size="sm" variant="ghost" onClick={refresh} disabled={refreshing} data-testid="button-radar-refresh">{refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} አሁን አድስ</Button>
+      </div>
+      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+        {([["all", "ሁሉም"], ["et", "ኢትዮጵያ"], ["world", "ዓለም"]] as const).map(([k, l]) => (
+          <button key={k} type="button" onClick={() => setScope(k)} className={`rounded-full border px-3 py-1 text-xs ${scope === k ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`button-radar-scope-${k}`}>{l}</button>
+        ))}
+        {cat !== "news" && <label className="ml-1 flex items-center gap-1.5 text-xs"><Switch checked={onlyCat} onCheckedChange={setOnlyCat} data-testid="switch-radar-only-cat" /> {catOf(cat)?.label} ብቻ</label>}
+      </div>
+      {q.isLoading ? <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> ዜናዎችን እየሰበሰብኩ ነው...</div> :
+        !list.length ? <div className="text-sm text-muted-foreground">በዚህ ምርጫ ዜና አልተገኘም።</div> : (
+          <ul className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
+            {list.map((it) => {
+              const c = catOf(it.category);
+              return (
+                <li key={it.id} className={`rounded-lg border p-3 ${ask === it.id ? "border-primary bg-primary/5" : "border-border"}`}>
+                  <button type="button" className="w-full text-left" onClick={() => setAsk(ask === it.id ? null : it.id)} data-testid={`card-radar-${it.id}`}>
+                    <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {c && <span className="rounded px-1.5 py-0.5 font-semibold text-white" style={{ background: c.color }}>{c.label}</span>}
+                      <Badge variant="outline" className="text-[10px]">{it.scope === "et" ? "ኢትዮጵያ" : "ዓለም"}</Badge>
+                      <span className="text-muted-foreground">{it.source} · {ago(it.at)}</span>
+                    </div>
+                    <div className="break-any text-sm font-semibold leading-snug">{it.titleAm || it.title}</div>
+                    {it.titleAm && it.titleAm !== it.title && <div className="break-any mt-0.5 text-xs text-muted-foreground">{it.title}</div>}
+                  </button>
+                  {ask === it.id && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border pt-2" data-testid="card-radar-confirm">
+                      <span className="text-sm font-medium">ይህንን ዜና ልስራው?</span>
+                      <Button size="sm" onClick={() => { setAsk(null); onMake(it, all); }} disabled={busy} data-testid="button-radar-make">አዎ፣ ስክሪፕት አዘጋጅ</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setAsk(null)} data-testid="button-radar-cancel">ተወው</Button>
+                      {it.link && <a href={it.link} target="_blank" rel="noopener noreferrer" className="ml-auto flex items-center gap-1 text-xs text-primary hover:underline">ምንጩን ክፈት <ExternalLink className="h-3 w-3" /></a>}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      {q.data?.observed_at && <p className="mt-2 text-xs text-muted-foreground">የተሰበሰበበት፦ {new Date(q.data.observed_at).toLocaleString()} · በየሰዓቱ ይታደሳል · ምንጮች፦ {(q.data.sources || []).filter((s: any) => s.ok).map((s: any) => s.name).join("፣ ")}</p>}
+      <p className="mt-1 text-xs text-muted-foreground">ከመለጠፍህ በፊት ዜናውን ከዋናው ምንጭ አረጋግጥ፤ ስክሪፕቱ ምንጩን በስም ይጠቅሳል።</p>
+    </div>
+  );
+}
+
+export function EvidencePanel({ data, up, uploadFile, onRewrite, busy }: { data: ProjectData; up: Up; uploadFile: (f: File) => Promise<any>; onRewrite: () => void; busy: boolean }) {
+  const ev = data.evidence || [];
+  const [working, setWorking] = useState<string | null>(null);
+  const inp = useRef<HTMLInputElement>(null);
+  const latest = useRef(ev); latest.current = ev;
+  const describe = async (url: string, note = "") => {
+    setWorking(url);
+    try {
+      const r = await postJSON<{ desc: string; caution?: string }>("/api/evidence-describe", { url, note });
+      up({ evidence: latest.current.map((e) => (e.url === url ? { ...e, desc: r.desc, caution: r.caution } : e)) });
+    } catch {} finally { setWorking(null); }
+  };
+  const add = async (files: FileList | null) => {
+    if (!files) return;
+    const room = Math.max(0, 4 - ev.length);
+    const arr = Array.from(files).filter((f) => f.type.startsWith("image/")).slice(0, room);
+    let next = [...ev];
+    for (const f of arr) {
+      setWorking("upload");
+      try { const r = await uploadFile(f); next = [...next, { url: r.url }]; up({ evidence: next }); latest.current = next; describe(r.url); } catch {}
+    }
+    setWorking(null);
+  };
+  return (
+    <div className="space-y-2 rounded-lg border border-border p-3" data-testid="panel-evidence">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div><div className="text-sm font-medium">የማስረጃ ፎቶ (Evidence Photo)</div><div className="text-xs text-muted-foreground">በስቱዲዮው ትልቅ ስክሪን ላይ ሳይዛነፍ ይታያል፤ አቅራቢዎቹ ወደ ስክሪኑ እየጠቆሙ ይተነትናሉ (እስከ 4 ፎቶ)።</div></div>
+        <input ref={inp} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { add(e.target.files); e.target.value = ""; }} data-testid="input-evidence" />
+        <Button size="sm" onClick={() => inp.current?.click()} disabled={ev.length >= 4 || working === "upload"} data-testid="button-upload-evidence">{working === "upload" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} ፎቶ ጫን</Button>
+      </div>
+      {ev.length > 0 && (
+        <div className="space-y-2">
+          {ev.map((e, i) => (
+            <div key={e.url} className="flex gap-2 rounded-md border border-border p-2" data-testid={`row-evidence-${i}`}>
+              <img src={media(e.url)} alt={`ማስረጃ ${i + 1}`} className="h-16 w-16 shrink-0 rounded object-contain bg-black" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <Input value={e.note || ""} placeholder="ማስታወሻ (አማራጭ)፦ ለምሳሌ የሰነዱ ምንጭ" onChange={(x) => up({ evidence: ev.map((y, j) => (j === i ? { ...y, note: x.target.value } : y)) })} className="h-8 text-xs" data-testid={`input-evidence-note-${i}`} />
+                <div className="break-any text-xs text-muted-foreground">{working === e.url ? <span className="flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> AI ፎቶውን እያነበበ ነው...</span> : e.desc ? <>AI፦ {e.desc}{e.caution ? <span className="block text-[#a5812e]">{e.caution}</span> : null}</> : <button type="button" className="text-primary hover:underline" onClick={() => describe(e.url, e.note)} data-testid={`button-evidence-describe-${i}`}>AI ይግለጸው</button>}</div>
+              </div>
+              <Button size="icon" variant="ghost" aria-label="አስወግድ" onClick={() => up({ evidence: ev.filter((_, j) => j !== i) })} data-testid={`button-evidence-remove-${i}`}><Trash2 className="h-4 w-4" /></Button>
+            </div>
+          ))}
+          <Button size="sm" variant="secondary" onClick={onRewrite} disabled={busy || !data.topic} data-testid="button-evidence-rewrite"><Wand2 className="h-4 w-4" /> ስክሪፕቱን በማስረጃው መሰረት አድስ</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function BroadcastPanel({ data, up, onLogo, radarHeads }: { data: ProjectData; up: Up; onLogo: (f: File) => void; radarHeads: () => string[] }) {
+  const ov = overlayOf(data);
+  const set = (p: Partial<NonNullable<ProjectData["overlay"]>>) => up({ overlay: { ...(data.overlay || {}), ...p } });
+  const inp = useRef<HTMLInputElement>(null);
+  const [heads, setHeads] = useState((data.tickerItems || []).join("\n"));
+  useEffect(() => setHeads((data.tickerItems || []).join("\n")), [data.tickerItems?.join("|")]);
+  return (
+    <div className="space-y-3 rounded-lg border border-border p-3" data-testid="panel-broadcast">
+      <div className="flex items-center gap-2 text-sm font-medium"><Tv className="h-4 w-4 text-primary" /> የቴሌቪዥን ብራንዲንግ (Broadcast Overlay)</div>
+      <div className="flex items-center justify-between gap-3">
+        <div><div className="text-sm">የTikTok Mizan ሎጎ (ከላይ በቀኝ)</div><div className="text-xs text-muted-foreground">{data.logoUrl ? "የጫንከው ሎጎ ይታያል" : "የጽሑፍ ሎጎ ይታያል፤ የራስህን ሎጎ መጫን ትችላለህ"}</div></div>
+        <Switch checked={ov.logo} onCheckedChange={(v) => set({ logo: v })} data-testid="switch-overlay-logo" />
+      </div>
+      {ov.logo && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input value={ov.brandText} maxLength={24} onChange={(e) => set({ brandText: e.target.value })} className="h-8 max-w-[200px]" aria-label="የሎጎ ጽሑፍ" data-testid="input-brand-text" />
+          <input ref={inp} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLogo(f); e.target.value = ""; }} data-testid="input-brand-logo" />
+          <Button size="sm" variant="secondary" onClick={() => inp.current?.click()} data-testid="button-upload-brand-logo"><Upload className="h-4 w-4" /> ሎጎ ጫን</Button>
+          {data.logoUrl && <Button size="sm" variant="ghost" onClick={() => up({ logoUrl: "" })} data-testid="button-remove-brand-logo">የጽሑፍ ሎጎ ተጠቀም</Button>}
+        </div>
+      )}
+      <div className="grid gap-2 sm:grid-cols-3">
+        <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">የቀጥታ ሰዓት <Switch checked={ov.clock} onCheckedChange={(v) => set({ clock: v })} data-testid="switch-overlay-clock" /></label>
+        <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">የአየር ሁኔታ <Switch checked={ov.weather} onCheckedChange={(v) => set({ weather: v })} data-testid="switch-overlay-weather" /></label>
+        <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">ሰበር ዜና መስመር <Switch checked={ov.ticker} onCheckedChange={(v) => set({ ticker: v })} data-testid="switch-overlay-ticker" /></label>
+      </div>
+      {ov.ticker && (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-3"><span className="w-24 text-xs text-muted-foreground">የመስመሩ ስም</span>
+            <Input value={data.tickerLabel ?? "ሰበር ዜና"} maxLength={16} onChange={(e) => up({ tickerLabel: e.target.value })} className="h-8" data-testid="input-ticker-label-ov" /></div>
+          <div className="flex flex-wrap gap-1.5">{["ሰበር ዜና", "ሰበር መረጃ", "አዲስ ዜና", "ቀጥታ"].map((l) => <button key={l} type="button" onClick={() => up({ tickerLabel: l })} className={`rounded-full border px-2.5 py-0.5 text-xs ${(data.tickerLabel ?? "ሰበር ዜና") === l ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`button-ticker-preset-${l}`}>{l}</button>)}</div>
+          <Textarea rows={3} value={heads} placeholder="ተጨማሪ አርዕስቶች — በየመስመሩ አንድ" onChange={(e) => setHeads(e.target.value)} onBlur={() => up({ tickerItems: heads.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 8) })} data-testid="input-ticker-items" />
+          <Button size="sm" variant="ghost" onClick={() => up({ tickerItems: radarHeads().slice(0, 6) })} data-testid="button-ticker-from-radar"><Radar className="h-4 w-4" /> ከትኩስ ክስተቶች ሙላ</Button>
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">የሰዓቱ እና የቀኑ መረጃ የአዲስ አበባ ሰዓት (EAT) እና የኢትዮጵያ ዘመን አቆጣጠር ነው፤ የአየር ሁኔታው ከOpen-Meteo በየ30 ደቂቃው ይታደሳል።</p>
+    </div>
+  );
+}

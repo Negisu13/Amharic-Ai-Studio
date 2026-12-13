@@ -1,0 +1,621 @@
+// Proposal features: multimodal input, panel dialogue, B-roll, Veo clips, prediction,
+// RBAC/audit/consent, metrics & A/B, calendar settings, TikTok Content Posting API.
+import type { Express, Request, Response } from "express";
+import express from "express";
+import { spawn } from "node:child_process";
+import path from "node:path";
+import fs from "node:fs";
+import crypto from "node:crypto";
+import { sqlite } from "./storage";
+import { geminiEnabled, geminiTTS, geminiImage, geminiDialogue, geminiTranscribe, geminiImageEdit, geminiVideo } from "./gemini";
+
+type Deps = {
+  MEDIA: string;
+  runAI: (p: any, t?: number) => Promise<any>;
+  llmJSON: (sys: string, prompt: string) => Promise<any>;
+  SYS: string;
+  audioDuration: (f: string) => Promise<number>;
+  fail: (res: Response, e: any) => void;
+};
+
+const now = () => new Date().toISOString();
+const rid = () => crypto.randomBytes(6).toString("hex");
+const legacyHash = (pin: string) => crypto.createHash("sha256").update("negisu-studio:" + pin).digest("hex");
+const hashPin = (pin: string) => {
+  const salt = crypto.randomBytes(16).toString("hex");
+  return `scrypt$${salt}$${crypto.scryptSync(pin, salt, 32).toString("hex")}`;
+};
+function verifyPin(pin: string, stored: string): boolean {
+  const safeEq = (a: string, b: string) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  if (stored.startsWith("scrypt$")) {
+    const [, salt, h] = stored.split("$");
+    return safeEq(crypto.scryptSync(pin, salt, 32).toString("hex"), h);
+  }
+  return safeEq(legacyHash(pin), stored);
+}
+const SESSION_MS = 30 * 24 * 3600 * 1000;
+const fails = new Map<string, { n: number; until: number }>();
+
+function ff(args: string[]): Promise<boolean> {
+  return new Promise((resolve) => {
+    const p = spawn("ffmpeg", ["-y", "-loglevel", "error", ...args]);
+    p.on("close", (code) => resolve(code === 0));
+    p.on("error", () => resolve(false));
+  });
+}
+
+export const LANGS: Record<string, string> = {
+  am: "Amharic in Ge'ez script (Ethiopic)",
+  ti: "Tigrinya in Ge'ez script (Ethiopic)",
+  om: "Afaan Oromoo in Latin script (Qubee)",
+  en: "English",
+};
+
+// ---------- auth helpers
+type User = { id: number; name: string; role: string };
+function usersCount(): number { return (sqlite.prepare("SELECT COUNT(*) n FROM users").get() as any).n; }
+function userFromReq(req: Request): User | null {
+  const tok = String(req.headers["x-studio-token"] || "");
+  if (!tok) return null;
+  sqlite.prepare("DELETE FROM sessions WHERE created_at < ?").run(new Date(Date.now() - SESSION_MS).toISOString());
+  return (sqlite.prepare("SELECT u.id, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?").get(tok) as any) || null;
+}
+export function audit(user: string | null, action: string, projectId: number | null, detail = "") {
+  sqlite.prepare("INSERT INTO audit_log (at, user, action, project_id, detail) VALUES (?,?,?,?,?)").run(now(), user, action, projectId, detail.slice(0, 500));
+}
+function requireRole(req: Request, res: Response, roles: string[]): User | null | false {
+  if (usersCount() === 0) return null; // owner mode: no team configured yet
+  const u = userFromReq(req);
+  if (!u) { res.status(401).json({ message: "እባክህ መጀመሪያ ግባ (Login)" }); return false; }
+  if (!roles.includes(u.role)) { res.status(403).json({ message: "ይህን ለማድረግ ፈቃድ የለህም" }); return false; }
+  return u;
+}
+function getSetting(key: string): any { const r: any = sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(key); return r ? JSON.parse(r.value) : null; }
+function setSetting(key: string, value: any) { sqlite.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, JSON.stringify(value)); }
+
+async function pool<T, R>(items: T[], n: number, fn: (x: T, i: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let k = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (k < items.length) { const i = k++; out[i] = await fn(items[i], i); }
+  }));
+  return out;
+}
+
+export function registerFeatures(app: Express, d: Deps) {
+  const { MEDIA, runAI, llmJSON, SYS, audioDuration, fail } = d;
+  const mp = (n: string) => path.join(MEDIA, n);
+  const fromUrl = (u: string) => mp(path.basename(String(u || "")));
+
+  async function tts(text: string, voice: string): Promise<string> {
+    const id = rid();
+    if (geminiEnabled()) { const n = `tts-${id}.wav`; fs.writeFileSync(mp(n), await geminiTTS(text, voice)); return n; }
+    const n = `tts-${id}.mp3`; await runAI({ mode: "tts", text, voice, out: mp(n) }); return n;
+  }
+  async function image(prompt: string, src?: { file: string; mime: string }): Promise<string> {
+    const n = `img-${rid()}.png`;
+    if (geminiEnabled()) {
+      fs.writeFileSync(mp(n), src ? await geminiImageEdit(prompt, fs.readFileSync(src.file), src.mime) : await geminiImage(prompt, "9:16"));
+    } else await runAI({ mode: "image", prompt, aspect_ratio: "9:16", out: mp(n), ...(src ? { image: src.file, image_mime: src.mime } : {}) }, 240000);
+    return n;
+  }
+
+  // ======== Auth / RBAC
+  app.get("/api/auth/status", (req, res) => res.json({ hasUsers: usersCount() > 0, me: userFromReq(req) }));
+  app.post("/api/users", (req, res) => {
+    const { name = "", role = "creator", pin = "" } = req.body || {};
+    if (String(name).trim().length < 2 || String(pin).length < 4) return res.status(400).json({ message: "ስምና ቢያንስ 4 አሃዝ PIN ያስፈልጋል" });
+    const first = usersCount() === 0;
+    if (!first) { const u = requireRole(req, res, ["admin"]); if (u === false) return; }
+    const r = ["creator", "reviewer", "approver", "admin"].includes(role) ? role : "creator";
+    const info = sqlite.prepare("INSERT INTO users (name, role, pin_hash, created_at) VALUES (?,?,?,?)").run(String(name).trim(), first ? "admin" : r, hashPin(String(pin)), now());
+    audit(first ? String(name) : userFromReq(req)?.name || null, "user.create", null, `${name} (${first ? "admin" : r})`);
+    let token: string | undefined;
+    if (first) { token = crypto.randomBytes(24).toString("hex"); sqlite.prepare("INSERT INTO sessions VALUES (?,?,?)").run(token, info.lastInsertRowid, now()); }
+    res.json({ id: info.lastInsertRowid, token, user: { id: info.lastInsertRowid, name, role: first ? "admin" : r } });
+  });
+  app.get("/api/users", (req, res) => {
+    const u = requireRole(req, res, ["admin"]); if (u === false) return;
+    res.json(sqlite.prepare("SELECT id, name, role, created_at FROM users ORDER BY id").all());
+  });
+  app.delete("/api/users/:id", (req, res) => {
+    const u = requireRole(req, res, ["admin"]); if (u === false) return;
+    if (u && u.id === Number(req.params.id)) return res.status(400).json({ message: "ራስህን መሰረዝ አትችልም" });
+    sqlite.prepare("DELETE FROM sessions WHERE user_id = ?").run(Number(req.params.id));
+    sqlite.prepare("DELETE FROM users WHERE id = ?").run(Number(req.params.id));
+    audit(u ? u.name : null, "user.delete", null, String(req.params.id));
+    res.json({ ok: true });
+  });
+  app.post("/api/login", (req, res) => {
+    const { name = "", pin = "" } = req.body || {};
+    const ip = String(req.ip || req.socket.remoteAddress || "");
+    const f = fails.get(ip);
+    if (f && f.n >= 8 && f.until > Date.now()) return res.status(429).json({ message: "ብዙ ጊዜ ሞክረሃል — ከ10 ደቂቃ በኋላ እንደገና ሞክር" });
+    const u: any = sqlite.prepare("SELECT id, name, role, pin_hash FROM users WHERE name = ?").get(String(name).trim());
+    if (!u || !verifyPin(String(pin), u.pin_hash)) {
+      fails.set(ip, { n: (f && f.until > Date.now() ? f.n : 0) + 1, until: Date.now() + 10 * 60 * 1000 });
+      return res.status(401).json({ message: "ስም ወይም PIN ትክክል አይደለም" });
+    }
+    fails.delete(ip);
+    if (!u.pin_hash.startsWith("scrypt$")) sqlite.prepare("UPDATE users SET pin_hash = ? WHERE id = ?").run(hashPin(String(pin)), u.id);
+    const token = crypto.randomBytes(24).toString("hex");
+    sqlite.prepare("INSERT INTO sessions VALUES (?,?,?)").run(token, u.id, now());
+    audit(u.name, "login", null);
+    res.json({ token, user: { id: u.id, name: u.name, role: u.role } });
+  });
+  app.post("/api/logout", (req, res) => { sqlite.prepare("DELETE FROM sessions WHERE token = ?").run(String(req.headers["x-studio-token"] || "")); res.json({ ok: true }); });
+
+  // Server-side approval (records approver + role). Owner mode allowed when no team exists.
+  app.post("/api/projects/:id/approve", (req, res) => {
+    const u = requireRole(req, res, ["approver", "admin"]); if (u === false) return;
+    const by = u ? u.name : String(req.body?.by || "");
+    audit(by, "project.approve", Number(req.params.id), String(req.body?.note || ""));
+    res.json({ ok: true, by, role: u ? u.role : "owner", at: now() });
+  });
+  app.post("/api/projects/:id/review", (req, res) => {
+    const u = requireRole(req, res, ["reviewer", "approver", "admin"]); if (u === false) return;
+    audit(u ? u.name : String(req.body?.by || "owner"), "project.review", Number(req.params.id), String(req.body?.comment || ""));
+    res.json({ ok: true, by: u ? u.name : req.body?.by || "", at: now() });
+  });
+
+  // ======== Audit log
+  app.post("/api/audit", (req, res) => {
+    const { action = "", projectId = null, detail = "" } = req.body || {};
+    if (!action) return res.status(400).json({ message: "action required" });
+    audit(userFromReq(req)?.name || String(req.body?.by || "") || null, String(action).slice(0, 60), projectId, String(detail));
+    res.json({ ok: true });
+  });
+  app.get("/api/audit", (_req, res) => res.json(sqlite.prepare("SELECT * FROM audit_log ORDER BY id DESC LIMIT 200").all()));
+
+  // ======== Consent registry (voice / face)
+  app.get("/api/consents", (_req, res) => res.json(sqlite.prepare("SELECT * FROM consents ORDER BY id DESC").all()));
+  app.post("/api/consents", (req, res) => {
+    const { person = "", kind = "voice_face", statement = "" } = req.body || {};
+    if (String(person).trim().length < 2 || String(statement).trim().length < 10) return res.status(400).json({ message: "የሰውየው ስምና የፈቃድ መግለጫ ያስፈልጋል" });
+    const by = userFromReq(req)?.name || String(req.body?.by || "");
+    const info = sqlite.prepare("INSERT INTO consents (person, kind, statement, given_at, recorded_by) VALUES (?,?,?,?,?)").run(String(person).trim(), String(kind), String(statement).trim(), now(), by);
+    audit(by || null, "consent.create", null, `${person} (${kind})`);
+    res.json({ id: info.lastInsertRowid });
+  });
+  app.post("/api/consents/:id/revoke", (req, res) => {
+    sqlite.prepare("UPDATE consents SET revoked_at = ? WHERE id = ?").run(now(), Number(req.params.id));
+    audit(userFromReq(req)?.name || null, "consent.revoke", null, String(req.params.id));
+    res.json({ ok: true });
+  });
+
+  // ======== Settings (brand library, prompt library, TikTok)
+  const PUBLIC_KEYS = ["library", "brands"];
+  app.get("/api/settings/:key", (req, res) => {
+    if (!PUBLIC_KEYS.includes(req.params.key)) return res.status(404).json({ message: "not found" });
+    res.json({ value: getSetting(req.params.key) });
+  });
+  app.put("/api/settings/:key", (req, res) => {
+    if (!PUBLIC_KEYS.includes(req.params.key)) return res.status(404).json({ message: "not found" });
+    setSetting(req.params.key, req.body?.value ?? null);
+    res.json({ ok: true });
+  });
+
+  // ======== Metrics, analytics, personal prediction model
+  app.get("/api/metrics", (_req, res) => res.json(sqlite.prepare("SELECT * FROM metrics ORDER BY id DESC").all()));
+  app.post("/api/metrics", (req, res) => {
+    const b = req.body || {};
+    const n = (v: any) => (Number.isFinite(Number(v)) ? Number(v) : null);
+    const info = sqlite.prepare("INSERT INTO metrics (project_id, title, variant, platform, posted_at, views, retention, likes, shares, comments, features, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(n(b.projectId), String(b.title || ""), String(b.variant || "A"), String(b.platform || "TikTok"), String(b.postedAt || ""), n(b.views), n(b.retention), n(b.likes), n(b.shares), n(b.comments), JSON.stringify(b.features || {}), now());
+    audit(userFromReq(req)?.name || null, "metrics.add", n(b.projectId), `${b.views} views`);
+    res.json({ id: info.lastInsertRowid });
+  });
+  app.delete("/api/metrics/:id", (req, res) => { sqlite.prepare("DELETE FROM metrics WHERE id = ?").run(Number(req.params.id)); res.json({ ok: true }); });
+
+  // ======== Multimodal input: upload audio/video -> Amharic transcript (Video-to-Text)
+  app.post("/api/upload", express.raw({ type: "*/*", limit: "300mb" }), async (req, res) => {
+    try {
+      const mime = String(req.headers["content-type"] || "application/octet-stream");
+      const ext = (String(req.query.ext || mime.split("/")[1] || "bin").replace(/[^a-z0-9]/gi, "") || "bin").toLowerCase();
+      const name = `up-${rid()}.${ext}`;
+      fs.writeFileSync(mp(name), req.body as Buffer);
+      const isVideo = mime.startsWith("video/");
+      const isAudio = mime.startsWith("audio/");
+      let audioName = "", duration = 0;
+      if (isVideo || isAudio) {
+        audioName = `voice-${rid()}.mp3`;
+        const ok = await ff(["-i", mp(name), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k", mp(audioName)]);
+        if (!ok) audioName = isAudio ? name : "";
+        duration = audioName ? await audioDuration(mp(audioName)) : 0;
+      }
+      res.json({ url: `/api/media/${name}`, name, mime, isVideo, isAudio, audioUrl: audioName ? `/api/media/${audioName}` : "", duration });
+    } catch (e) { fail(res, e); }
+  });
+
+  app.post("/api/transcribe", async (req, res) => {
+    try {
+      const { audioUrl, language = "am" } = req.body || {};
+      const f = fromUrl(audioUrl);
+      if (!fs.existsSync(f)) return res.status(404).json({ message: "ፋይሉ አልተገኘም" });
+      const prompt = `Transcribe this recording verbatim in ${LANGS[language] || LANGS.am}. Split it into short subtitle lines (max 9 words each) and estimate start/end seconds for each line.
+Return ONLY JSON: {"text":"full transcript","lines":[{"start":0.0,"end":2.5,"text":"..."}]}`;
+      const mime = f.endsWith(".wav") ? "audio/wav" : "audio/mpeg";
+      let raw: string;
+      if (geminiEnabled()) raw = await geminiTranscribe(fs.readFileSync(f), mime, prompt);
+      else raw = (await runAI({ mode: "transcribe", file: f, mime, prompt, system: "You are an accurate Ethiopian-language speech transcriber." }, 300000)).text;
+      const s = raw.indexOf("{"), e = raw.lastIndexOf("}");
+      let data: any;
+      try { data = JSON.parse(raw.slice(s, e + 1)); } catch { data = { text: raw.trim(), lines: [] }; }
+      res.json(data);
+    } catch (e: any) {
+      const msg = String(e?.message || e);
+      res.status(500).json({ message: /input_file|file|unsupported|audio/i.test(msg) ? "ከድምጽ ጽሑፍ ማውጣት (STT) በዚህ AI ግንኙነት ላይ አልተገኘም። የGemini API key ሲሰራ በራሱ ይነቃል፤ እስከዚያው ጽሑፉን በእጅ ጻፍ።" : msg });
+    }
+  });
+
+  // Auto-cut: remove silences from an audio track
+  app.post("/api/autocut", async (req, res) => {
+    try {
+      const f = fromUrl(req.body?.audioUrl);
+      if (!fs.existsSync(f)) return res.status(404).json({ message: "ፋይሉ አልተገኘም" });
+      const out = `cut-${rid()}.mp3`;
+      const ok = await ff(["-i", f, "-af", "silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.45:stop_threshold=-45dB", "-b:a", "128k", mp(out)]);
+      if (!ok) return res.status(500).json({ message: "ffmpeg በዚህ server ላይ የለም" });
+      const before = await audioDuration(f), after = await audioDuration(mp(out));
+      audit(null, "media.autocut", null, `${before.toFixed(1)}s -> ${after.toFixed(1)}s`);
+      res.json({ url: `/api/media/${out}`, duration: after, before });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Long text -> short script
+  app.post("/api/script-from-text", async (req, res) => {
+    try {
+      const { text = "", brand = {}, seconds = 45, studio = "solo", language = "am" } = req.body || {};
+      if (String(text).trim().length < 20) return res.status(400).json({ message: "ጽሑፉ በጣም አጭር ነው" });
+      const data = await llmJSON(SYS, `Turn the following long text into a ${seconds}-second vertical short-video script written in ${LANGS[language] || LANGS.am}.
+Keep only facts present in the text. Studio: ${studio}. Brand: ${JSON.stringify(brand)}.
+${studio === "panel" ? 'Make it a lively conversation between two hosts A and B; "speakers" gives the speaker for hook, each body line, and cta in order.' : ""}
+Text:
+"""${String(text).slice(0, 12000)}"""
+Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B",...]' : ""}}`);
+      res.json(data);
+    } catch (e) { fail(res, e); }
+  });
+
+  // Panel / debate: per-line TTS with two voices, concatenated => exact timings
+  app.post("/api/dialogue", async (req, res) => {
+    try {
+      const { lines = [], voices = { A: "kore", B: "charon" } } = req.body || {};
+      const L = (lines as any[]).filter((l) => l?.text?.trim()).slice(0, 140);
+      if (!L.length) return res.status(400).json({ message: "lines required" });
+      const files = await pool(L, 6, (l) => tts(String(l.text).slice(0, 600), voices[l.speaker] || voices.A));
+      const out = `dialogue-${rid()}.mp3`;
+      const list = mp(`list-${rid()}.txt`);
+      // normalise each file then concat
+      const norm = await pool(files, 6, async (n) => { const o = `n-${rid()}.mp3`; const ok = await ff(["-i", mp(n), "-ac", "1", "-ar", "44100", "-b:a", "128k", mp(o)]); return ok ? o : n; });
+      fs.writeFileSync(list, norm.map((n) => `file '${mp(n)}'`).join("\n"));
+      const ok = await ff(["-f", "concat", "-safe", "0", "-i", list, "-c", "copy", mp(out)]);
+      if (!ok) {
+        // fallback: single multi-speaker call
+        const n = `dialogue-${rid()}.${geminiEnabled() ? "wav" : "mp3"}`;
+        if (geminiEnabled()) fs.writeFileSync(mp(n), await geminiDialogue(L, voices));
+        else await runAI({ mode: "dialogue", lines: L.map((l) => ({ speaker: voices[l.speaker] || voices.A, text: l.text })), out: mp(n) }, 300000);
+        return res.json({ url: `/api/media/${n}`, duration: await audioDuration(mp(n)), timings: null });
+      }
+      const durs = await Promise.all(norm.map((n) => audioDuration(mp(n))));
+      let t = 0;
+      const timings = durs.map((x) => { const seg = { start: +t.toFixed(2), end: +(t + x).toFixed(2) }; t += x; return seg; });
+      res.json({ url: `/api/media/${out}`, duration: await audioDuration(mp(out)) || t, timings });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Long-form solo narration (up to 6 minutes): chunk lines, TTS in parallel, concat, per-line timings
+  app.post("/api/tts-long", async (req, res) => {
+    try {
+      const { lines = [], voice = "kore" } = req.body || {};
+      const L: string[] = (lines as any[]).map((l) => String(typeof l === "string" ? l : l?.text || "").trim()).filter(Boolean).slice(0, 160);
+      if (!L.length) return res.status(400).json({ message: "lines required" });
+      const chunks: number[][] = []; let cur: number[] = [], len = 0;
+      L.forEach((t, i) => { if (cur.length && len + t.length > 1100) { chunks.push(cur); cur = []; len = 0; } cur.push(i); len += t.length + 1; });
+      if (cur.length) chunks.push(cur);
+      const files = await pool(chunks, 4, (c) => tts(c.map((i) => L[i]).join(" "), voice));
+      const norm = await pool(files, 4, async (n) => { const o = `n-${rid()}.mp3`; const ok = await ff(["-i", mp(n), "-ac", "1", "-ar", "44100", "-b:a", "128k", mp(o)]); return ok ? o : n; });
+      const out = `tts-long-${rid()}.mp3`;
+      const list = mp(`list-${rid()}.txt`);
+      fs.writeFileSync(list, norm.map((n) => `file '${mp(n)}'`).join("\n"));
+      if (!(await ff(["-f", "concat", "-safe", "0", "-i", list, "-c", "copy", mp(out)]))) throw new Error("ድምጾቹን ማገናኘት አልተቻለም");
+      const durs = await Promise.all(norm.map((n) => audioDuration(mp(n))));
+      const timings: { start: number; end: number }[] = [];
+      let t = 0;
+      chunks.forEach((c, ci) => {
+        const tot = c.reduce((a, i) => a + L[i].length, 0) || 1;
+        c.forEach((i) => { const d = (L[i].length / tot) * durs[ci]; timings.push({ start: +t.toFixed(2), end: +(t + d).toFixed(2) }); t += d; });
+      });
+      res.json({ url: `/api/media/${out}`, duration: (await audioDuration(mp(out))) || t, timings });
+    } catch (e) { fail(res, e); }
+  });
+
+  // B-roll images per segment
+  app.post("/api/broll", async (req, res) => {
+    try {
+      const { segments = [], topic = "" } = req.body || {};
+      const segs = (segments as string[]).slice(0, 6);
+      const plan = await llmJSON(SYS, `For a vertical Amharic short video about "${topic}", write one English image prompt (photorealistic B-roll, Ethiopian context where relevant, no text, no logos, no real identifiable people) for each subtitle line:
+${segs.map((s, i) => `${i + 1}. ${s}`).join("\n")}
+Return JSON: {"prompts":["...", "..."]}`);
+      const prompts: string[] = (plan.prompts || []).slice(0, segs.length);
+      const names = await pool(prompts, 3, (p) => image(`Vertical 9:16 B-roll photo. ${p}`).catch(() => ""));
+      res.json({ images: names.map((n) => (n ? `/api/media/${n}` : "")) });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Text-to-Video / Image-to-Video clip (Veo)
+  app.post("/api/video-clip", async (req, res) => {
+    try {
+      const { prompt = "", imageUrl = "" } = req.body || {};
+      const p = `Vertical 9:16 cinematic short clip, no text, no logos. ${prompt}`;
+      const n = `clip-${rid()}.mp4`;
+      const img = imageUrl ? fromUrl(imageUrl) : "";
+      const hasImg = img && fs.existsSync(img);
+      const mime = img.endsWith(".png") ? "image/png" : "image/jpeg";
+      if (geminiEnabled()) fs.writeFileSync(mp(n), await geminiVideo(p, hasImg ? { data: fs.readFileSync(img), mime } : undefined));
+      else await runAI({ mode: "video", prompt: p, duration: 8, out: mp(n), ...(hasImg ? { image: img, image_mime: mime } : {}) }, 420000);
+      audit(null, "media.video_clip", null, prompt.slice(0, 120));
+      res.json({ url: `/api/media/${n}` });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Place presenter photo inside a generated studio (background replacement)
+  app.post("/api/presenter-studio", async (req, res) => {
+    try {
+      const { presenterUrl = "", studio = "solo" } = req.body || {};
+      const f = fromUrl(presenterUrl);
+      if (!fs.existsSync(f)) return res.status(404).json({ message: "ፎቶው አልተገኘም" });
+      const mime = f.endsWith(".png") ? "image/png" : f.endsWith(".webp") ? "image/webp" : "image/jpeg";
+      const n = await image(`Keep this exact person (same face, identity, clothing) and replace only the background with ${studio === "news" ? "a modern Ethiopian TV news studio with green and gold lighting" : "a warm modern creator room in Addis Ababa"}. Vertical 9:16 portrait, head and shoulders centred, photorealistic, no text.`, { file: f, mime });
+      res.json({ url: `/api/media/${n}` });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Thumbnail background
+  app.post("/api/thumbnail-bg", async (req, res) => {
+    try {
+      const { topic = "" } = req.body || {};
+      const n = await image(`Vertical 9:16 eye-catching social media thumbnail background about: ${topic}. Bold composition, strong subject in upper half, empty lower third for a title, high contrast, no text, no logos.`);
+      res.json({ url: `/api/media/${n}` });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Engagement / retention prediction (AI review + transparent heuristic)
+  app.post("/api/predict", async (req, res) => {
+    try {
+      const { script = "", hook = "", seconds = 45, studio = "solo", trend = false, hasBroll = false, hasMusic = false, platform: p0 = "TikTok", platforms: pl, history = [], realistic = false } = req.body || {};
+      const plats: string[] = Array.isArray(pl) && pl.length ? pl.map(String).slice(0, 4) : [String(p0)];
+      const platform = plats.join(", ");
+      const hist = (history as any[]).slice(0, 20).map((h) => `- "${h.title}" views=${h.views} retention=${h.retention}%`).join("\n");
+      const data = await llmJSON(SYS, `You are a short-video performance analyst for Ethiopian ${platform} audiences.
+Predict how this video will perform BEFORE publishing. Be honest and calibrated; this is an estimate, not a guarantee.
+Hook: "${hook}"
+Script: """${script}"""
+Length: ${seconds}s. Studio: ${studio}. Photorealistic presenters: ${realistic}. Tied to a current trend: ${trend}. Has B-roll: ${hasBroll}. Has music: ${hasMusic}.
+Assume a small/new Ethiopian creator account (a few hundred to a few thousand followers) unless past results show otherwise. Longer videos (over 60s) usually have lower % retention.
+${hist ? `Creator's past results:\n${hist}` : "No past results yet."}
+Return JSON: {"retention":0-100 (expected average % watched),"hookHold":0-100 (expected % still watching at 3s),"engagement":"low|medium|high","score":0-100,"views":integer (expected total views in first 7 days across all platforms),
+"platforms":[${plats.map((p) => `{"platform":"${p}","views":int,"viewsLow":int,"viewsHigh":int,"retention":0-100,"score":0-100,"note":"short Amharic tip for this platform"}`).join(",")}],
+"reasons":["short Amharic reason", "..."],"fixes":["concrete Amharic improvement", "..."],"altTitles":["Amharic", "Amharic"],"bestTime":"best posting time in Ethiopia (EAT), Amharic"}`);
+      const num = (v: any, d = 0) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : d);
+      const list = plats.map((p) => {
+        const x = (Array.isArray(data.platforms) ? data.platforms : []).find((q: any) => String(q?.platform || "").toLowerCase().startsWith(p.toLowerCase().split(" ")[0])) || {};
+        const v = num(x.views, 0);
+        return { platform: p, views: v, viewsLow: num(x.viewsLow, Math.round(v * 0.5)), viewsHigh: num(x.viewsHigh, Math.round(v * 1.8)), retention: Math.min(100, num(x.retention, num(data.retention))), score: Math.min(100, num(x.score, num(data.score))), note: String(x.note || "") };
+      });
+      res.json({ ...data, platforms: list, views: num(data.views, list.reduce((a, b) => a + b.views, 0)) || list.reduce((a, b) => a + b.views, 0) });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Audience comments -> themes and topic ideas
+  app.post("/api/audience", async (req, res) => {
+    try {
+      const { comments = "", brand = {} } = req.body || {};
+      if (String(comments).trim().length < 10) return res.status(400).json({ message: "አስተያየቶችን ለጥፍ" });
+      const data = await llmJSON(SYS, `These are comments from the creator's followers:
+"""${String(comments).slice(0, 8000)}"""
+Brand: ${JSON.stringify(brand)}. Summarise what the audience wants and propose 4 new short-video topics.
+Return JSON: {"themes":["Amharic theme", "..."],"sentiment":"positive|mixed|negative","topics":[{"title":"Amharic","angle":"Amharic","why":"Amharic","trend":null,"format":"solo|news|panel"}]}`);
+      res.json(data);
+    } catch (e) { fail(res, e); }
+  });
+
+  // Reply drafts for a real comment
+  app.post("/api/reply", async (req, res) => {
+    try {
+      const { comment = "", brand = {}, context = "" } = req.body || {};
+      const data = await llmJSON(SYS, `Write 3 short, kind, on-brand Amharic replies to this comment on our video "${context}". Never insult, never argue; if it is hateful, suggest a calm reply or "hide".
+Comment: "${comment}". Brand: ${JSON.stringify(brand)}.
+Return JSON: {"replies":["...","...","..."],"flag":"ok|hide|report"}`);
+      res.json(data);
+    } catch (e) { fail(res, e); }
+  });
+
+  // ======== TikTok Content Posting API (inbox upload => draft in creator's TikTok app)
+  const tk = () => getSetting("tiktok") || {};
+  app.get("/api/tiktok/status", (_req, res) => { const t = tk(); res.json({ configured: !!(t.clientKey && t.clientSecret), connected: !!t.accessToken, redirectUri: t.redirectUri || "", openId: t.openId || "" }); });
+  app.put("/api/tiktok/config", (req, res) => {
+    const u = requireRole(req, res, ["admin"]); if (u === false) return;
+    const { clientKey = "", clientSecret = "", redirectUri = "" } = req.body || {};
+    setSetting("tiktok", { ...tk(), clientKey: String(clientKey).trim(), clientSecret: String(clientSecret).trim() || tk().clientSecret, redirectUri: String(redirectUri).trim() });
+    audit(u ? u.name : null, "tiktok.config", null);
+    res.json({ ok: true });
+  });
+  app.get("/api/tiktok/auth-url", (_req, res) => {
+    const t = tk();
+    if (!t.clientKey || !t.redirectUri) return res.status(400).json({ message: "TikTok client key እና redirect URI አልተዘጋጁም" });
+    const state = rid(); setSetting("tiktok", { ...t, state });
+    const u = new URL("https://www.tiktok.com/v2/auth/authorize/");
+    u.searchParams.set("client_key", t.clientKey); u.searchParams.set("scope", "user.info.basic,video.upload");
+    u.searchParams.set("response_type", "code"); u.searchParams.set("redirect_uri", t.redirectUri); u.searchParams.set("state", state);
+    res.json({ url: u.toString() });
+  });
+  app.get("/api/tiktok/callback", async (req, res) => {
+    try {
+      const t = tk();
+      if (!req.query.code || req.query.state !== t.state) return res.status(400).send("Invalid TikTok callback");
+      const r = await fetch("https://open.tiktokapis.com/v2/oauth/token/", {
+        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ client_key: t.clientKey, client_secret: t.clientSecret, code: String(req.query.code), grant_type: "authorization_code", redirect_uri: t.redirectUri }),
+      });
+      const j: any = await r.json();
+      if (!j.access_token) return res.status(400).send("TikTok token error: " + (j.error_description || j.error || r.status));
+      setSetting("tiktok", { ...t, accessToken: j.access_token, refreshToken: j.refresh_token, openId: j.open_id, expiresAt: Date.now() + (j.expires_in || 0) * 1000, state: "" });
+      audit(null, "tiktok.connect", null, j.open_id || "");
+      res.send("<html><body style='font-family:sans-serif;padding:24px'><h2>TikTok ተገናኝቷል</h2><p>ይህን ገጽ ዝጋና ወደ ስቱዲዮው ተመለስ።</p></body></html>");
+    } catch (e) { fail(res, e); }
+  });
+  async function tiktokSend(file: string): Promise<string> {
+    const t = tk();
+    if (!t.accessToken) throw new Error("TikTok አልተገናኘም");
+    const buf = fs.readFileSync(file);
+    const init = await fetch("https://open.tiktokapis.com/v2/post/publish/inbox/video/init/", {
+      method: "POST", headers: { Authorization: `Bearer ${t.accessToken}`, "Content-Type": "application/json; charset=UTF-8" },
+      body: JSON.stringify({ source_info: { source: "FILE_UPLOAD", video_size: buf.length, chunk_size: buf.length, total_chunk_count: 1 } }),
+    });
+    const ij: any = await init.json();
+    if (ij?.error?.code && ij.error.code !== "ok") throw new Error(`TikTok: ${ij.error.message || ij.error.code}`);
+    const put = await fetch(ij.data.upload_url, { method: "PUT", headers: { "Content-Type": "video/mp4", "Content-Length": String(buf.length), "Content-Range": `bytes 0-${buf.length - 1}/${buf.length}` }, body: buf });
+    if (!put.ok) throw new Error(`TikTok upload HTTP ${put.status}`);
+    return ij.data.publish_id;
+  }
+  app.post("/api/tiktok/upload", async (req, res) => {
+    try {
+      const u = requireRole(req, res, ["approver", "admin"]); if (u === false) return;
+      const f = fromUrl(req.body?.video);
+      if (!fs.existsSync(f)) return res.status(404).json({ message: "ቪዲዮው አልተገኘም — መጀመሪያ አዘጋጅ" });
+      const id = await tiktokSend(f);
+      audit(u ? u.name : null, "tiktok.upload", Number(req.body?.projectId) || null, id);
+      res.json({ ok: true, publishId: id });
+    } catch (e: any) { res.status(400).json({ message: String(e?.message || e) }); }
+  });
+
+  // ======== YouTube Shorts (YouTube Data API v3), Facebook Page, Instagram Reels (Graph API)
+  const yt = () => getSetting("youtube") || {};
+  const fb = () => getSetting("facebook") || {};
+  const ig = () => getSetting("instagram") || {};
+  const GRAPH = "https://graph.facebook.com/v21.0";
+  app.get("/api/social/status", (_req, res) => {
+    const t = tk(), y = yt(), f = fb(), i = ig();
+    res.json({
+      TikTok: { configured: !!t.clientKey, connected: !!t.accessToken },
+      "YouTube Shorts": { configured: !!(y.clientId && y.clientSecret), connected: !!y.refreshToken, redirectUri: y.redirectUri || "", privacy: y.privacy || "private" },
+      "Facebook Reels": { configured: !!(f.pageId && f.pageToken), connected: !!(f.pageId && f.pageToken), pageId: f.pageId || "" },
+      "Instagram Reels": { configured: !!(i.igUserId && i.accessToken), connected: !!(i.igUserId && i.accessToken), igUserId: i.igUserId || "", publicBase: i.publicBase || "" },
+    });
+  });
+  app.put("/api/social/:platform/config", (req, res) => {
+    const u = requireRole(req, res, ["admin"]); if (u === false) return;
+    const b = req.body || {}; const str = (v: any) => String(v || "").trim();
+    const p = req.params.platform;
+    if (p === "youtube") setSetting("youtube", { ...yt(), clientId: str(b.clientId) || yt().clientId, clientSecret: str(b.clientSecret) || yt().clientSecret, redirectUri: str(b.redirectUri) || yt().redirectUri, privacy: ["private", "unlisted", "public"].includes(b.privacy) ? b.privacy : yt().privacy || "private" });
+    else if (p === "facebook") setSetting("facebook", { ...fb(), pageId: str(b.pageId) || fb().pageId, pageToken: str(b.pageToken) || fb().pageToken });
+    else if (p === "instagram") setSetting("instagram", { ...ig(), igUserId: str(b.igUserId) || ig().igUserId, accessToken: str(b.accessToken) || ig().accessToken, publicBase: str(b.publicBase) || ig().publicBase });
+    else return res.status(400).json({ message: "unknown platform" });
+    audit(u ? u.name : null, `${p}.config`, null);
+    res.json({ ok: true });
+  });
+  app.delete("/api/social/:platform", (req, res) => {
+    const u = requireRole(req, res, ["admin"]); if (u === false) return;
+    const key = ({ youtube: "youtube", facebook: "facebook", instagram: "instagram", tiktok: "tiktok" } as any)[req.params.platform];
+    if (!key) return res.status(400).json({ message: "unknown platform" });
+    setSetting(key, {}); audit(u ? u.name : null, `${key}.disconnect`, null); res.json({ ok: true });
+  });
+  app.get("/api/youtube/auth-url", (_req, res) => {
+    const y = yt();
+    if (!y.clientId || !y.redirectUri) return res.status(400).json({ message: "YouTube client ID እና redirect URI አልተዘጋጁም" });
+    const state = rid(); setSetting("youtube", { ...y, state });
+    const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    u.searchParams.set("client_id", y.clientId); u.searchParams.set("redirect_uri", y.redirectUri); u.searchParams.set("response_type", "code");
+    u.searchParams.set("scope", "https://www.googleapis.com/auth/youtube.upload"); u.searchParams.set("access_type", "offline"); u.searchParams.set("prompt", "consent"); u.searchParams.set("state", state);
+    res.json({ url: u.toString() });
+  });
+  app.get("/api/youtube/callback", async (req, res) => {
+    try {
+      const y = yt();
+      if (!req.query.code || req.query.state !== y.state) return res.status(400).send("Invalid YouTube callback");
+      const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ code: String(req.query.code), client_id: y.clientId, client_secret: y.clientSecret, redirect_uri: y.redirectUri, grant_type: "authorization_code" }) });
+      const j: any = await r.json();
+      if (!j.refresh_token && !j.access_token) return res.status(400).send("YouTube token error: " + (j.error_description || j.error || r.status));
+      setSetting("youtube", { ...y, refreshToken: j.refresh_token || y.refreshToken, accessToken: j.access_token, expiresAt: Date.now() + (j.expires_in || 0) * 1000, state: "" });
+      audit(null, "youtube.connect", null);
+      res.send("<html><body style='font-family:sans-serif;padding:24px'><h2>YouTube ተገናኝቷል</h2><p>ይህን ገጽ ዝጋና ወደ ስቱዲዮው ተመለስ።</p></body></html>");
+    } catch (e) { fail(res, e); }
+  });
+  async function ytToken(): Promise<string> {
+    const y = yt();
+    if (!y.refreshToken) throw new Error("YouTube አልተገናኘም");
+    if (y.accessToken && y.expiresAt > Date.now() + 60000) return y.accessToken;
+    const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: y.clientId, client_secret: y.clientSecret, refresh_token: y.refreshToken, grant_type: "refresh_token" }) });
+    const j: any = await r.json();
+    if (!j.access_token) throw new Error("YouTube token refresh failed: " + (j.error_description || j.error || r.status));
+    setSetting("youtube", { ...y, accessToken: j.access_token, expiresAt: Date.now() + (j.expires_in || 0) * 1000 });
+    return j.access_token;
+  }
+  async function youtubeSend(file: string, title: string, description: string, tags: string[]): Promise<string> {
+    const token = await ytToken();
+    const meta = { snippet: { title: (title.includes("#Shorts") ? title : `${title} #Shorts`).slice(0, 100), description: description.slice(0, 4900), tags: tags.map((t) => t.replace(/^#/, "")).slice(0, 15), categoryId: "22" }, status: { privacyStatus: yt().privacy || "private", selfDeclaredMadeForKids: false, containsSyntheticMedia: true } };
+    const boundary = "studio" + rid();
+    const head = Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: video/mp4\r\n\r\n`);
+    const body = Buffer.concat([head, fs.readFileSync(file), Buffer.from(`\r\n--${boundary}--\r\n`)]);
+    const r = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}`, "Content-Length": String(body.length) }, body });
+    const j: any = await r.json();
+    if (!r.ok) throw new Error(`YouTube: ${j?.error?.message || r.status}`);
+    return j.id;
+  }
+  async function facebookSend(file: string, description: string, title: string): Promise<string> {
+    const f = fb();
+    if (!f.pageId || !f.pageToken) throw new Error("Facebook Page አልተገናኘም");
+    const form = new FormData();
+    form.append("access_token", f.pageToken); form.append("description", description); form.append("title", title.slice(0, 255));
+    form.append("source", new Blob([fs.readFileSync(file)], { type: "video/mp4" }), path.basename(file));
+    const r = await fetch(`https://graph-video.facebook.com/v21.0/${encodeURIComponent(f.pageId)}/videos`, { method: "POST", body: form });
+    const j: any = await r.json();
+    if (!r.ok || !j.id) throw new Error(`Facebook: ${j?.error?.message || r.status}`);
+    return j.id;
+  }
+  async function instagramSend(file: string, caption: string): Promise<string> {
+    const i = ig();
+    if (!i.igUserId || !i.accessToken) throw new Error("Instagram አልተገናኘም");
+    if (!i.publicBase) throw new Error("Instagram የቪዲዮውን የህዝብ URL ይፈልጋል — የታተመውን የአፕ አድራሻ (Public base URL) አስገባ");
+    const videoUrl = `${String(i.publicBase).replace(/\/$/, "")}/api/media/${path.basename(file)}`;
+    const q = (o: Record<string, string>) => new URLSearchParams({ ...o, access_token: i.accessToken });
+    const c = await fetch(`${GRAPH}/${encodeURIComponent(i.igUserId)}/media`, { method: "POST", body: q({ media_type: "REELS", video_url: videoUrl, caption: caption.slice(0, 2200) }) });
+    const cj: any = await c.json();
+    if (!cj.id) throw new Error(`Instagram: ${cj?.error?.message || c.status}`);
+    for (let k = 0; k < 40; k++) {
+      await new Promise((r) => setTimeout(r, 5000));
+      const st: any = await (await fetch(`${GRAPH}/${cj.id}?${q({ fields: "status_code" })}`)).json();
+      if (st.status_code === "FINISHED") break;
+      if (st.status_code === "ERROR" || st.status_code === "EXPIRED") throw new Error("Instagram ቪዲዮውን ማስኬድ አልቻለም");
+    }
+    const p = await fetch(`${GRAPH}/${encodeURIComponent(i.igUserId)}/media_publish`, { method: "POST", body: q({ creation_id: cj.id }) });
+    const pj: any = await p.json();
+    if (!pj.id) throw new Error(`Instagram: ${pj?.error?.message || p.status}`);
+    return pj.id;
+  }
+  // One click => every selected platform. Platforms without an API connection come back as "manual".
+  app.post("/api/publish", async (req, res) => {
+    try {
+      const u = requireRole(req, res, ["approver", "admin"]); if (u === false) return;
+      const { video = "", platforms = [], caption = "", title = "", hashtags = [], projectId = null } = req.body || {};
+      const f = fromUrl(video);
+      if (!video || !fs.existsSync(f)) return res.status(404).json({ message: "ቪዲዮው አልተገኘም — መጀመሪያ አዘጋጅ" });
+      const tags: string[] = (hashtags as any[]).map(String);
+      const text = [caption, tags.join(" ")].filter(Boolean).join("\n\n");
+      const st = { TikTok: !!tk().accessToken, "YouTube Shorts": !!yt().refreshToken, "Facebook Reels": !!(fb().pageId && fb().pageToken), "Instagram Reels": !!(ig().igUserId && ig().accessToken) } as Record<string, boolean>;
+      const results = await Promise.all((platforms as string[]).slice(0, 4).map(async (p) => {
+        if (!st[p]) return { platform: p, ok: false, mode: "manual", message: "API አልተገናኘም — አውርድና በእጅ ጫን" };
+        try {
+          const ref = p === "TikTok" ? await tiktokSend(f) : p === "YouTube Shorts" ? await youtubeSend(f, String(title), text, tags) : p === "Facebook Reels" ? await facebookSend(f, text, String(title)) : await instagramSend(f, text);
+          audit(u ? u.name : null, "publish", Number(projectId) || null, `${p}: ${ref}`);
+          return { platform: p, ok: true, mode: "api", ref, message: p === "TikTok" ? "ወደ TikTok Inbox ተልኳል" : p === "YouTube Shorts" ? `ተጭኗል (${yt().privacy || "private"})` : "ተለጥፏል" };
+        } catch (e: any) { return { platform: p, ok: false, mode: "error", message: String(e?.message || e).slice(0, 200) }; }
+      }));
+      res.json({ results });
+    } catch (e) { fail(res, e); }
+  });
+}

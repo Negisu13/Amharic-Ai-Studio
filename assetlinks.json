@@ -1,0 +1,10 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "app.pplx.negisu_ai_agent",
+    "sha256_cert_fingerprints": [
+      "1C:60:2E:89:29:57:E7:15:DE:B9:6D:AB:17:77:1F:D2:7D:8C:46:82:32:63:83:DB:DC:2D:9A:DF:0A:74:DB:0E"
+    ]
+  }
+}]
