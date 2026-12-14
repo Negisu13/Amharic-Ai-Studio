@@ -17,9 +17,9 @@ function conn(): { base: string; headers: Record<string, string> } | null {
 
 export const geminiEnabled = () => conn() !== null;
 
-const TEXT_MODEL = process.env.GEMINI_TEXT_MODEL || "gemini-2.5-flash";
+const TEXT_MODEL = process.env.GEMINI_TEXT_MODEL || "gemini-3.5-flash-lite";
 const TTS_MODEL = process.env.GEMINI_TTS_MODEL || "gemini-2.5-flash-preview-tts";
-const IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
+const IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || "gemini-3.1-flash-image";
 
 async function generate(model: string, body: any, timeoutMs = 180000): Promise<any> {
   const c = conn();
@@ -92,7 +92,10 @@ export async function geminiImage(prompt: string, aspectRatio = "9:16"): Promise
   return Buffer.from(p.inlineData.data, "base64");
 }
 
-const VIDEO_MODEL = process.env.GEMINI_VIDEO_MODEL || "veo-3.0-fast-generate-001";
+// Model ids change often: use GEMINI_VIDEO_MODEL to pin one; otherwise try the known Gemini API Veo ids in order.
+const VIDEO_MODELS = process.env.GEMINI_VIDEO_MODEL
+  ? [process.env.GEMINI_VIDEO_MODEL]
+  : ["veo-3.1-fast-generate-preview", "veo-3.1-generate-preview", "veo-3.1-fast-generate-001", "veo-3.0-fast-generate-001"];
 const cap = (v: string) => (v ? v.charAt(0).toUpperCase() + v.slice(1).toLowerCase() : "Kore");
 
 /** Two-speaker dialogue TTS. lines: [{speaker:"A"|"B", text}] ; voices: {A:"kore",B:"charon"} */
@@ -143,12 +146,19 @@ export async function geminiVideo(prompt: string, img?: { data: Buffer; mime: st
   if (!c) throw new Error("Gemini API key አልተዘጋጀም");
   const instance: any = { prompt };
   if (img) instance.image = { bytesBase64Encoded: img.data.toString("base64"), mimeType: img.mime };
-  const r = await fetch(`${c.base}/v1beta/models/${VIDEO_MODEL}:predictLongRunning`, {
-    method: "POST", headers: { "content-type": "application/json", ...c.headers },
-    body: JSON.stringify({ instances: [instance], parameters: { aspectRatio: "9:16" } }),
-  });
-  let op: any = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(op?.error?.message || `Veo HTTP ${r.status}`);
+  let op: any = {};
+  let lastErr = "";
+  for (const model of VIDEO_MODELS) {
+    const r = await fetch(`${c.base}/v1beta/models/${model}:predictLongRunning`, {
+      method: "POST", headers: { "content-type": "application/json", ...c.headers },
+      body: JSON.stringify({ instances: [instance], parameters: { aspectRatio: "9:16" } }),
+    });
+    op = await r.json().catch(() => ({}));
+    if (r.ok) { lastErr = ""; break; }
+    lastErr = op?.error?.message || `Veo HTTP ${r.status}`;
+    if (!/not found|not supported|no longer available/i.test(lastErr)) break; // real error (quota, key…): stop
+  }
+  if (lastErr) throw new Error(lastErr);
   const t0 = Date.now();
   while (!op.done) {
     if (Date.now() - t0 > 6 * 60 * 1000) throw new Error("Veo timeout");
@@ -177,3 +187,13 @@ export async function geminiVision(data: Buffer, mime: string, system: string, p
 
 export const NO_AI_MESSAGE =
   "AI አልተዘጋጀም — በ .env ፋይል ውስጥ GEMINI_API_KEY ያስገቡና ሰርቨሩን እንደገና ያስጀምሩ (ናሙና፦ .env.example)።";
+
+/** Music with Lyria: "clip" model = 30 s, full model = complete song. Returns audio plus generated lyrics. */
+export async function geminiMusic(prompt: string, full = false): Promise<{ audio: Buffer; mime: string; lyrics: string }> {
+  const model = full ? (process.env.GEMINI_MUSIC_FULL_MODEL || "lyria-3.5") : (process.env.GEMINI_MUSIC_CLIP_MODEL || "lyria-3-clip-preview");
+  const j = await generate(model, { contents: [{ role: "user", parts: [{ text: prompt }] }] }, 280000);
+  const ps = parts(j);
+  const a = ps.find((p: any) => p.inlineData?.data);
+  if (!a) throw new Error("ሙዚቃ አልተፈጠረም — ሞዴሉ ድምጽ አልመለሰም");
+  return { audio: Buffer.from(a.inlineData.data, "base64"), mime: a.inlineData.mimeType || "audio/mpeg", lyrics: ps.filter((p: any) => p.text).map((p: any) => p.text).join("\n").trim() };
+}

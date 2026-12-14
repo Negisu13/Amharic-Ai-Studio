@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { MusicPanel } from "@/components/MusicPanel";
 import {
   Sparkles, TrendingUp, FileText, Mic, Film, ShieldCheck, CheckCircle2, FolderOpen, UserCog, Loader2, Wand2,
   RefreshCw, Upload, Download, ExternalLink, Copy, AlertTriangle, XCircle, Circle, Plus, Trash2, Lock,
@@ -305,6 +306,16 @@ export default function Home() {
   const presenterStudio = () => run("pstudio", async () => {
     const r = await postJSON<{ url: string }>("/api/presenter-studio", { presenterUrl: data.presenterUrl, studio: data.studio });
     up({ bgUrl: r.url, presenterMode: "none", kenBurns: true });
+  });
+  // translate subtitles + hook + ticker headlines so the video can show two languages
+  const translateAll = (_tl?: ProjectData["textLang"]) => run("translate", async () => {
+    const d = data;
+    const to = d.language === "en" ? "am" : "en";
+    const heads = [d.script?.title || d.topic || "", ...(d.tickerItems || [])];
+    const texts = [...d.segments.map((g) => g.text), d.script?.hook || "", ...heads];
+    const r = await postJSON<{ texts: string[] }>("/api/translate", { texts, to });
+    const n = d.segments.length;
+    up({ i18n: { to, segments: r.texts.slice(0, n), hook: r.texts[n] || "", ticker: r.texts.slice(n + 1) } });
   });
   const uploadLogo = (file: File) => run("logo", async () => { const r = await uploadFile(file); up({ logoUrl: r.url }); });
   const uploadPresenterB = (file: File) => run("upload", async () => { const r = await uploadFile(file); up({ presenterBUrl: r.url }); });
@@ -895,7 +906,7 @@ export default function Home() {
         {(data.presenterMode === "real" || ((data.presenterMode || "auto") === "auto" && data.studio !== "solo")) && !data.presenterUrl && (
           <EvidencePanel data={data} up={up} uploadFile={uploadFile} busy={!!busy} onRewrite={() => { setStep(2); genScript(); }} />
         )}
-        <BroadcastPanel data={data} up={up} onLogo={uploadLogo} radarHeads={() => radarItems().filter((x) => x.titleAm).map((x) => x.titleAm)} />
+        <BroadcastPanel data={data} up={up} onLogo={uploadLogo} onTranslate={translateAll} translating={busy === "translate"} radarHeads={() => radarItems().filter((x) => x.titleAm).map((x) => x.titleAm)} />
         {data.presenterMode === "avatar" && (
           <div className="grid gap-3 sm:grid-cols-2">
             {avatarPicker("avatar", data.avatar || defaultAvatar)}
@@ -966,9 +977,10 @@ export default function Home() {
             <Label className="flex items-center gap-1"><Music className="h-4 w-4" /> የጀርባ ሙዚቃ</Label>
             <Select value={data.music?.style || "none"} onValueChange={(v) => up({ music: { volume: 0.3, duck: true, ...(data.music || {}), style: v as any } })}>
               <SelectTrigger data-testid="select-music"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="none">ሙዚቃ የለም</SelectItem><SelectItem value="calm">የተረጋጋ</SelectItem><SelectItem value="upbeat">ፈጣን</SelectItem><SelectItem value="news">የዜና ምት</SelectItem></SelectContent>
+              <SelectContent><SelectItem value="none">ሙዚቃ የለም</SelectItem><SelectItem value="calm">የተረጋጋ</SelectItem><SelectItem value="upbeat">ፈጣን</SelectItem><SelectItem value="news">የዜና ምት</SelectItem><SelectItem value="custom">የራስህ / AI ሙዚቃ</SelectItem></SelectContent>
             </Select>
           </div>
+          {data.music?.style === "custom" && <MusicPanel data={data} up={up} />}
           <div className="space-y-2">
             <Label>የሙዚቃ መጠን፦ <span className="font-num">{Math.round((data.music?.volume ?? 0.3) * 100)}%</span></Label>
             <Slider min={0} max={1} step={0.05} value={[data.music?.volume ?? 0.3]} onValueChange={([v]) => up({ music: { style: "calm", duck: true, ...(data.music || {}), volume: v } })} data-testid="slider-music" />
@@ -1046,13 +1058,27 @@ export default function Home() {
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label>Lower-third ስም</Label>
+          <Label>{data.studio === "panel" ? "የአቅራቢ A ስም" : "Lower-third ስም"}</Label>
           <Input placeholder="ለምሳሌ፦ ነጋሱ ሲሳይ" value={data.style.lowerName} onChange={(e) => up({ style: { ...data.style, lowerName: e.target.value } })} data-testid="input-lower-name" />
         </div>
         <div className="space-y-1.5">
-          <Label>Lower-third ማዕረግ</Label>
-          <Input placeholder="ለምሳሌ፦ የቴክ ዘጋቢ" value={data.style.lowerRole} onChange={(e) => up({ style: { ...data.style, lowerRole: e.target.value } })} data-testid="input-lower-role" />
+          <Label>{data.studio === "panel" ? "የአቅራቢ A ማዕረግ" : "Lower-third ማዕረግ"}</Label>
+          {data.studio === "panel"
+            ? <Input placeholder="ለምሳሌ፦ የፖለቲካ ተንታኝ" value={data.style.titleA || ""} onChange={(e) => up({ style: { ...data.style, titleA: e.target.value } })} data-testid="input-title-a" />
+            : <Input placeholder="ለምሳሌ፦ የቴክ ዘጋቢ" value={data.style.lowerRole} onChange={(e) => up({ style: { ...data.style, lowerRole: e.target.value } })} data-testid="input-lower-role" />}
         </div>
+        {data.studio === "panel" && (
+          <>
+            <div className="space-y-1.5">
+              <Label>የአቅራቢ B ስም</Label>
+              <Input placeholder="ለምሳሌ፦ ሰላም አበበ" value={data.style.nameB ?? data.style.lowerRole ?? ""} onChange={(e) => up({ style: { ...data.style, nameB: e.target.value } })} data-testid="input-name-b" />
+            </div>
+            <div className="space-y-1.5">
+              <Label>የአቅራቢ B ማዕረግ</Label>
+              <Input placeholder="ለምሳሌ፦ የኢኮኖሚ ባለሙያ" value={data.style.titleB || ""} onChange={(e) => up({ style: { ...data.style, titleB: e.target.value } })} data-testid="input-title-b" />
+            </div>
+          </>
+        )}
         {mode === "pro" && (
           <>
             <div className="space-y-2">

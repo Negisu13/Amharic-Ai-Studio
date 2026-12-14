@@ -1,6 +1,6 @@
 // Broadcast overlay for TikTok Mizan: brand logo (top-right), live clock + Ethiopian date,
 // weather strip for major Ethiopian cities, and a red/yellow scrolling breaking-news ticker.
-import type { ProjectData } from "@/lib/studio";
+import { type ProjectData, bi, langShow, introOf, INTRO_DUR } from "@/lib/studio";
 
 export type Weather = { cities: { name: string; temp: number; text: string }[]; observed_at: string };
 type Ov = { logo: boolean; brandText: string; clock: boolean; weather: boolean; ticker: boolean };
@@ -26,6 +26,25 @@ export function etDateLabel() {
   return `${ET_DAYS[a.getDay()]} ${ET_MONTHS[e.month - 1]} ${e.day}, ${e.year} ዓ.ም.`;
 }
 
+/** Ticker headlines in the shown language(s). */
+export function tickerHeads(d: ProjectData): string[] {
+  const am = [d.script?.title || d.topic || "", ...(d.tickerItems || [])].map((x) => x.trim());
+  const en = d.i18n?.ticker || [];
+  const tl = d.textLang || "main";
+  return am.map((a, i) => {
+    const o = (en[i] || "").trim();
+    if (tl === "main" || !o) return a;
+    return tl === "other" ? o : a ? `${a}  |  ${o}` : o;
+  }).filter(Boolean);
+}
+export const tickerLabelOf = (d: ProjectData) => bi(d, d.tickerLabel || "ሰበር ዜና", d.tickerLabelEn || "BREAKING NEWS");
+const clockSub = (d: ProjectData) => { const s = langShow(d); return s.en && !s.am ? "Addis Ababa" : "አዲስ አበባ"; };
+function dateLabel(d: ProjectData) {
+  const s = langShow(d);
+  if (s.am) return etDateLabel();
+  return new Date().toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Addis_Ababa" });
+}
+
 function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
@@ -36,24 +55,27 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
   // ---- brand logo, top-right (uploaded logo, or the TikTok Mizan wordmark)
   let logoBottom = 60;
   if (ov.logo) {
-    const xR = W - 30, yT = 56;
+    const sc = Math.max(0.8, Math.min(2.2, d.logoScale ?? 1.6));
+    const xR = W - 24, yT = 52;
     if (logo && logo.width) {
-      const lw = Math.min(150, (logo.width / logo.height) * 74), lh = (logo.height / logo.width) * lw;
-      ctx.globalAlpha = 0.95; ctx.drawImage(logo, xR - lw, yT, lw, lh); ctx.globalAlpha = 1; logoBottom = yT + lh;
+      const lw = Math.min(150 * sc, (logo.width / logo.height) * 74 * sc), lh = (logo.height / logo.width) * lw;
+      ctx.globalAlpha = 0.97; ctx.drawImage(logo, xR - lw, yT, lw, lh); ctx.globalAlpha = 1; logoBottom = yT + lh;
     } else {
       const parts = (ov.brandText || "TikTok Mizan").trim().split(/\s+/);
       const top = parts.length > 1 ? parts.slice(0, -1).join(" ") : "";
       const main = parts[parts.length - 1].toUpperCase();
+      ctx.save(); ctx.translate(xR, yT); ctx.scale(sc, sc);
       ctx.font = `900 34px "Inter", ${FONT}`; const mw = ctx.measureText(main).width;
       ctx.font = `700 15px "Inter", ${FONT}`; const tw = top ? ctx.measureText(top.toUpperCase()).width : 0;
-      const bw = Math.max(mw, tw) + 34, bh = top ? 70 : 54, x = xR - bw;
-      ctx.fillStyle = "rgba(6,8,14,0.72)"; rr(ctx, x, yT, bw, bh, 10); ctx.fill();
-      ctx.strokeStyle = accent; ctx.lineWidth = 2.5; rr(ctx, x, yT, bw, bh, 10); ctx.stroke();
+      const bw = Math.max(mw, tw) + 34, bh = top ? 70 : 54, x = -bw;
+      ctx.fillStyle = "rgba(6,8,14,0.78)"; rr(ctx, x, 0, bw, bh, 10); ctx.fill();
+      ctx.strokeStyle = accent; ctx.lineWidth = 2.5; rr(ctx, x, 0, bw, bh, 10); ctx.stroke();
       // twin-tone accent stripes (cyan/magenta) on the left edge
-      ctx.fillStyle = "#25F4EE"; ctx.fillRect(x + 8, yT + 10, 4, bh - 20); ctx.fillStyle = "#FE2C55"; ctx.fillRect(x + 14, yT + 10, 4, bh - 20);
-      if (top) { ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.font = `700 15px "Inter", ${FONT}`; ctx.fillText(top.toUpperCase(), x + 26, yT + 19); }
-      ctx.fillStyle = "#fff"; ctx.font = `900 34px "Inter", ${FONT}`; ctx.fillText(main, x + 26, yT + (top ? 47 : bh / 2 + 1));
-      logoBottom = yT + bh;
+      ctx.fillStyle = "#25F4EE"; ctx.fillRect(x + 8, 10, 4, bh - 20); ctx.fillStyle = "#FE2C55"; ctx.fillRect(x + 14, 10, 4, bh - 20);
+      if (top) { ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.font = `700 15px "Inter", ${FONT}`; ctx.fillText(top.toUpperCase(), x + 26, 19); }
+      ctx.fillStyle = "#fff"; ctx.font = `900 34px "Inter", ${FONT}`; ctx.fillText(main, x + 26, top ? 47 : bh / 2 + 1);
+      ctx.restore();
+      logoBottom = yT + bh * sc;
     }
   }
   // ---- live clock (Addis Ababa) under the logo when there is no ticker
@@ -62,7 +84,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
   const blink = Math.floor(t * 2) % 2 === 0 ? ":" : " ";
   if (ov.clock && !ov.ticker) {
     ctx.font = `800 26px "Inter", ${FONT}`; const txt = `${hh}${blink}${mi}`;
-    const sub = "አዲስ አበባ"; ctx.font = `600 15px ${FONT}`; const sw = ctx.measureText(sub).width; ctx.font = `800 26px "Inter", ${FONT}`;
+    const sub = clockSub(d); ctx.font = `600 15px ${FONT}`; const sw = ctx.measureText(sub).width; ctx.font = `800 26px "Inter", ${FONT}`;
     const bw = Math.max(ctx.measureText("00:00").width, sw) + 28, x = W - 30 - bw, y = logoBottom + 10;
     ctx.fillStyle = "#b3261e"; rr(ctx, x, y, bw, 58, 8); ctx.fill();
     ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(txt, x + bw / 2, y + 22);
@@ -74,9 +96,9 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     const wy = ov.ticker ? ty - 38 : H - 52, wh = 36;
     ctx.fillStyle = "rgba(6,10,22,0.82)"; ctx.fillRect(0, wy, W, wh);
     ctx.font = `700 18px ${FONT}`;
-    const lab = "የአየር ሁኔታ"; const lw = ctx.measureText(lab).width + 24;
+    const lab = bi(d, "የአየር ሁኔታ", "Weather"); const lw = ctx.measureText(lab).width + 24;
     ctx.fillStyle = "#1b4f9c"; ctx.fillRect(0, wy, lw, wh); ctx.fillStyle = "#fff"; ctx.fillText(lab, 12, wy + wh / 2 + 1);
-    const date = etDateLabel(); ctx.font = `600 17px ${FONT}`; const dw = ctx.measureText(date).width + 24;
+    const date = dateLabel(d); ctx.font = `600 17px ${FONT}`; const dw = ctx.measureText(date).width + 24;
     ctx.fillStyle = "rgba(255,255,255,0.12)"; ctx.fillRect(W - dw, wy, dw, wh); ctx.fillStyle = "#fff"; ctx.fillText(date, W - dw + 12, wy + wh / 2 + 1);
     const cities = weather?.cities || [];
     if (cities.length) {
@@ -88,7 +110,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
   }
   if (ov.ticker) {
     // label: red box with a pulsing live dot, measured so the word is never cut ("ሰበር ዜና")
-    const label = d.tickerLabel || "ሰበር ዜና";
+    const label = tickerLabelOf(d);
     ctx.font = `800 25px ${FONT}`;
     const lw = Math.ceil(ctx.measureText(label).width) + 62;
     ctx.fillStyle = accent; ctx.fillRect(0, ty, W, tickH);
@@ -102,10 +124,10 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
       ctx.font = `800 25px "Inter", ${FONT}`; cw = ctx.measureText("00:00").width + 30;
       ctx.fillStyle = "#0b0d12"; ctx.fillRect(W - cw, ty, cw, tickH);
       ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(`${hh}${blink}${mi}`, W - cw / 2, ty + 24);
-      ctx.font = `600 13px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillText("አዲስ አበባ", W - cw / 2, ty + 47); ctx.textAlign = "left";
+      ctx.font = `600 13px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillText(clockSub(d), W - cw / 2, ty + 47); ctx.textAlign = "left";
     }
     // scrolling marquee of full headlines
-    const heads = [d.script?.title || d.topic || "", ...(d.tickerItems || [])].map((x) => x.trim()).filter(Boolean);
+    const heads = tickerHeads(d);
     if (!heads.length) heads.push("TikTok Mizan");
     const tick = heads.join("   ◆   ") + "   ◆   ";
     ctx.save(); ctx.beginPath(); ctx.rect(lw + 22, ty, W - lw - 22 - cw, tickH); ctx.clip();
@@ -116,4 +138,78 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.fillRect(0, ty + tickH - 3, W, 3);
   }
   ctx.restore();
+}
+
+/** TV-style name + title lower-third. side "left" anchors at x=pad, "right" mirrors from the right edge. */
+export function drawNameBar(ctx: CanvasRenderingContext2D, o: { W: number; y: number; side: "left" | "right"; name: string; title?: string; accent: string; FONT: string; active?: boolean; maxW?: number }) {
+  const { W, y, side, name, title, accent, FONT } = o, active = o.active !== false, maxW = o.maxW ?? 330, pad = 30;
+  if (!name && !title) return;
+  ctx.save(); ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.globalAlpha = active ? 1 : 0.62;
+  const fit = (txt: string, weight: number, size: number, min: number) => {
+    let fs = size; ctx.font = `${weight} ${fs}px ${FONT}`;
+    while (fs > min && ctx.measureText(txt).width > maxW - 56) { fs -= 1; ctx.font = `${weight} ${fs}px ${FONT}`; }
+    let t = txt; while (t.length > 3 && ctx.measureText(t).width > maxW - 56) t = t.slice(0, -2) + "…";
+    return { t, fs, w: ctx.measureText(t).width };
+  };
+  const n = name ? fit(name, 800, 32, 20) : null;
+  const tt = title ? fit(title, 600, 23, 16) : null;
+  const nw = n ? n.w + 50 : 0, tw = tt ? tt.w + 36 : 0;
+  const x = side === "left" ? pad : W - pad - Math.max(nw, tw);
+  let yy = y;
+  if (n) {
+    ctx.fillStyle = "#ffffff"; rr(ctx, x, yy, nw, 54, 6); ctx.fill();
+    ctx.fillStyle = active ? accent : "#9aa5a0"; ctx.fillRect(x, yy, 9, 54);
+    ctx.fillStyle = "#0f3d30"; ctx.font = `800 ${n.fs}px ${FONT}`; ctx.fillText(n.t, x + 24, yy + 28); yy += 58;
+  }
+  if (tt) {
+    ctx.fillStyle = "#0f3d30"; rr(ctx, x, yy, tw, 40, 6); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = `600 ${tt.fs}px ${FONT}`; ctx.fillText(tt.t, x + 18, yy + 21);
+  }
+  ctx.restore();
+}
+
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+const easeOut = (x: number) => 1 - Math.pow(1 - clamp01(x), 3);
+const easeIO = (x: number) => { x = clamp01(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+const easeBack = (x: number) => { x = clamp01(x); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+
+/** Studio opening animation (INTRO_DUR seconds): brand reveal on dark curtains that part to uncover the studio. */
+export function drawIntro(ctx: CanvasRenderingContext2D, o: { W: number; H: number; t: number; d: ProjectData; logo: HTMLImageElement | null; accent: string; FONT: string }) {
+  const { W, H, t, d, logo, accent, FONT } = o;
+  const iv = introOf(d);
+  if (!iv.on || t < 0 || t >= INTRO_DUR) return;
+  const wipeStart = 1.45, wp = easeIO((t - wipeStart) / (INTRO_DUR - wipeStart)), half = H / 2;
+  const curtain = () => {
+    const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#05121b"); g.addColorStop(1, "#0b2c23");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // slowly turning light rays
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(t * 0.35); ctx.globalAlpha = 0.07; ctx.fillStyle = "#ffffff";
+    for (let i = 0; i < 6; i++) { ctx.rotate(Math.PI / 3); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-90, -H); ctx.lineTo(90, -H); ctx.closePath(); ctx.fill(); }
+    ctx.restore();
+    // brand bars sliding in (cyan / magenta / accent)
+    const bars = ["#25F4EE", "#FE2C55", accent];
+    bars.forEach((c, k) => { const p = easeOut((t - 0.05 - k * 0.09) / 0.55), bw = W * 0.62 * p; ctx.fillStyle = c; ctx.fillRect(W / 2 - bw / 2, H / 2 + 118 + k * 14, bw, 8); });
+    // wordmark / uploaded logo pops in
+    const pop = 0.55 + 0.45 * easeBack((t - 0.1) / 0.6), al = clamp01((t - 0.1) / 0.3);
+    ctx.save(); ctx.translate(W / 2, H / 2 - 20); ctx.scale(pop, pop); ctx.globalAlpha = al; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    if (logo && logo.width) {
+      const lw = Math.min(460, (logo.width / logo.height) * 220), lh = (logo.height / logo.width) * lw;
+      ctx.drawImage(logo, -lw / 2, -lh / 2, lw, lh);
+    } else {
+      const parts = iv.text.trim().split(/\s+/), top = parts.length > 1 ? parts.slice(0, -1).join(" ") : "", main = parts[parts.length - 1].toUpperCase();
+      ctx.shadowColor = accent; ctx.shadowBlur = 28;
+      if (top) { ctx.fillStyle = "rgba(255,255,255,0.88)"; ctx.font = `800 40px "Inter", ${FONT}`; ctx.fillText(top.toUpperCase(), 0, -78); }
+      let fs = 132; ctx.font = `900 ${fs}px "Inter", ${FONT}`;
+      while (fs > 56 && ctx.measureText(main).width > W - 90) { fs -= 6; ctx.font = `900 ${fs}px "Inter", ${FONT}`; }
+      ctx.fillStyle = "#ffffff"; ctx.fillText(main, 0, top ? 8 : 0);
+    }
+    ctx.restore();
+    // subtitle line
+    if (iv.sub) { ctx.save(); ctx.globalAlpha = clamp01((t - 0.55) / 0.35); ctx.fillStyle = accent; ctx.font = `700 38px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(iv.sub, W / 2, H / 2 + 80); ctx.restore(); }
+    // light sweep across the title
+    const sw = (t - 0.7) / 0.7;
+    if (sw > 0 && sw < 1) { const x = -200 + sw * (W + 400), gg = ctx.createLinearGradient(x - 80, 0, x + 80, 0); gg.addColorStop(0, "rgba(255,255,255,0)"); gg.addColorStop(0.5, "rgba(255,255,255,0.22)"); gg.addColorStop(1, "rgba(255,255,255,0)"); ctx.fillStyle = gg; ctx.fillRect(0, H / 2 - 150, W, 300); }
+  };
+  ctx.save(); ctx.translate(0, -wp * half); ctx.beginPath(); ctx.rect(0, 0, W, half); ctx.clip(); curtain(); ctx.restore();
+  ctx.save(); ctx.translate(0, wp * half); ctx.beginPath(); ctx.rect(0, half, W, half); ctx.clip(); curtain(); ctx.restore();
 }

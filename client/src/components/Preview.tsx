@@ -1,9 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Avatar, ProjectData } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose } from "./studioScene";
-import { deskOf, overlayOf, catOf } from "@/lib/studio";
+import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
-import { drawBroadcast, type Weather } from "./broadcast";
+import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, type Weather } from "./broadcast";
 import { media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl } from "@/lib/studio";
 
 export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }> };
@@ -125,7 +125,7 @@ function drawAvatar(ctx: CanvasRenderingContext2D, a: Avatar, cx: number, cy: nu
   ctx.restore();
 }
 
-type MusicNodes = { gain: GainNode; stop: () => void };
+type MusicNodes = { gain: GainNode; stop: () => void; scale: number };
 function startMusic(ac: AudioContext, out: AudioNode[], style: string, volume: number): MusicNodes {
   const gain = ac.createGain(); gain.gain.value = volume * 0.25;
   out.forEach((o) => gain.connect(o));
@@ -146,7 +146,19 @@ function startMusic(ac: AudioContext, out: AudioNode[], style: string, volume: n
       o.connect(g); g.connect(gain); o.start(t0); o.stop(t0 + 0.2);
     }, period);
   }
-  return { gain, stop: () => { clearInterval(chord); if (beat) clearInterval(beat); oscs.forEach((o) => { try { o.stop(); } catch {} }); gain.disconnect(); } };
+  return { gain, scale: 0.25, stop: () => { clearInterval(chord); if (beat) clearInterval(beat); oscs.forEach((o) => { try { o.stop(); } catch {} }); gain.disconnect(); } };
+}
+
+/** Own / AI-generated track (looped), routed like the synthesized music so it is also recorded. */
+function startCustomMusic(ac: AudioContext, out: AudioNode[], url: string, volume: number): MusicNodes {
+  const gain = ac.createGain(); gain.gain.value = volume * 0.8;
+  out.forEach((o) => gain.connect(o));
+  let src: AudioBufferSourceNode | null = null, dead = false;
+  fetch(media(url)).then((r) => r.arrayBuffer()).then((b) => ac.decodeAudioData(b)).then((buf) => {
+    if (dead) return;
+    src = ac.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(gain); src.start();
+  }).catch(() => {});
+  return { gain, scale: 0.8, stop: () => { dead = true; try { src?.stop(); } catch {} gain.disconnect(); } };
 }
 
 export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data }, ref) => {
@@ -324,7 +336,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       ctx.fillStyle = shade; ctx.fillRect(0, 0, W, H);
     }
     if (music.current && actx.current && d.music?.duck !== false) {
-      const vol = (d.music?.volume ?? 0.3) * 0.25;
+      const vol = (d.music?.volume ?? 0.3) * music.current.scale;
       music.current.gain.gain.setTargetAtTime(level > 0.06 ? vol * 0.3 : vol, actx.current.currentTime, 0.12);
     }
 
@@ -398,10 +410,12 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       ([["A", 186, presenter], ["B", W - 186, presenterB]] as const).forEach(([k, x, img]) => {
         let tagY = cy + 140 + 49;
         if (!avatarMode) { const r2 = drawCard(img, x, top, cardW, cardH, sp === k, k === "A" ? 0 : 1.9); tagY = r2.y + r2.ch + 36; }
-        const name = k === "A" ? d.style.lowerName || "አቅራቢ A" : d.style.lowerRole || "አቅራቢ B";
+        const name = k === "A" ? d.style.lowerName || "አቅራቢ A" : d.style.nameB ?? (d.style.lowerRole || "አቅራቢ B");
+        const ptitle = k === "A" ? d.style.titleA : d.style.titleB;
         const tw = ctx.measureText(name).width + 30;
         ctx.fillStyle = sp === k ? accent : "rgba(0,0,0,0.6)"; roundRect(ctx, x - tw / 2, tagY - 23, tw, 44, 8); ctx.fill();
         ctx.fillStyle = sp === k ? "#111" : "#fff"; ctx.fillText(name, x, tagY);
+        if (ptitle) { ctx.font = `600 22px ${FONT}`; const pw2 = ctx.measureText(ptitle).width + 26; ctx.fillStyle = "rgba(15,61,48,0.9)"; roundRect(ctx, x - pw2 / 2, tagY + 30, pw2, 36, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(ptitle, x, tagY + 49); ctx.font = `700 26px ${FONT}`; }
       });
       ctx.textAlign = "left";
     } else if (!hideCenter) {
@@ -411,45 +425,55 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     // news chrome
     if (d.studio === "news") {
-      ctx.fillStyle = "#b3261e"; roundRect(ctx, 36, 60, 150, 56, 8); ctx.fill();
-      ctx.fillStyle = "#fff"; ctx.font = `700 30px ${FONT}`; ctx.textBaseline = "middle"; ctx.fillText("ዜና", 60, 89);
-      ctx.fillStyle = "rgba(0,0,0,0.55)"; roundRect(ctx, 196, 60, 190, 56, 8); ctx.fill();
-      ctx.fillStyle = "#fff"; ctx.font = `600 24px ${FONT}`; ctx.fillText("ቀጥታ ዘገባ", 216, 89);
+      const l1 = bi(d, "ዜና", "NEWS"), l2 = bi(d, "ቀጥታ ዘገባ", "LIVE");
+      ctx.font = `700 30px ${FONT}`; const w1 = ctx.measureText(l1).width + 48;
+      ctx.fillStyle = "#b3261e"; roundRect(ctx, 36, 60, w1, 56, 8); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(l1, 60, 89);
+      ctx.font = `600 24px ${FONT}`; const w2 = ctx.measureText(l2).width + 40;
+      ctx.fillStyle = "rgba(0,0,0,0.55)"; roundRect(ctx, 36 + w1 + 10, 60, w2, 56, 8); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.fillText(l2, 36 + w1 + 30, 89);
       const cat = catOf(d.category);
-      if (cat && cat.id !== "news") { ctx.font = `700 22px ${FONT}`; const cw = ctx.measureText(cat.label).width + 32; ctx.fillStyle = cat.color; roundRect(ctx, 36, 124, cw, 40, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(cat.label, 52, 145); }
+      if (cat && cat.id !== "news") { const cl = bi(d, cat.label, cat.en); ctx.font = `700 22px ${FONT}`; const cw = ctx.measureText(cl).width + 32; ctx.fillStyle = cat.color; roundRect(ctx, 36, 124, cw, 40, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(cl, 52, 145); }
     }
     if (d.studio === "news" && !ov.ticker) {
       const ty = H - 92;
       ctx.fillStyle = "#0f3d30"; ctx.fillRect(0, ty, W, 60);
       ctx.font = `700 24px ${FONT}`;
-      const tl = d.tickerLabel || "ሰበር ዜና";
+      const tl = tickerLabelOf(d);
       const lw0 = Math.ceil(ctx.measureText(tl).width) + 44;
       ctx.fillStyle = accent; ctx.fillRect(0, ty, lw0, 60);
       ctx.fillStyle = "#111"; ctx.textAlign = "left"; ctx.fillText(tl, 22, ty + 31);
       ctx.save(); ctx.beginPath(); ctx.rect(lw0 + 6, ty, W - lw0 - 6, 60); ctx.clip();
       ctx.fillStyle = "#fff"; ctx.font = `500 26px ${FONT}`;
-      const tick = (d.script?.title || d.topic || "") + "   •   " + (d.check?.caption || "") + "   •   ";
+      const tick = (tickerHeads(d)[0] || "") + "   •   " + (d.check?.caption || "") + "   •   ";
       const tw = ctx.measureText(tick).width + 40;
       const off = (t * 90) % tw;
       ctx.fillText(tick, lw0 + 20 - off, ty + 31); ctx.fillText(tick, lw0 + 20 - off + tw, ty + 31);
       ctx.restore();
     } else if (d.studio === "panel") {
-      ctx.fillStyle = accent; roundRect(ctx, 36, 60, 210, 56, 8); ctx.fill();
-      ctx.fillStyle = "#111"; ctx.font = `700 28px ${FONT}`; ctx.textBaseline = "middle"; ctx.fillText("የውይይት መድረክ", 52, 89);
+      const pl = bi(d, "የውይይት መድረክ", "DISCUSSION");
+      ctx.font = `700 28px ${FONT}`; const pw = ctx.measureText(pl).width + 36;
+      ctx.fillStyle = accent; roundRect(ctx, 36, 60, pw, 56, 8); ctx.fill();
+      ctx.fillStyle = "#111"; ctx.textBaseline = "middle"; ctx.fillText(pl, 52, 89);
     }
 
     // broadcast branding: TikTok Mizan logo (top-right), live clock, weather strip, scrolling breaking-news ticker
     drawBroadcast(ctx, { W, H, t, d, ov, logo, weather: imgs.current.weather, accent, FONT });
+    drawIntro(ctx, { W, H, t, d, logo, accent, FONT });
 
     // hook title first 3s
     if (d.style.showHookTitle && d.script?.hook && t < 3.2) {
+      const hp = textPieces(d, d.script.hook, d.i18n?.hook), two = hp.length > 1;
       ctx.font = `800 52px ${FONT}`;
-      const lines = wrap(ctx, d.script.hook, W - 120).slice(0, 3);
-      const lh = 68, bh = lines.length * lh + 40;
+      const lines = wrap(ctx, hp[0], W - 120).slice(0, two ? 2 : 3);
+      ctx.font = `700 34px ${FONT}`;
+      const lines2 = two ? wrap(ctx, hp[1], W - 120).slice(0, 2) : [];
+      const lh = 68, lh2 = 46, bh = lines.length * lh + lines2.length * lh2 + 40;
       const hy = scene ? Math.min(FRONT_Y + 24, H - 110 - bh) : 150;
       ctx.fillStyle = accent; roundRect(ctx, 40, hy, W - 80, bh, 18); ctx.fill();
       ctx.fillStyle = "#111"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
-      lines.forEach((l, i) => ctx.fillText(l, W / 2, hy + 20 + lh / 2 + i * lh));
+      ctx.font = `800 52px ${FONT}`; lines.forEach((l, i) => ctx.fillText(l, W / 2, hy + 20 + lh / 2 + i * lh));
+      ctx.font = `700 34px ${FONT}`; ctx.globalAlpha = 0.85; lines2.forEach((l, i) => ctx.fillText(l, W / 2, hy + 20 + lines.length * lh + lh2 / 2 + i * lh2)); ctx.globalAlpha = 1;
       ctx.textAlign = "left";
     }
 
@@ -469,6 +493,14 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       }
     }
 
+    // panel: name + title lower-third for both presenters (the one who is speaking is highlighted)
+    if (d.studio === "panel" && !hideCenter && scene) {
+      const spk = seg?.speaker || "A";
+      const nameB = d.style.nameB ?? d.style.lowerRole ?? "";
+      drawNameBar(ctx, { W, y: FRONT_Y - 150, side: "left", name: d.style.lowerName || "", title: d.style.titleA, accent, FONT, active: spk === "A" });
+      drawNameBar(ctx, { W, y: FRONT_Y - 150, side: "right", name: nameB, title: d.style.titleB, accent, FONT, active: spk === "B" });
+    }
+
     // subtitles
     const hookShown = d.style.showHookTitle && !!d.script?.hook && t < 3.2;
     if (seg && !(hookShown && seg.kind === "hook")) {
@@ -478,18 +510,31 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const fs = d.style.fontSize * pop;
       ctx.font = `700 ${fs}px ${FONT}`;
       // show at most 2 lines at a time (paged through the segment) so the studio and presenter stay visible
-      const allLines = wrap(ctx, seg.text, W - 100);
+      const segI = d.segments.indexOf(seg);
+      const pieces = textPieces(d, seg.text, i18nOk(d) && segI >= 0 ? d.i18n!.segments[segI] : undefined);
+      const allLines = wrap(ctx, pieces[0], W - 100);
       const pages = Math.max(1, Math.ceil(allLines.length / 2));
       const pg = Math.min(pages - 1, Math.floor((into / span) * pages));
       const lines = allLines.slice(pg * 2, pg * 2 + 2);
       const lh = fs * 1.35;
+      // second language (smaller, under the main text) when both are shown
+      const fs2 = Math.max(24, fs * 0.62), lh2 = fs2 * 1.3;
+      let exLines: string[] = [];
+      if (pieces[1]) {
+        ctx.font = `600 ${fs2}px "Inter", ${FONT}`;
+        const all2 = wrap(ctx, pieces[1], W - 100), pages2 = Math.max(1, Math.ceil(all2.length / 2));
+        const pg2 = Math.min(pages2 - 1, Math.floor((into / span) * pages2));
+        exLines = all2.slice(pg2 * 2, pg2 * 2 + 2);
+        ctx.font = `700 ${fs}px ${FONT}`;
+      }
+      const exH = exLines.length ? exLines.length * lh2 + 8 : 0;
       const bottomPad = ov.ticker ? (ov.weather ? 196 : 162) : d.studio === "news" ? 150 : 110;
-      const baseY = d.style.position === "mid" ? H * 0.72 : H - bottomPad - lines.length * lh + lh / 2;
+      const baseY = d.style.position === "mid" ? H * 0.72 : H - bottomPad - lines.length * lh - exH + lh / 2;
       ctx.textBaseline = "middle"; ctx.lineJoin = "round";
       if (scene) {
         // broadcast caption box so the text sits inside the studio design
         let mw = 0; lines.forEach((l) => (mw = Math.max(mw, ctx.measureText(l).width)));
-        const bw = Math.min(W - 40, mw + 60), bx = W / 2 - bw / 2, by = baseY - lh / 2 - 12, bh = lines.length * lh + 24;
+        const bw = Math.min(W - 40, mw + 60), bx = W / 2 - bw / 2, by = baseY - lh / 2 - 12, bh = lines.length * lh + exH + 24;
         ctx.save(); ctx.fillStyle = "rgba(8,12,20,0.62)"; roundRect(ctx, bx, by, bw, bh, 14); ctx.fill();
         ctx.fillStyle = accent; ctx.fillRect(bx, by + 10, 6, bh - 20); ctx.restore();
       }
@@ -514,6 +559,10 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
           x += ctx.measureText(piece).width; wi++;
         });
       });
+      if (exLines.length) {
+        ctx.font = `600 ${fs2}px "Inter", ${FONT}`; ctx.textAlign = "center"; ctx.lineWidth = Math.max(4, fs2 / 6); ctx.strokeStyle = "rgba(0,0,0,0.9)";
+        exLines.forEach((l, i) => { const y2 = baseY + lines.length * lh - lh / 2 + 8 + lh2 / 2 + i * lh2; ctx.strokeText(l, W / 2, y2); ctx.fillStyle = "#e8eefc"; ctx.fillText(l, W / 2, y2); });
+      }
       ctx.textAlign = "left";
     }
 
@@ -571,9 +620,13 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   async function play() {
     stopInternal();
     const d = dataRef.current;
-    const wantsMusic = d.music && d.music.style !== "none";
+    const m = d.music;
+    const wantsMusic = !!m && m.style !== "none" && (m.style !== "custom" || !!m.url);
     if (d.audioUrl || wantsMusic) { try { ensureCtx(); } catch {} }
-    if (wantsMusic && actx.current) music.current = startMusic(actx.current, [actx.current.destination, dest.current!], d.music!.style, d.music!.volume ?? 0.3);
+    if (wantsMusic && actx.current) {
+      const outs = [actx.current.destination, dest.current!];
+      music.current = m!.style === "custom" ? startCustomMusic(actx.current, outs, m!.url!, m!.volume ?? 0.3) : startMusic(actx.current, outs, m!.style, m!.volume ?? 0.3);
+    }
     if (video.current && d.bgVideoUrl) { video.current.currentTime = 0; video.current.play().catch(() => {}); }
     if (d.audioUrl && audio.current) {
       audio.current.currentTime = 0;

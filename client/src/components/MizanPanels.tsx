@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
-import { type ProjectData, MIZAN_CATEGORIES, catOf, overlayOf, postJSON, media } from "@/lib/studio";
+import { type ProjectData, MIZAN_CATEGORIES, catOf, overlayOf, postJSON, media, introOf, i18nOk } from "@/lib/studio";
+import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -174,7 +175,7 @@ export function EvidencePanel({ data, up, uploadFile, onRewrite, busy }: { data:
   );
 }
 
-export function BroadcastPanel({ data, up, onLogo, radarHeads }: { data: ProjectData; up: Up; onLogo: (f: File) => void; radarHeads: () => string[] }) {
+export function BroadcastPanel({ data, up, onLogo, radarHeads, onTranslate, translating }: { data: ProjectData; up: Up; onLogo: (f: File) => void; radarHeads: () => string[]; onTranslate?: (textLang?: ProjectData["textLang"]) => void; translating?: boolean }) {
   const ov = overlayOf(data);
   const set = (p: Partial<NonNullable<ProjectData["overlay"]>>) => up({ overlay: { ...(data.overlay || {}), ...p } });
   const inp = useRef<HTMLInputElement>(null);
@@ -195,6 +196,33 @@ export function BroadcastPanel({ data, up, onLogo, radarHeads }: { data: Project
           {data.logoUrl && <Button size="sm" variant="ghost" onClick={() => up({ logoUrl: "" })} data-testid="button-remove-brand-logo">የጽሑፍ ሎጎ ተጠቀም</Button>}
         </div>
       )}
+      {ov.logo && (
+        <div className="space-y-1.5">
+          <div className="text-xs text-muted-foreground">የሎጎ መጠን፦ <span className="font-num">{Math.round((data.logoScale ?? 1.6) * 100)}%</span></div>
+          <Slider min={0.8} max={2.2} step={0.1} value={[data.logoScale ?? 1.6]} onValueChange={([v]) => up({ logoScale: v })} data-testid="slider-logo-size" />
+        </div>
+      )}
+      <div className="space-y-1.5 rounded-md border border-border p-2.5" data-testid="panel-text-language">
+        <div className="text-sm">በማያ ገጽ ላይ የሚታየው ቋንቋ (ንዑስ-ርዕስ፣ የዜና መስመር፣ መለያዎች)</div>
+        <div className="flex flex-wrap gap-1.5">
+          {([["main", data.language === "en" ? "English" : "አማርኛ"], ["other", data.language === "en" ? "አማርኛ" : "English"], ["both", data.language === "en" ? "English + አማርኛ" : "አማርኛ + English"]] as const).map(([k, label]) => (
+            <button key={k} type="button" onClick={() => { up({ textLang: k }); if (k !== "main" && !i18nOk(data)) onTranslate?.(k); }} className={`rounded-full border px-3 py-1 text-sm ${(data.textLang || "main") === k ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`button-textlang-${k}`}>{label}</button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {translating ? <span className="flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> እየተተረጎመ ነው...</span> : <span>{i18nOk(data) ? "ትርጉም ተዘጋጅቷል ✓" : "ትርጉም ገና አልተፈጠረም"}</span>}
+          <Button size="sm" variant="ghost" onClick={() => onTranslate?.()} disabled={translating || !data.segments.length} data-testid="button-translate-text"><Wand2 className="h-3.5 w-3.5" /> {i18nOk(data) ? "ትርጉሙን አድስ" : "ተርጉም"}</Button>
+        </div>
+      </div>
+      <div className="space-y-1.5 rounded-md border border-border p-2.5" data-testid="panel-intro">
+        <label className="flex items-center justify-between gap-2 text-sm">የስቱዲዮ መክፈቻ አኒሜሽን (ሲጀመር) <Switch checked={introOf(data).on} onCheckedChange={(v) => up({ intro: { ...(data.intro || {}), on: v } })} data-testid="switch-intro" /></label>
+        {introOf(data).on && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Input value={data.intro?.text ?? ""} placeholder={`ርዕስ፦ ${introOf(data).text}`} maxLength={28} onChange={(e) => up({ intro: { ...(data.intro || {}), text: e.target.value } })} className="h-8" data-testid="input-intro-text" />
+            <Input value={data.intro?.sub ?? introOf(data).sub} placeholder="ንዑስ መስመር" maxLength={32} onChange={(e) => up({ intro: { ...(data.intro || {}), sub: e.target.value } })} className="h-8" data-testid="input-intro-sub" />
+          </div>
+        )}
+      </div>
       <div className="grid gap-2 sm:grid-cols-3">
         <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">የቀጥታ ሰዓት <Switch checked={ov.clock} onCheckedChange={(v) => set({ clock: v })} data-testid="switch-overlay-clock" /></label>
         <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">የአየር ሁኔታ <Switch checked={ov.weather} onCheckedChange={(v) => set({ weather: v })} data-testid="switch-overlay-weather" /></label>

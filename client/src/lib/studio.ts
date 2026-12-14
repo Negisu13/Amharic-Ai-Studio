@@ -11,11 +11,15 @@ export type Brand = { name: string; tone: string; audience: string; banned: stri
 export type Style = {
   fontSize: number; position: "low" | "mid"; lowerName: string; lowerRole: string; accent: string; showHookTitle: boolean;
   font?: string; textAnim?: "none" | "pop" | "karaoke"; transition?: "fade" | "slide" | "zoom" | "cut";
+  // panel shows: name + title lower-third for each presenter (A uses lowerName; B falls back to lowerRole for old projects)
+  nameB?: string; titleA?: string; titleB?: string;
 };
 export type PlatformPrediction = { platform: string; views: number; viewsLow?: number; viewsHigh?: number; retention: number; score: number; note?: string };
 export type Prediction = { retention: number; hookHold: number; engagement: string; score: number; reasons: string[]; fixes: string[]; altTitles: string[]; bestTime: string; at?: string; views?: number; platforms?: PlatformPrediction[] };
 export type Avatar = { skin: string; hair: string; shirt: string; style: "short" | "long" | "wrap" };
-export type Music = { style: "none" | "calm" | "upbeat" | "news"; volume: number; duck: boolean };
+export type Music = { style: "none" | "calm" | "upbeat" | "news" | "custom"; volume: number; duck: boolean; url?: string; lyrics?: string; name?: string };
+/** Translation of on-screen text into the "other" language (English when the main language is not English, otherwise Amharic). */
+export type I18n = { to: "en" | "am"; segments: string[]; hook?: string; title?: string; ticker: string[] };
 export type Approval = { approved: boolean; by: string; at: string; note: string; aiLabel: boolean };
 
 export type ProjectData = {
@@ -51,6 +55,11 @@ export type ProjectData = {
   consentId?: number | null;
   review?: { by: string; comment: string; at: string } | null;
   thumbUrl?: string; template?: string;
+  // on-screen language, logo size and studio intro animation
+  textLang?: "main" | "other" | "both"; i18n?: I18n;
+  logoScale?: number;
+  intro?: { on?: boolean; text?: string; sub?: string };
+  tickerLabelEn?: string;
 };
 export const LANGUAGES = [
   { id: "am", label: "አማርኛ" }, { id: "ti", label: "ትግርኛ" }, { id: "om", label: "Afaan Oromoo" }, { id: "en", label: "English" },
@@ -121,6 +130,29 @@ export const overlayOf = (d: { overlay?: ProjectData["overlay"]; studio: string 
   const on = d.studio !== "solo";
   return { logo: d.overlay?.logo ?? true, brandText: d.overlay?.brandText ?? "TikTok Mizan", clock: d.overlay?.clock ?? on, weather: d.overlay?.weather ?? d.studio === "news", ticker: d.overlay?.ticker ?? d.studio === "news" };
 };
+/** Which languages are shown on screen: "main" = the video's own language, "other" = its translation, "both". */
+export const langShow = (d: { language?: string; textLang?: string }) => {
+  const tl = d.textLang || "main", en = d.language === "en";
+  return { am: tl === "both" || (tl === "main" ? !en : en), en: tl === "both" || (tl === "main" ? en : !en) };
+};
+/** A fixed label in the shown language(s), e.g. bi(d, "ሰበር ዜና", "BREAKING NEWS"). */
+export const bi = (d: { language?: string; textLang?: string }, am: string, en: string) => {
+  const s = langShow(d);
+  return s.am && s.en ? `${am} · ${en}` : s.en ? en : am;
+};
+export const i18nOk = (d: { i18n?: I18n; segments: any[] }) => !!d.i18n && Array.isArray(d.i18n.segments) && d.i18n.segments.length === d.segments.length;
+/** Pieces of a text to show: [main], [translation] or [main, translation]. Falls back to main when no translation exists. */
+export function textPieces(d: { textLang?: string }, main: string, other?: string): string[] {
+  const tl = d.textLang || "main", o = (other || "").trim();
+  if (tl === "main" || !o) return [main];
+  return tl === "other" ? [o] : [main, o];
+}
+export const INTRO_DUR = 2.3;
+export const introOf = (d: { intro?: ProjectData["intro"]; studio: string; overlay?: ProjectData["overlay"] }) => ({
+  on: d.intro?.on ?? d.studio !== "solo",
+  text: d.intro?.text || overlayOf(d).brandText,
+  sub: d.intro?.sub ?? (d.studio === "news" ? "የዜና ስቱዲዮ" : d.studio === "panel" ? "የውይይት መድረክ" : ""),
+});
 export const ALL_PLATFORMS = ["TikTok", "YouTube Shorts", "Instagram Reels", "Facebook Reels"];
 export const platformsOf = (d: { platforms?: string[] }) => (d.platforms && d.platforms.length ? d.platforms : ALL_PLATFORMS);
 

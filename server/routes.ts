@@ -6,7 +6,7 @@ import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { storage, sqlite } from "./storage";
-import { geminiEnabled, geminiText, geminiTTS, geminiImage, NO_AI_MESSAGE } from "./gemini";
+import { geminiEnabled, geminiText, geminiTTS, geminiImage, geminiMusic, NO_AI_MESSAGE } from "./gemini";
 import { insertProjectSchema } from "@shared/schema";
 import { registerFeatures, LANGS } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
@@ -181,6 +181,37 @@ Also write publish metadata in Amharic.
 Return JSON: {"status":"green|yellow|red","summary":"one Amharic sentence","items":[{"rule":"Amharic rule name","ok":true,"note":"short Amharic note"}],
 "caption":"Amharic caption max 150 chars","hashtags":["#... (6-8 complete hashtags, never cut a word, mix Amharic and English, suitable for all target platforms)", "..."],"thumbnailText":"max 5 Amharic words","replies":["2 short Amharic comment reply drafts"]}`);
       res.json(data);
+    } catch (e) { fail(res, e); }
+  });
+
+  // Translate on-screen text (subtitles, hook, ticker headlines) so the video can show two languages.
+  app.post("/api/translate", async (req, res) => {
+    try {
+      const to = req.body?.to === "am" ? "Amharic" : "English";
+      const texts: string[] = (Array.isArray(req.body?.texts) ? req.body.texts : []).slice(0, 80).map((x: any) => String(x ?? "").slice(0, 700));
+      if (!texts.length) return res.json({ texts: [] });
+      const data: any = await llmJSON("You are a precise news translator for a TV newsroom. Keep names, numbers and tone; no commentary.",
+        `Translate each item into ${to}. Keep the same order and count. Empty items stay empty. Return ONLY JSON: {"texts":["..."]}\nItems: ${JSON.stringify(texts)}`);
+      const out: string[] = Array.isArray(data?.texts) ? data.texts.map((x: any) => String(x ?? "")) : [];
+      while (out.length < texts.length) out.push("");
+      res.json({ texts: out.slice(0, texts.length) });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Own music: instrumental bed or a song from the user's lyrics (Lyria). Saved in the media folder.
+  app.post("/api/music", async (req, res) => {
+    try {
+      if (!geminiEnabled()) throw new Error(NO_AI_MESSAGE);
+      const { style = "", lyrics = "", instrumental = true, full = false } = req.body || {};
+      const inst = instrumental !== false || !String(lyrics).trim();
+      let prompt = `Create original ${inst ? "instrumental background music with no vocals" : "a song with vocals"} for an Ethiopian TV news / talk-show / short-video channel. Style and mood: ${String(style || "modern, warm, professional, subtle Ethiopian-inspired flavour").slice(0, 300)}. Loop-friendly, clean ending.`;
+      if (!inst) prompt += `\nUse exactly these lyrics, in this order:\n${String(lyrics).slice(0, 1800)}`;
+      const m = await geminiMusic(prompt, !!full);
+      const ext = /wav/i.test(m.mime) ? "wav" : "mp3";
+      const name = `music-${crypto.randomBytes(6).toString("hex")}.${ext}`;
+      fs.writeFileSync(path.join(MEDIA, name), m.audio);
+      const duration = await audioDuration(path.join(MEDIA, name));
+      res.json({ url: `/api/media/${name}`, name, lyrics: m.lyrics });
     } catch (e) { fail(res, e); }
   });
 
