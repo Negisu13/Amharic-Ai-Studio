@@ -196,6 +196,8 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
   const [busy, setBusy] = useState("");
   const [playing, setPlaying] = useState(false);
   const [exported, setExported] = useState("");
+  const [msg, setMsg] = useState("");
+  const [recording, setRecording] = useState(false);
   const [caption, setCaption] = useState("");
   const [tags, setTags] = useState("#ፕራንክ #Prank #TikTokMizan");
 
@@ -308,11 +310,13 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
   // ---- run / record ----
   const begin = async (record: boolean) => {
     if (run.current) return;
-    if (!S.before && !S.aiClip) return toast({ title: "መጀመሪያ የዒላማ ፎቶ/ቪዲዮ ወይም AI ክሊፕ ጨምር", variant: "destructive" });
+    setMsg("");
+    const live = !S.before && !S.aiClip; // host-only reaction: runs until you press stop (max 60s)
+    if (live && !S.cam && !S.host) return setMsg("መጀመሪያ ዌብካም ጀምር ወይም የአቅራቢ ቪዲዮ/ፎቶ ጫን (ወይም የዒላማ ፎቶ/ቪዲዮ ጨምር)።");
     const a = aud(); await a.ctx.resume();
     const bDur = S.before ? (S.before.kind === "video" ? S.before.dur : S.photoSecs) : 0;
     const aDur = S.aiClip ? (S.aiClip.kind === "video" ? S.aiClip.dur : S.photoSecs) : 0;
-    const total = Math.max(1.5, bDur + aDur);
+    const total = live ? 60 : Math.max(1.5, bDur + aDur);
     const he = hostEl();
     if (he instanceof HTMLVideoElement) { if (!S.cam) { he.currentTime = 0; he.loop = true; route(he, !record); he.play().catch(() => {}); } }
     if (S.before?.kind === "video") { const v = S.before.el as HTMLVideoElement; v.currentTime = 0; route(v, true); v.play().catch(() => {}); }
@@ -326,11 +330,11 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
       rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
       rec.start(250);
     }
-    run.current = { t0: performance.now(), seg: bDur > 0 ? 0 : 0, flash: -9, total, switchAt: bDur, rec, chunks, mime: mime || "video/webm" };
-    setPlaying(true); setExported("");
+    run.current = { t0: performance.now(), seg: bDur > 0 ? 0 : 0, flash: -9, total, switchAt: live ? 1e9 : bDur, rec, chunks, mime: mime || "video/webm" };
+    setPlaying(true); setExported(""); setRecording(record);
   };
   const finish = () => {
-    const r = run.current; if (!r) return; run.current = null; setPlaying(false);
+    const r = run.current; if (!r) return; run.current = null; setPlaying(false); setRecording(false);
     [S.before, S.aiClip, S.host].forEach((s: Src | null) => { if (s?.kind === "video") (s.el as HTMLVideoElement).pause(); });
     try { (S as any).micNode?.disconnect(); } catch {}
     if (r.rec) {
@@ -349,7 +353,7 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
       try { r.rec.stop(); } catch {}
     }
   };
-  const stop = () => { if (run.current) { if (run.current.rec) { try { run.current.rec.onstop = null; run.current.rec.stop(); } catch {} } run.current = null; setPlaying(false); [S.before, S.aiClip, S.host].forEach((s: Src | null) => { if (s?.kind === "video") (s.el as HTMLVideoElement).pause(); }); } };
+  const stop = () => { if (run.current) { if (run.current.rec) { try { run.current.rec.onstop = null; run.current.rec.stop(); } catch {} } run.current = null; setPlaying(false); setRecording(false); [S.before, S.aiClip, S.host].forEach((s: Src | null) => { if (s?.kind === "video") (s.el as HTMLVideoElement).pause(); }); } };
 
   // ---- inputs ----
   const pick = (slot: "host" | "before" | "ai") => {
@@ -388,8 +392,9 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
     return (await uploadBlob(b, "jpg")).url;
   };
   const generate = async () => {
-    if (!before) return toast({ title: "መጀመሪያ የዒላማውን ፎቶ ወይም ቪዲዮ ጨምር", variant: "destructive" });
-    if (!prompt.trim()) return toast({ title: "የለውጥ መመሪያ ምረጥ ወይም ጻፍ", variant: "destructive" });
+    if (!before) return setMsg("መጀመሪያ የዒላማውን ፎቶ ወይም ቪዲዮ ጨምር (ደረጃ 2)።");
+    if (!prompt.trim()) return setMsg("የለውጥ መመሪያ ምረጥ ወይም ጻፍ (ደረጃ 3)።");
+    setMsg("");
     setBusy("ai");
     try {
       const imageUrl = await frameOf(before);
@@ -426,7 +431,8 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
               {!playing ? (<>
                 <Button className="flex-1" variant="secondary" onClick={() => begin(false)} data-testid="button-prank-play"><Play className="h-4 w-4" /> ተጫወት</Button>
                 <Button className="flex-1" onClick={() => begin(true)} disabled={!!busy} data-testid="button-prank-record">{busy === "export" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />} ቅዳና አውጣ</Button>
-              </>) : <Button className="w-full" variant="destructive" onClick={stop} data-testid="button-prank-stop"><Square className="h-4 w-4" /> አቁም</Button>}
+              </>) : <Button className="w-full" variant="destructive" onClick={recording ? finish : stop} data-testid="button-prank-stop"><Square className="h-4 w-4" /> {recording ? "አቁምና አውጣ" : "አቁም"}</Button>}
+            {msg && <p className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive" data-testid="text-prank-msg">{msg}</p>}
             </div>
           </div>
           <div className="space-y-3">
@@ -447,7 +453,7 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
               <label className={row}>የራሴን ፊት በፍጡር ሸፍን (ጭንቅላቴን ይከተላል) <Switch checked={face} onCheckedChange={toggleFace} data-testid="switch-prank-face" /></label>
               {faceState === "loading" && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> የፊት መከታተያ እየተጫነ ነው...</p>}
               {face && <div className="flex flex-wrap gap-1.5">{CREATURES.map((c) => <button key={c.id} type="button" className={chip(creature === c.id)} onClick={() => setCreature(c.id)}>{c.am}</button>)}</div>}
-              <p className="text-[11px] text-muted-foreground">የፊት ማስክ ለራስህ ፊት ብቻ ነው፤ ዌብካምም ሆነ የተጫነ የአንተ ቪዲዮ ላይ ይሰራል። የሌላ ሰውን ፊት ወይም ድምፅ አይመስልም።</p>
+              <p className="text-[11px] text-muted-foreground">ዒላማ ሳትጨምር አቅራቢውን ብቻ መቅረጽም ትችላለህ (እስከ 60 ሰከንድ፣ «አቁምና አውጣ» እስክትል)። የፊት ማስክ ለራስህ ፊት ብቻ ነው፤ ዌብካምም ሆነ የተጫነ የአንተ ቪዲዮ ላይ ይሰራል። የሌላ ሰውን ፊት ወይም ድምፅ አይመስልም።</p>
             </div>
 
             <div className="space-y-2 rounded-lg border border-border p-3">
@@ -471,6 +477,7 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
                 <Button size="sm" onClick={generate} disabled={!canGen} data-testid="button-prank-generate">{busy === "ai" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />} {busy === "ai" ? "እየተሰራ ነው (1–3 ደቂቃ)..." : "AI ክሊፕ አምርት"}</Button>
                 <Button size="sm" variant="secondary" onClick={() => pick("ai")} disabled={busy === "upload"}><Upload className="h-4 w-4" /> ወይም የራሴን ክሊፕ ጫን</Button>
               </div>
+              {msg && <p className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive">{msg}</p>}
               {aiClip && <p className="text-xs text-muted-foreground">✓ {aiClip.name} ({Math.round(aiClip.dur)}ሰ)</p>}
             </div>
 

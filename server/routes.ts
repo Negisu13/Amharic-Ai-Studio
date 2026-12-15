@@ -281,7 +281,9 @@ Return JSON: {"status":"green|yellow|red","summary":"one Amharic sentence","item
   app.post("/api/image", async (req, res) => {
     try {
       const { studio = "solo", topic = "" } = req.body || {};
-      const prompt = studio === "news"
+      const prompt = studio === "song"
+        ? `Vertical 9:16 cinematic background for a music video, no text, no logos, no readable faces, soft depth of field, rich colours. Theme: ${String(topic).slice(0, 300)}`
+        : studio === "news"
         ? `Vertical 9:16 background plate of a modern Ethiopian TV news studio, empty anchor desk, deep green and gold accent lighting, large blurred screens, Addis Ababa skyline through window, photorealistic, cinematic, no people, no text, no logos. Subtle theme: ${topic}`
         : studio === "panel" ? `Vertical 9:16 background plate of a modern Ethiopian podcast / talk-show studio set, two empty armchairs, acoustic panels, warm and colourful accent lighting, large blurred screen showing imagery related to the topic, photorealistic, cinematic, no people, no text, no logos. Topic: ${topic}`
         : `Vertical 9:16 background for an Ethiopian content creator video, cozy modern room in Addis Ababa, warm light, plants, subtle Ethiopian woven textile, shallow depth of field, photorealistic, no people, no text, no logos. Subtle theme: ${topic}`;

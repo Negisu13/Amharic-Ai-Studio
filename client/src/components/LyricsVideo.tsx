@@ -1,7 +1,7 @@
 // Music / lyrics video maker: a 9:16 video as long as the song, with a title + producer cover, an audio-reactive background,
 // karaoke-style synchronized Amharic lyrics inside the TikTok safe zone, a permanent AI badge, then export -> post.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { media } from "@/lib/studio";
+import { media, postJSON } from "@/lib/studio";
 import { authHeaders, API_BASE } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -9,11 +9,21 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Slider } from "@/components/ui/slider";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Loader2, Play, Square, Video, Download, Send, Copy, Check } from "lucide-react";
+import { Loader2, Upload, Play, Square, Video, Download, Send, Copy, Check } from "lucide-react";
 
 const W = 720, H = 1280;
 const FONT = `"Noto Sans Ethiopic", "Noto Sans", sans-serif`;
 const COVER = 2.4; // seconds the full cover card is shown at the very start
+type Theme = { id: string; am: string; c: [string, string, string]; ray: [string, string]; motif: "hearts" | "stars" | "dust" | "rain" | "sun" | "notes"; ai: string; kw: RegExp };
+const THEMES: Theme[] = [
+  { id: "love", am: "ፍቅር", c: ["#4a0f2a", "#26081a", "#0d0309"], ray: ["#ff5c8a", "#ffb3c7"], motif: "hearts", ai: "romantic Ethiopian love song mood, warm sunset, rose petals, soft bokeh, couple silhouette from far away", kw: /ፍቅር|ልብ|ውዴ|ናፍቆት|ፍቅሬ|love/i },
+  { id: "country", am: "ሀገር / ሀገር ወዳድነት", c: ["#0b3a1c", "#2b2a07", "#2e0a0a"], ray: ["#2fb67a", "#E0B53A"], motif: "stars", ai: "proud Ethiopian landscape, green yellow and red light, highlands and Addis Ababa skyline at golden hour, waving flag colours", kw: /ሀገር|ኢትዮጵያ|ባንዲራ|ወገን|አገር|country/i },
+  { id: "culture", am: "ባህል / ትውፊት", c: ["#4a2a0a", "#2a1707", "#0f0803"], ray: ["#E0B53A", "#c9702b"], motif: "dust", ai: "Ethiopian traditional culture, woven textile patterns, coffee ceremony, warm earth tones, handcrafted details", kw: /ባህል|ትውፊት|ቡና|ባህላዊ|culture/i },
+  { id: "hope", am: "ተስፋ / ተነሳሽነት", c: ["#0f2a52", "#3a2a5a", "#7a3a22"], ray: ["#ffd54a", "#ff9a5c"], motif: "sun", ai: "hopeful sunrise over mountains, golden light, open road, inspiring cinematic landscape", kw: /ተስፋ|ብርሃን|ነገ|ጎህ|hope/i },
+  { id: "friend", am: "ጓደኝነት / ደስታ", c: ["#0b3a3a", "#173d2a", "#07130f"], ray: ["#4ee0c0", "#ffd54a"], motif: "notes", ai: "joyful friends celebrating at sunset, colourful lights, festive happy atmosphere, no clear faces", kw: /ጓደኛ|ደስታ|ሰላም|ፈገግታ|friend/i },
+  { id: "sad", am: "ናፍቆት / ሀዘን", c: ["#14233a", "#0c1522", "#05080e"], ray: ["#6f8fbf", "#a9b8d6"], motif: "rain", ai: "melancholic rainy evening, blue tones, window with raindrops, city lights blurred, nostalgic mood", kw: /ሀዘን|እንባ|ማጣት|ትዝታ|sad/i },
+  { id: "other", am: "ሌላ", c: ["#0b3a2c", "#07201a", "#030b09"], ray: ["#1F8A5B", "#E0B53A"], motif: "dust", ai: "elegant abstract music visualiser, green and gold light, soft glow", kw: /$^/ },
+];
 const PLATFORMS = [
   { id: "TikTok", label: "TikTok" }, { id: "YouTube Shorts", label: "YouTube Shorts" },
   { id: "Instagram Reels", label: "Instagram Reels" }, { id: "Facebook Reels", label: "Facebook Reels" },
@@ -24,8 +34,20 @@ export type VideoExport = { name: string; title: string; caption: string; hashta
 type Cue = { text: string; start: number; end: number };
 
 /** Strip section tags ([Verse 1], (Chorus)) and empty lines. */
+const TS = /^\[\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*\]\s*/; // Lyria writes "[4.0:8.0] line"
 export const lyricLines = (raw: string): string[] =>
-  String(raw || "").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^[\[(].{0,30}[\])]$/.test(l) && !/^#+\s/.test(l));
+  String(raw || "").split(/\r?\n/).map((l) => l.trim().replace(TS, "").trim()).filter((l) => l && !/^[\[(].{0,30}[\])]$/.test(l) && !/^#+\s/.test(l));
+
+/** If the model returned real timestamps ("[4.0:8.0] text"), use them: exact sync, no guessing. */
+export function timedCues(raw: string): Cue[] {
+  const out: Cue[] = [];
+  for (const l0 of String(raw || "").split(/\r?\n/)) {
+    const l = l0.trim(), m = l.match(TS); if (!m) continue;
+    const text = l.replace(TS, "").trim(); const a = parseFloat(m[1]), b = parseFloat(m[2]);
+    if (text && !/^[\[(].{0,30}[\])]$/.test(text) && b > a) out.push({ text, start: a, end: b });
+  }
+  return out;
+}
 
 /** Spread lines across [lead, dur - tail] in proportion to their length (Lyria returns no timestamps; the lead-in slider fixes drift). */
 export function makeCues(lines: string[], dur: number, lead: number, tail: number): Cue[] {
@@ -56,6 +78,9 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
   const [lead, setLead] = useState(6);
   const [tail, setTail] = useState(4);
   const [logoSc, setLogoSc] = useState(1);
+  const [themeId, setThemeId] = useState("other");
+  const [bgUrl, setBgUrl] = useState("");
+  const [bgBusy, setBgBusy] = useState(false);
   const [lyrics, setLyrics] = useState("");
   const [dur, setDur] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -69,6 +94,8 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
   const [copied, setCopied] = useState(false);
 
   const logo = useImg(logoUrl);
+  const bgImg = useImg(bgUrl);
+  const theme = THEMES.find((x) => x.id === themeId) || THEMES[THEMES.length - 1];
   const cv = useRef<HTMLCanvasElement>(null);
   const aud = useRef<HTMLAudioElement | null>(null);
   const actx = useRef<{ ctx: AudioContext; dest: MediaStreamAudioDestinationNode; an: AnalyserNode; src: MediaElementAudioSourceNode } | null>(null);
@@ -77,12 +104,13 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
   const st = useRef<any>({});
 
   const lines = useMemo(() => lyricLines(lyrics), [lyrics]);
-  const cues = useMemo(() => makeCues(lines, dur, lead, tail), [lines, dur, lead, tail]);
-  st.current = { title, producer, cues, logo, dur, logoSc };
+  const timed = useMemo(() => timedCues(lyrics), [lyrics]);
+  const cues = useMemo(() => (timed.length >= 2 ? timed : makeCues(lines, dur, lead, tail)), [timed, lines, dur, lead, tail]);
+  st.current = { title, producer, cues, logo, dur, logoSc, theme, bgImg };
 
   useEffect(() => {
     if (!open || !track) return;
-    setTitle(track.title); setLyrics(track.lyrics || ""); setFile(""); setPost(false); setRes({}); setPlaying(false);
+    setTitle(track.title); setLyrics(track.lyrics || ""); setBgUrl(""); setThemeId((THEMES.find((x) => x.kw.test(track.lyrics || "")) || THEMES[THEMES.length - 1]).id); setFile(""); setPost(false); setRes({}); setPlaying(false);
     setCaption(`${track.title} 🎵\nፕሮዲውሰር / Producer: Negisu Sisay • የቲክቶክ ሚዛን`);
     const a = new Audio(); a.crossOrigin = "anonymous"; a.preload = "auto"; a.src = media(track.url);
     a.onloadedmetadata = () => setDur(a.duration || 0);
@@ -101,16 +129,28 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
 
   const draw = () => {
     const c = cv.current; const a = aud.current; if (!c) return; const ctx = c.getContext("2d")!;
-    const t = a ? a.currentTime : 0; const { title: ti, producer: pr, cues: cs, logo: lg, dur: du, logoSc: ls0 } = st.current;
+    const t = a ? a.currentTime : 0; const { title: ti, producer: pr, cues: cs, logo: lg, dur: du, logoSc: ls0, theme: th, bgImg: bg } = st.current;
     // background: deep green / gold with slow rays and audio-reactive glow
-    const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "#0b3a2c"); g.addColorStop(0.55, "#07201a"); g.addColorStop(1, "#030b09"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, th.c[0]); g.addColorStop(0.55, th.c[1]); g.addColorStop(1, th.c[2]); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    if (bg && bg.width) { const sc = Math.max(W / bg.width, H / bg.height) * (1.04 + 0.04 * Math.sin(t * 0.2)); ctx.drawImage(bg, (W - bg.width * sc) / 2, (H - bg.height * sc) / 2, bg.width * sc, bg.height * sc); ctx.fillStyle = "rgba(0,0,0,0.38)"; ctx.fillRect(0, 0, W, H); }
     let bins = new Uint8Array(0); if (actx.current) { bins = new Uint8Array(actx.current.an.frequencyBinCount); actx.current.an.getByteFrequencyData(bins); }
     const energy = bins.length ? bins.slice(0, 12).reduce((s, v) => s + v, 0) / (12 * 255) : 0.12;
     ctx.save(); ctx.translate(W / 2, 560); ctx.globalAlpha = 0.07 + energy * 0.12;
-    for (let i = 0; i < 9; i++) { ctx.rotate((Math.PI * 2) / 9); ctx.fillStyle = i % 2 ? "#E0B53A" : "#1F8A5B"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-90, -1100); ctx.lineTo(90, -1100); ctx.fill(); }
+    for (let i = 0; i < 9; i++) { ctx.rotate((Math.PI * 2) / 9); ctx.fillStyle = i % 2 ? th.ray[1] : th.ray[0]; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-90, -1100); ctx.lineTo(90, -1100); ctx.fill(); }
     ctx.restore(); ctx.save(); ctx.translate(W / 2, 560); ctx.rotate(t * 0.05); ctx.restore();
     const rg = ctx.createRadialGradient(W / 2, 640, 40, W / 2, 640, 520 + energy * 180); rg.addColorStop(0, `rgba(224,181,58,${0.16 + energy * 0.3})`); rg.addColorStop(1, "rgba(224,181,58,0)"); ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
-    for (let i = 0; i < 26; i++) { const x = (i * 137.5 + t * 14 * (1 + (i % 3))) % W, y = (H - ((i * 211 + t * 30 * (1 + (i % 4))) % H)); ctx.fillStyle = `rgba(255,214,102,${0.12 + (i % 5) * 0.05})`; ctx.beginPath(); ctx.arc(x, y, 2 + (i % 3), 0, 7); ctx.fill(); }
+    for (let i = 0; i < 26; i++) {
+      const sp = 1 + (i % 4), x0 = (i * 137.5) % W;
+      const up = th.motif === "rain" ? -1 : 1; const y = up === 1 ? H - ((i * 211 + t * 30 * sp) % H) : ((i * 211 + t * 260) % H);
+      const x = th.motif === "rain" ? x0 : (x0 + Math.sin(t * 0.8 + i) * 30 + t * 6 * (i % 3)) % W; const r = 4 + (i % 4) * 3; ctx.save(); ctx.translate(x, y); ctx.globalAlpha = 0.25 + (i % 5) * 0.08;
+      if (th.motif === "hearts") { ctx.fillStyle = i % 2 ? "#ff7aa2" : "#ffd1dc"; ctx.scale(r / 8, r / 8); ctx.beginPath(); ctx.moveTo(0, 3); ctx.bezierCurveTo(-9, -4, -4, -11, 0, -5); ctx.bezierCurveTo(4, -11, 9, -4, 0, 3); ctx.fill(); }
+      else if (th.motif === "stars") { ctx.fillStyle = ["#2fb67a", "#ffd54a", "#e4572e"][i % 3]; ctx.rotate(t * 0.4 + i); ctx.beginPath(); for (let k = 0; k < 10; k++) { const rad = k % 2 ? r * 0.45 : r; const an = (Math.PI / 5) * k; ctx.lineTo(Math.cos(an) * rad, Math.sin(an) * rad); } ctx.closePath(); ctx.fill(); }
+      else if (th.motif === "rain") { ctx.strokeStyle = "#a9b8d6"; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-3, 22 + (i % 3) * 8); ctx.stroke(); }
+      else if (th.motif === "sun") { ctx.fillStyle = "#ffe08a"; ctx.beginPath(); ctx.arc(0, 0, r * 0.6, 0, 7); ctx.fill(); }
+      else if (th.motif === "notes") { ctx.fillStyle = i % 2 ? "#ffd54a" : "#4ee0c0"; ctx.font = `700 ${r * 3}px ${FONT}`; ctx.fillText("♪", 0, 0); }
+      else { ctx.fillStyle = "rgba(255,214,102,0.8)"; ctx.beginPath(); ctx.arc(0, 0, r * 0.35, 0, 7); ctx.fill(); }
+      ctx.restore();
+    }
     // visualizer strip
     const n = 36; for (let i = 0; i < n; i++) { const v = bins.length ? bins[Math.floor((i / n) * bins.length * 0.8)] / 255 : 0.1 + 0.05 * Math.sin(t * 3 + i); const h = 8 + v * 90; const x = 60 + i * ((W - 120) / n); ctx.fillStyle = i % 2 ? "#E0B53A" : "#2fb67a"; rr(ctx, x, 975 - h, 10, h, 5); ctx.fill(); }
     // progress
@@ -162,9 +202,6 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
       ctx.restore();
     }
     brand(1);
-    // permanent AI badge (safe zone)
-    ctx.save(); ctx.font = `700 24px ${FONT}`; const lab = "AI · በ AI የተሰራ"; const tw = ctx.measureText(lab).width; ctx.fillStyle = "rgba(0,0,0,0.62)"; rr(ctx, 34, 150, tw + 44, 44, 22); ctx.fill();
-    ctx.fillStyle = "#ffd54a"; ctx.beginPath(); ctx.arc(56, 172, 8, 0, 7); ctx.fill(); ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(lab, 74, 173); ctx.restore();
   };
   useEffect(() => { if (!open) return; const loop = () => { draw(); raf.current = requestAnimationFrame(loop); }; raf.current = requestAnimationFrame(loop); return () => cancelAnimationFrame(raf.current); }, [open, track]);
 
@@ -195,6 +232,25 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
   };
   const stopAll = () => { if (rec.current) { rec.current.r.onstop = null; try { rec.current.r.stop(); } catch {} rec.current = null; } aud.current?.pause(); setPlaying(false); };
 
+  const genBg = async () => {
+    setBgBusy(true);
+    try { const r = await postJSON<{ url: string }>("/api/image", { studio: "song", topic: `${theme.ai}. Song title: ${title}` }); setBgUrl(r.url); }
+    catch (e: any) { toast({ title: "ጀርባ ምስል አልተሰራም", description: String(e?.message || e).slice(0, 200), variant: "destructive" }); }
+    finally { setBgBusy(false); }
+  };
+  const pickBg = () => {
+    const i = document.createElement("input"); i.type = "file"; i.accept = "image/*";
+    i.onchange = async () => {
+      const f = i.files?.[0]; if (!f) return; setBgBusy(true);
+      try {
+        const ext = (f.name.split(".").pop() || "jpg").toLowerCase();
+        const r = await fetch(`${API_BASE}/api/upload?ext=${encodeURIComponent(ext)}`, { method: "POST", headers: { "Content-Type": f.type || "image/jpeg", ...authHeaders() }, body: f });
+        if (!r.ok) throw new Error((await r.text()).slice(0, 160)); setBgUrl((await r.json()).url);
+      } catch (e: any) { toast({ title: "ፎቶው አልተጫነም", description: String(e?.message || e).slice(0, 200), variant: "destructive" }); }
+      finally { setBgBusy(false); }
+    };
+    i.click();
+  };
   const tagList = () => { const t = tags.split(/[\s,]+/).map((x) => x.replace(/^#*/, "")).filter(Boolean); if (!t.some((x) => /^ai/i.test(x))) t.push("AIgenerated"); return t.map((x) => `#${x}`); };
   const fullCaption = () => `${caption.trim() || title}\n\n🤖 በ AI የተሰራ / AI-generated`;
   const send = async (platforms: string[]) => {
@@ -227,9 +283,18 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
             {dur > 0 && <p className="text-center text-xs text-muted-foreground">ርዝመት {Math.floor(dur / 60)}:{String(Math.floor(dur % 60)).padStart(2, "0")} — ቪዲዮው እስኪያልቅ ድረስ መጠበቅ ያስፈልጋል</p>}
           </div>
           <div className="space-y-3">
+            <div className="space-y-1.5 rounded-lg border border-border p-2.5">
+              <div className="text-sm font-medium">ዘፈኑ ስለ ምንድን ነው?</div>
+              <div className="flex flex-wrap gap-1.5">{THEMES.map((x) => <button key={x.id} type="button" onClick={() => setThemeId(x.id)} className={`rounded-full border px-3 py-1 text-xs ${themeId === x.id ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`theme-${x.id}`}>{x.am}</button>)}</div>
+              <p className="text-[11px] text-muted-foreground">ከግጥሙ ተገምቷል — ካልተስማማህ ቀይር። ቀለሙና የሚንሳፈፉ ምልክቶች (ልብ፣ ኮከብ፣ ዝናብ…) ከርዕሱ ጋር ይመጣጠናሉ።</p>
+              <Button size="sm" variant="secondary" onClick={genBg} disabled={bgBusy} data-testid="button-lyrics-bg">{bgBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : null} AI ጀርባ ምስል አምርት</Button>
+              <Button size="sm" variant="secondary" className="ml-2" onClick={pickBg} disabled={bgBusy} data-testid="button-lyrics-bg-upload"><Upload className="h-4 w-4" /> የራሴን ፎቶ ጫን</Button>
+              {bgUrl && <button type="button" className="ml-2 text-xs underline" onClick={() => setBgUrl("")}>አስወግድ</button>}
+            </div>
             <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="የሙዚቃው/የቪዲዮው ርዕስ" data-testid="input-lyrics-title" />
             <Input value={producer} onChange={(e) => setProducer(e.target.value)} placeholder="የአምራች ስም (Producer)" data-testid="input-lyrics-producer" />
-            <div className="space-y-1 text-xs"><div>ግጥሙ የሚጀምርበት ሰከንድ: {lead}ሰ (ከሙዚቃው መግቢያ ጋር እንዲገጥም አስተካክል)</div><Slider min={0} max={Math.max(30, Math.round(dur / 3))} step={1} value={[lead]} onValueChange={(v) => setLead(v[0])} /></div>
+            {timed.length >= 2 && <p className="text-xs text-primary">✓ የግጥሙ ጊዜ ከሙዚቃው ራሱ ተወስዷል — ማስተካከያ አያስፈልግም።</p>}
+            <div className="space-y-1 text-xs"><div>ግጥሙ የሚጀምርበት ሰከንድ: {lead}ሰ (ጊዜ ከሌለው ግጥም ብቻ ይሰራል)</div><Slider min={0} max={Math.max(30, Math.round(dur / 3))} step={1} value={[lead]} onValueChange={(v) => setLead(v[0])} /></div>
             <div className="space-y-1 text-xs"><div>መጨረሻ ላይ ያለ ሙዚቃ ብቻ: {tail}ሰ</div><Slider min={0} max={30} step={1} value={[tail]} onValueChange={(v) => setTail(v[0])} /></div>
             <div className="space-y-1 text-xs"><div>የሎጎ መጠን: {Math.round(logoSc * 100)}%</div><Slider min={0.3} max={2.2} step={0.1} value={[logoSc]} onValueChange={(v) => setLogoSc(v[0])} data-testid="slider-lyrics-logo" /></div>
             <Textarea rows={5} value={lyrics} onChange={(e) => setLyrics(e.target.value)} placeholder="ግጥም (እያንዳንዱ መስመር በየተራ ይታያል)" data-testid="input-lyrics-text" />
