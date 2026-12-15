@@ -227,6 +227,10 @@ export function BroadcastPanel({ data, up, onLogo, radarHeads, onTranslate, tran
           </div>
         )}
       </div>
+      <div className="flex flex-wrap gap-2" data-testid="row-overlay-presets">
+        <Button size="sm" variant="secondary" onClick={() => set({ clock: false, weather: false, ticker: false })} data-testid="button-overlay-simple">ቀላል እይታ (ርዕስ + ሎጎ ብቻ)</Button>
+        <Button size="sm" variant="ghost" onClick={() => set({ clock: true, weather: true, ticker: true })} data-testid="button-overlay-full">ሙሉ የዜና እይታ</Button>
+      </div>
       <div className="grid gap-2 sm:grid-cols-3">
         <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">የቀጥታ ሰዓት <Switch checked={ov.clock} onCheckedChange={(v) => set({ clock: v })} data-testid="switch-overlay-clock" /></label>
         <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">የአየር ሁኔታ <Switch checked={ov.weather} onCheckedChange={(v) => set({ weather: v })} data-testid="switch-overlay-weather" /></label>

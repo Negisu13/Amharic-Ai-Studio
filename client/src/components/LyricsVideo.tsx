@@ -1,5 +1,6 @@
 // Music / lyrics video maker: a 9:16 video as long as the song, with a title + producer cover, an audio-reactive background,
 // karaoke-style synchronized Amharic lyrics inside the TikTok safe zone, a permanent AI badge, then export -> post.
+import { shareVideoFile } from "@/lib/share";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { media, postJSON } from "@/lib/studio";
 import { authHeaders, API_BASE } from "@/lib/queryClient";
@@ -329,6 +330,7 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
                     </div>
                   ))}
                 </div>
+                <Button size="sm" className="w-full" onClick={async () => { const r = await shareVideoFile(file, `${fullCaption()}\n\n${tagList().join(" ")}`); toast({ title: r.ok ? "ማጋራት" : "ማጋራት አልተቻለም", description: r.message, variant: r.ok ? undefined : "destructive" }); }} data-testid="button-share-video"><Send className="h-4 w-4" /> ወደ TikTok አጋራ (ስልክ)</Button>
                 <Button size="sm" variant="secondary" className="w-full" disabled={!!sending} onClick={() => send(PLATFORMS.map((p) => p.id))} data-testid="button-post-all">{sending === "all" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} ለአራቱም ላክ</Button>
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" asChild><a href={media(`/api/download/${file}`)} download><Download className="h-4 w-4" /> አውርድ</a></Button>

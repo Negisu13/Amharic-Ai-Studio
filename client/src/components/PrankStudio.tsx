@@ -301,7 +301,7 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
       }
       if (el >= r.total) { finish(); }
     }
-    draw(now);
+    try { draw(now); } catch (e: any) { console.error("[prank draw]", e); if (!(S as any).drawErr) { (S as any).drawErr = 1; setMsg("የስዕል ስህተት፦ " + String(e?.message || e).slice(0, 120)); } }
     raf.current = requestAnimationFrame(loop);
   };
   useEffect(() => { if (!open) return; raf.current = requestAnimationFrame(loop); return () => cancelAnimationFrame(raf.current); }, [open]);

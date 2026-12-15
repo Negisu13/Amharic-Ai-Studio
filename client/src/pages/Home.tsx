@@ -30,6 +30,8 @@ import { MusicPanel } from "@/components/MusicPanel";
 import { MusicStudio } from "@/components/MusicStudio";
 import { PrankStudio } from "@/components/PrankStudio";
 import { ViralKit } from "@/components/ViralKit";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { shareVideoFile } from "@/lib/share";
 import { ClipsPanel } from "@/components/ClipsPanel";
 import {
   Sparkles, TrendingUp, FileText, Mic, Film, ShieldCheck, CheckCircle2, FolderOpen, UserCog, Loader2, Wand2,
@@ -1319,6 +1321,7 @@ export default function Home() {
             <div className="flex flex-wrap gap-2">
               <Button onClick={renderVideo} disabled={renderP !== null} data-testid="button-render">{renderP !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Film className="h-4 w-4" />} ቪዲዮውን አዘጋጅ</Button>
               {download && <a href={download} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground" data-testid="link-download"><Download className="h-4 w-4" /> ቪዲዮውን አውርድ</a>}
+              {downloadName && <Button onClick={async () => { const r = await shareVideoFile(downloadName, `${c?.caption || ""}\n\n${(c?.hashtags || []).join(" ")}`.trim()); toast({ title: r.ok ? "ማጋራት" : "ማጋራት አልተቻለም", description: r.message, variant: r.ok ? undefined : "destructive" }); }} data-testid="button-share-video"><Send className="h-4 w-4" /> ወደ TikTok አጋራ</Button>}
               {c && <Button variant="secondary" onClick={() => copy(`${c.caption}\n\n${c.hashtags.join(" ")}`)} data-testid="button-copy-caption"><Copy className="h-4 w-4" /> መግለጫ ቅዳ</Button>}
               <a href="https://www.tiktok.com/upload" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-secondary" data-testid="link-tiktok"><ExternalLink className="h-4 w-4" /> TikTok ላይ ክፈት</a>
             </div>
@@ -1506,11 +1509,13 @@ export default function Home() {
       </Sheet>
 
       <ViralKit open={viralOpen} onOpenChange={setViralOpen} topic={data.script?.title || data.topic || ""} onCaption={(txt) => up({ check: { ...(data.check || {}), caption: [data.check?.caption, txt].filter(Boolean).join("\n\n"), hashtags: data.check?.hashtags || [] } as any })} />
+      <ErrorBoundary label="Prank Studio" onReset={() => setPrankOpen(false)}>
       <PrankStudio open={prankOpen} onOpenChange={setPrankOpen} onExported={(r) => {
         setDownloadName(r.name); setDownload(`/api/download/${r.name}`);
         up({ check: { ...(data.check || {}), caption: r.caption, hashtags: r.hashtags } as any, ...(data.script ? { checkedText: scriptText(data.script) } : {}) });
         setStep(6); toast({ title: "የፕራንክ ቪዲዮ ወደ መላኪያ ተልኳል", description: "መግለጫውና ታጎቹ ተያይዘዋል።" });
       }} />
+      </ErrorBoundary>
       <MusicStudio open={musicOpen} onOpenChange={setMusicOpen} logoUrl={data.logoUrl} onVideo={(r) => {
         setDownloadName(r.name); setDownload(`/api/download/${r.name}`);
         up({ check: { ...(data.check || {}), caption: r.caption, hashtags: r.hashtags } as any, ...(data.script ? { checkedText: scriptText(data.script) } : {}) });
