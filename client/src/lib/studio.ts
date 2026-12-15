@@ -20,7 +20,7 @@ export type Avatar = { skin: string; hair: string; shirt: string; style: "short"
 export type Music = { style: "none" | "calm" | "upbeat" | "news" | "custom"; volume: number; duck: boolean; url?: string; lyrics?: string; name?: string };
 /** Translation of on-screen text into the "other" language (English when the main language is not English, otherwise Amharic). */
 /** Source-video sound bite: plays full-screen WITH its own sound before segment `at` (segments.length = after the last one); narration pauses meanwhile. */
-export type Clip = { at: number; url: string; start?: number; len?: number; name?: string };
+export type Clip = { at: number; url: string; start?: number; len?: number; name?: string; crop?: { x: number; y: number; w: number; h: number }; rot?: number; autoCrop?: boolean };
 export type I18n = { to: "en" | "am"; segments: string[]; hook?: string; title?: string; ticker: string[] };
 export type Approval = { approved: boolean; by: string; at: string; note: string; aiLabel: boolean };
 

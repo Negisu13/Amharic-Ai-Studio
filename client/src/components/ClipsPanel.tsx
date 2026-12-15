@@ -43,6 +43,37 @@ async function autoPick(audioUrl: string | undefined, dur: number): Promise<{ st
   } catch { return { start: 0, len: Math.min(len, Math.round(dur * 10) / 10) }; }
 }
 
+/** Find the real picture inside a video: sample frames and take the union of all non-black pixels (drops baked-in black bars). */
+async function detectCrop(url: string, start: number, len: number): Promise<{ x: number; y: number; w: number; h: number } | undefined> {
+  return new Promise((resolve) => {
+    const v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto"; v.crossOrigin = "anonymous"; v.src = media(url);
+    const bail = setTimeout(() => resolve(undefined), 12000);
+    v.onerror = () => { clearTimeout(bail); resolve(undefined); };
+    v.onloadeddata = async () => {
+      try {
+        const vw = v.videoWidth, vh = v.videoHeight; if (!vw || !vh) throw 0;
+        const cw = 160, ch = Math.max(16, Math.round((160 * vh) / vw)); const c = document.createElement("canvas"); c.width = cw; c.height = ch;
+        const g = c.getContext("2d", { willReadFrequently: true })!;
+        let x0 = cw, y0 = ch, x1 = 0, y1 = 0; const dur = Number.isFinite(v.duration) ? v.duration : start + len;
+        for (let k = 0; k < 5; k++) {
+          v.currentTime = Math.min(Math.max(0, dur - 0.2), start + (len * k) / 4);
+          await new Promise<void>((r) => { const t = setTimeout(r, 1500); v.onseeked = () => { clearTimeout(t); r(); }; });
+          g.drawImage(v, 0, 0, cw, ch); const px = g.getImageData(0, 0, cw, ch).data;
+          const rowOn = (y: number) => { let n = 0; for (let x = 0; x < cw; x++) { const i = (y * cw + x) * 4; if (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 > 28) n++; } return n > cw * 0.06; };
+          const colOn = (x: number) => { let n = 0; for (let y = 0; y < ch; y++) { const i = (y * cw + x) * 4; if (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 > 28) n++; } return n > ch * 0.06; };
+          let a = 0; while (a < ch - 1 && !rowOn(a)) a++; let b = ch - 1; while (b > a && !rowOn(b)) b--;
+          let l = 0; while (l < cw - 1 && !colOn(l)) l++; let r = cw - 1; while (r > l && !colOn(r)) r--;
+          x0 = Math.min(x0, l); y0 = Math.min(y0, a); x1 = Math.max(x1, r + 1); y1 = Math.max(y1, b + 1);
+        }
+        clearTimeout(bail);
+        const w = (x1 - x0) / cw, h = (y1 - y0) / ch;
+        if (w < 0.3 || h < 0.3 || (w > 0.97 && h > 0.97)) return resolve(undefined); // nothing to crop (or detection looks wrong)
+        resolve({ x: x0 / cw, y: y0 / ch, w, h });
+      } catch { clearTimeout(bail); resolve(undefined); }
+    };
+  });
+}
+
 export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
@@ -61,7 +92,8 @@ export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
       // insert after the opening hook; further clips go after later lines so they never stack together
       const used = new Set(clips.map((c) => c.at)); let at = Math.min(n >= 3 ? 2 : 1, n);
       while (used.has(at) && at < n) at++;
-      up({ clips: [...clips, { at, url: r.url, start: pick.start, len: pick.len, name: f.name }] });
+      const crop = await detectCrop(r.url, pick.start, pick.len);
+      up({ clips: [...clips, { at, url: r.url, start: pick.start, len: pick.len, name: f.name, crop, autoCrop: true, rot: 0 }] });
       toast({ title: "ቅንጭቡ በራሱ ተመርጧል", description: `ከ${pick.start}ሰ ጀምሮ ${pick.len}ሰ፣ ከመስመር ${at + 1} በፊት። ከፈለግህ ከታች ማስተካከል ትችላለህ።` });
     } catch (e: any) {
       toast({ title: "ቪዲዮው አልተጫነም", description: String(e?.message || e).slice(0, 200), variant: "destructive" });
@@ -87,6 +119,13 @@ export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
               {data.segments.map((g, k) => <option key={k} value={k}>ከመስመር {k + 1} በፊት — {g.text.slice(0, 28)}…</option>)}
               <option value={n}>ከመጨረሻው በኋላ</option>
             </select>
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-md border border-border px-2 py-1.5 text-xs">
+            <span>ጥቁር ጠርዞችን በራስ ቆርጦ ክፈፉን ሙላ {c.crop ? `(ተገኝቷል: ${Math.round(c.crop.w * 100)}×${Math.round(c.crop.h * 100)}%)` : "(ምንም ጥቁር ጠርዝ አልተገኘም)"}</span>
+            <input type="checkbox" checked={c.autoCrop !== false} onChange={(e) => set(i, { autoCrop: e.target.checked })} data-testid={`check-clip-crop-${i}`} />
+          </label>
+          <label className="block text-xs text-muted-foreground">ዘንበል ማስተካከያ: {(c.rot || 0).toFixed(1)}°
+            <input type="range" min={-15} max={15} step={0.5} value={c.rot || 0} onChange={(e) => set(i, { rot: Number(e.target.value) })} className="mt-1 w-full" data-testid={`slider-clip-rot-${i}`} />
           </label>
           <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
             <label>ከሰከንድ (መጀመሪያ)<Input type="number" min={0} step={0.5} value={c.start ?? 0} onChange={(e) => set(i, { start: num(e.target.value) })} className="mt-1 h-8" data-testid={`input-clip-start-${i}`} /></label>

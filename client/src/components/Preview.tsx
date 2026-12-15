@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import type { Avatar, ProjectData } from "@/lib/studio";
+import type { Avatar, ProjectData, Clip } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose } from "./studioScene";
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
@@ -174,7 +174,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const dest = useRef<MediaStreamAudioDestinationNode | null>(null);
   const srcBound = useRef(false);
   // source-video sound bites: narration pauses, the clip plays with its own sound, then the studio resumes
-  const inset = useRef<{ v: HTMLVideoElement; startedAt: number; len: number } | null>(null);
+  const inset = useRef<{ v: HTMLVideoElement; startedAt: number; len: number; clip?: Clip } | null>(null);
   const doneClips = useRef<Set<number>>(new Set());
   const clipEls = useRef<Map<string, HTMLVideoElement>>(new Map());
   const music = useRef<MusicNodes | null>(null);
@@ -261,7 +261,17 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     if (inset.current) {
       const iv = inset.current.v;
       ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-      if (iv.readyState >= 2) cover(ctx, iv, 0, 0, W, H);
+      if (iv.readyState >= 2) {
+        // fill the frame: crop away black bars baked into the source (auto-detected) and straighten a tilted recording
+        const cl = inset.current.clip; const vw = iv.videoWidth, vh = iv.videoHeight;
+        const cr = cl && cl.autoCrop !== false && cl.crop ? cl.crop : { x: 0, y: 0, w: 1, h: 1 };
+        const sx = cr.x * vw, sy = cr.y * vh, sw = Math.max(8, cr.w * vw), sh = Math.max(8, cr.h * vh);
+        const a = ((cl?.rot || 0) * Math.PI) / 180;
+        const k = Math.cos(Math.abs(a)) + Math.sin(Math.abs(a)) * Math.max(W / H, H / W);
+        const sc = Math.max(W / sw, H / sh) * k;
+        ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip(); ctx.translate(W / 2, H / 2); ctx.rotate(a);
+        ctx.drawImage(iv, sx, sy, sw, sh, -(sw * sc) / 2, -(sh * sc) / 2, sw * sc, sh * sc); ctx.restore();
+      }
       drawBroadcast(ctx, { W, H, t, d, ov: overlayOf(d), logo, weather: imgs.current.weather, accent, FONT });
       return;
     }
@@ -651,7 +661,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     try { v.currentTime = Math.max(0, clip.start || 0); } catch {}
     v.play().catch(() => {});
     const len = clip.len && clip.len > 0 ? clip.len : Math.min(20, Number.isFinite(v.duration) && v.duration > 0 ? v.duration - (clip.start || 0) : 10);
-    inset.current = { v, startedAt: performance.now(), len };
+    inset.current = { v, startedAt: performance.now(), len, clip };
     if (music.current && actx.current) music.current.gain.gain.setTargetAtTime((dataRef.current.music?.volume ?? 0.3) * music.current.scale * 0.1, actx.current.currentTime, 0.1);
   }
 
