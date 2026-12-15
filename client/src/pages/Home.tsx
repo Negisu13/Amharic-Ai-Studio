@@ -29,12 +29,13 @@ import { useToast } from "@/hooks/use-toast";
 import { MusicPanel } from "@/components/MusicPanel";
 import { MusicStudio } from "@/components/MusicStudio";
 import { PrankStudio } from "@/components/PrankStudio";
+import { ViralKit } from "@/components/ViralKit";
 import { ClipsPanel } from "@/components/ClipsPanel";
 import {
   Sparkles, TrendingUp, FileText, Mic, Film, ShieldCheck, CheckCircle2, FolderOpen, UserCog, Loader2, Wand2,
   RefreshCw, Upload, Download, ExternalLink, Copy, AlertTriangle, XCircle, Circle, Plus, Trash2, Lock,
   LayoutGrid, Music, ImageIcon, Video, Scissors, MessageSquare, CalendarDays, BarChart3, Send, Gauge, Users,
-  Drama,
+  Drama, Flame,
 } from "lucide-react";
 
 /** Normalise hashtags: one complete word per tag, leading #, no duplicates (never cut words). */
@@ -107,6 +108,7 @@ export default function Home() {
   const { toast } = useToast();
   const [musicOpen, setMusicOpen] = useState(false);
   const [prankOpen, setPrankOpen] = useState(false);
+  const [viralOpen, setViralOpen] = useState(false);
   const [mode, setMode] = useState<"guided" | "pro">("guided");
   const [step, setStep] = useState(1);
   const [pid, setPid] = useState<number | null>(null);
@@ -1410,6 +1412,7 @@ export default function Home() {
             ))}
           </div>
           <Button variant="ghost" size="icon" onClick={() => setToolsOpen(true)} aria-label="የስቱዲዮ መሳሪያዎች" data-testid="button-tools"><LayoutGrid className="h-5 w-5" /></Button>
+          <Button variant="ghost" size="icon" onClick={() => setViralOpen(true)} aria-label="የእድገት መሳሪያዎች" data-testid="button-viral-kit"><Flame className="h-5 w-5" /></Button>
           <Button variant="ghost" size="icon" onClick={() => setPrankOpen(true)} aria-label="የፕራንክ ስቱዲዮ" data-testid="button-prank-studio"><Drama className="h-5 w-5" /></Button>
           <Button variant="ghost" size="icon" onClick={() => setMusicOpen(true)} aria-label="የሙዚቃ ማምረቻ" data-testid="button-music-studio"><Music className="h-5 w-5" /></Button>
           <Button variant="ghost" size="icon" onClick={() => setBrandOpen(true)} aria-label="የብራንድ መገለጫ" data-testid="button-brand"><UserCog className="h-5 w-5" /></Button>
@@ -1502,12 +1505,17 @@ export default function Home() {
         </SheetContent>
       </Sheet>
 
+      <ViralKit open={viralOpen} onOpenChange={setViralOpen} topic={data.script?.title || data.topic || ""} onCaption={(txt) => up({ check: { ...(data.check || {}), caption: [data.check?.caption, txt].filter(Boolean).join("\n\n"), hashtags: data.check?.hashtags || [] } as any })} />
       <PrankStudio open={prankOpen} onOpenChange={setPrankOpen} onExported={(r) => {
         setDownloadName(r.name); setDownload(`/api/download/${r.name}`);
         up({ check: { ...(data.check || {}), caption: r.caption, hashtags: r.hashtags } as any, ...(data.script ? { checkedText: scriptText(data.script) } : {}) });
         setStep(6); toast({ title: "የፕራንክ ቪዲዮ ወደ መላኪያ ተልኳል", description: "መግለጫውና ታጎቹ ተያይዘዋል።" });
       }} />
-      <MusicStudio open={musicOpen} onOpenChange={setMusicOpen} onUse={(t) => up({ music: { volume: data.music?.volume ?? 0.3, duck: data.music?.duck ?? true, style: "custom", url: t.url, name: t.title, lyrics: t.lyrics } })} />
+      <MusicStudio open={musicOpen} onOpenChange={setMusicOpen} logoUrl={data.logoUrl} onVideo={(r) => {
+        setDownloadName(r.name); setDownload(`/api/download/${r.name}`);
+        up({ check: { ...(data.check || {}), caption: r.caption, hashtags: r.hashtags } as any, ...(data.script ? { checkedText: scriptText(data.script) } : {}) });
+        setStep(6); toast({ title: "የሙዚቃ ቪዲዮው ወደ መላኪያ ተልኳል", description: "መግለጫውና ታጎቹ ተያይዘዋል።" });
+      }} onUse={(t) => up({ music: { volume: data.music?.volume ?? 0.3, duck: data.music?.duck ?? true, style: "custom", url: t.url, name: t.title, lyrics: t.lyrics } })} />
       <ToolsSheet open={toolsOpen} onOpenChange={setToolsOpen} tab={toolsTab} setTab={setToolsTab} me={me} setMe={setMe}
         onOpenProject={openProject} currentFeatures={curFeatures} />
 

@@ -203,7 +203,7 @@ export function BroadcastPanel({ data, up, onLogo, radarHeads, onTranslate, tran
       {ov.logo && (
         <div className="space-y-1.5">
           <div className="text-xs text-muted-foreground">የሎጎ መጠን፦ <span className="font-num">{Math.round((data.logoScale ?? 1.6) * 100)}%</span></div>
-          <Slider min={0.8} max={2.2} step={0.1} value={[data.logoScale ?? 1.6]} onValueChange={([v]) => up({ logoScale: v })} data-testid="slider-logo-size" />
+          <Slider min={0.3} max={2.6} step={0.1} value={[data.logoScale ?? 1.6]} onValueChange={([v]) => up({ logoScale: v })} data-testid="slider-logo-size" />
         </div>
       )}
       <div className="space-y-1.5 rounded-md border border-border p-2.5" data-testid="panel-text-language">

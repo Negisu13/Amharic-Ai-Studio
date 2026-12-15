@@ -217,6 +217,25 @@ Return JSON: {"status":"green|yellow|red","summary":"one Amharic sentence","item
     } catch (e) { fail(res, e); }
   });
 
+  // Growth kit: hook variants, "you decide" poll, series plan, one-topic-to-many repurposing
+  app.post("/api/viral", async (req, res) => {
+    try {
+      const topic = String(req.body?.topic || "").slice(0, 400).trim();
+      const kind = String(req.body?.kind || "hooks");
+      if (!topic) return res.status(400).json({ message: "ርዕስ ጻፍ" });
+      const rules = "Write in Amharic (Ge'ez script only) with a short English line where noted. Be factual and harmless; no clickbait lies, no fake news, no hate. ";
+      const spec: Record<string, string> = {
+        hooks: `Give 3 different strong opening hooks (max 12 words each) for a short video about the topic, each with a different angle (question / surprising fact / bold claim). Return ONLY JSON: {"items":[{"am":"...","en":"...","angle":"..."}]}`,
+        poll: `Create an "audience decides" poll for the topic: one question and exactly two short options (A, B), plus a comment call-to-action asking viewers to comment A or B, and what the next video will cover based on the result. Return ONLY JSON: {"question":{"am":"","en":""},"a":{"am":"","en":""},"b":{"am":"","en":""},"cta":{"am":"","en":""}}`,
+        series: `Plan a 5-episode series on the topic: a series name and, for each episode, a title and a one-line cliffhanger that makes people wait for the next one. Return ONLY JSON: {"name":{"am":"","en":""},"episodes":[{"n":1,"title":"","teaser":""}]}`,
+        repurpose: `Turn the topic into a content pack: 1 long video outline (5 bullet points) and 3 short clips (each: title, 1-sentence script idea, caption) plus 8 hashtags. Return ONLY JSON: {"long":{"title":"","points":[""]},"shorts":[{"title":"","idea":"","caption":""}],"hashtags":["#..."]}`,
+      };
+      if (!spec[kind]) return res.status(400).json({ message: "unknown kind" });
+      const data = await llmJSON(SYS, `${rules}\nTopic: ${topic}\n${spec[kind]}`);
+      res.json(data);
+    } catch (e) { fail(res, e); }
+  });
+
   // Own music: instrumental bed or a song from the user's lyrics (Lyria). Saved in the media folder.
   app.post("/api/music", async (req, res) => {
     try {

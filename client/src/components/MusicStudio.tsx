@@ -7,11 +7,12 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Loader2, Wand2, Download, Check, Music } from "lucide-react";
+import { Loader2, Wand2, Download, Check, Music, Clapperboard } from "lucide-react";
+import { LyricsVideo, type VideoExport, type LyricTrack } from "@/components/LyricsVideo";
 
 type Track = { url: string; title: string; lyrics: string; at: number };
 
-export function MusicStudio({ open, onOpenChange, onUse }: { open: boolean; onOpenChange: (v: boolean) => void; onUse: (t: { url: string; title: string; lyrics: string }) => void }) {
+export function MusicStudio({ open, onOpenChange, onUse, logoUrl, onVideo }: { open: boolean; onOpenChange: (v: boolean) => void; logoUrl?: string; onVideo?: (r: VideoExport) => void; onUse: (t: { url: string; title: string; lyrics: string }) => void }) {
   const { toast } = useToast();
   const [title, setTitle] = useState("");
   const [style, setStyle] = useState("");
@@ -20,6 +21,8 @@ export function MusicStudio({ open, onOpenChange, onUse }: { open: boolean; onOp
   const [full, setFull] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [vt, setVt] = useState<LyricTrack | null>(null);
+  const [vOpen, setVOpen] = useState(false);
 
   async function make() {
     setBusy(true);
@@ -32,6 +35,7 @@ export function MusicStudio({ open, onOpenChange, onUse }: { open: boolean; onOp
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" data-testid="dialog-music-studio">
         <DialogHeader>
@@ -58,6 +62,7 @@ export function MusicStudio({ open, onOpenChange, onUse }: { open: boolean; onOp
                 {t.lyrics && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">ግጥም</summary><pre className="whitespace-pre-wrap font-sans">{t.lyrics}</pre></details>}
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" asChild><a href={media(t.url)} download={`${t.title}.${t.url.split(".").pop()}`} data-testid="link-download-song"><Download className="h-4 w-4" /> አውርድ</a></Button>
+                  <Button size="sm" variant="secondary" onClick={() => { setVt({ url: t.url, title: t.title, lyrics: t.lyrics }); setVOpen(true); }} data-testid="button-make-lyrics-video"><Clapperboard className="h-4 w-4" /> የሙዚቃ ቪዲዮ ስራ</Button>
                   <Button size="sm" onClick={() => { onUse({ url: t.url, title: t.title, lyrics: t.lyrics }); toast({ title: "ሙዚቃው ወደ ቪዲዮው ተጨምሯል" }); onOpenChange(false); }} data-testid="button-use-song"><Check className="h-4 w-4" /> በአሁኑ ቪዲዮ ተጠቀም</Button>
                 </div>
               </div>
@@ -66,5 +71,7 @@ export function MusicStudio({ open, onOpenChange, onUse }: { open: boolean; onOp
         )}
       </DialogContent>
     </Dialog>
+    <LyricsVideo open={vOpen} onOpenChange={setVOpen} track={vt} logoUrl={logoUrl} onExported={(r) => { setVOpen(false); onOpenChange(false); onVideo?.(r); }} />
+    </>
   );
 }

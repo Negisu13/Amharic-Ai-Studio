@@ -9,7 +9,7 @@ import { Loader2, Upload, Trash2, Clapperboard } from "lucide-react";
 
 type Up = (p: Partial<ProjectData>) => void;
 
-async function uploadVideo(file: File): Promise<{ url: string }> {
+async function uploadVideo(file: File): Promise<{ url: string; audioUrl?: string }> {
   const ext = (file.name.split(".").pop() || "mp4").toLowerCase();
   const r = await fetch(`${API_BASE}/api/upload?ext=${encodeURIComponent(ext)}`, { method: "POST", headers: { "Content-Type": file.type || "video/mp4" }, body: file });
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).message; } catch {} throw new Error(m); }
@@ -22,6 +22,26 @@ const probe = (url: string) => new Promise<number>((res) => {
   v.onerror = () => { clearTimeout(t); res(0); };
   v.src = media(url);
 });
+
+/** Pick the best sound bite automatically: the loudest (most speech-like) window, starting at a quiet moment so no word is cut. */
+async function autoPick(audioUrl: string | undefined, dur: number): Promise<{ start: number; len: number }> {
+  const len = Math.max(3, Math.min(12, dur > 0 ? Math.round(dur) : 8));
+  if (!audioUrl || dur <= len + 1) return { start: 0, len: dur > 0 ? Math.min(len, Math.round(dur * 10) / 10) : len };
+  try {
+    const buf = await (await fetch(media(audioUrl))).arrayBuffer();
+    const Ctx = window.AudioContext || (window as any).webkitAudioContext; const ac = new Ctx();
+    const ab = await ac.decodeAudioData(buf); try { ac.close(); } catch {}
+    const ch = ab.getChannelData(0), step = Math.floor(ab.sampleRate * 0.25), n = Math.floor(ch.length / step);
+    const rms: number[] = [];
+    for (let i = 0; i < n; i++) { let sum = 0; for (let j = i * step; j < (i + 1) * step; j += 4) sum += ch[j] * ch[j]; rms.push(Math.sqrt(sum / (step / 4))); }
+    const w = Math.round(len / 0.25); let best = 0, bs = -1;
+    for (let i = 0; i + w <= rms.length; i++) { let sum = 0; for (let k = 0; k < w; k++) sum += rms[i + k]; if (sum > bs) { bs = sum; best = i; } }
+    let b = best; const lo = Math.max(0, best - 6); // within 1.5s before: snap to the quietest moment (sentence boundary)
+    for (let i = lo; i <= best; i++) if (rms[i] < rms[b]) b = i;
+    const start = Math.max(0, Math.round(b * 0.25 * 2) / 2);
+    return { start, len: Math.min(len, Math.round((dur - start) * 10) / 10) };
+  } catch { return { start: 0, len: Math.min(len, Math.round(dur * 10) / 10) }; }
+}
 
 export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
   const { toast } = useToast();
@@ -37,7 +57,12 @@ export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
     try {
       const r = await uploadVideo(f);
       const dur = await probe(r.url);
-      up({ clips: [...clips, { at: Math.min(1, n), url: r.url, start: 0, len: dur > 0 ? Math.min(12, Math.round(dur * 10) / 10) : 8, name: f.name }] });
+      const pick = await autoPick(r.audioUrl, dur);
+      // insert after the opening hook; further clips go after later lines so they never stack together
+      const used = new Set(clips.map((c) => c.at)); let at = Math.min(n >= 3 ? 2 : 1, n);
+      while (used.has(at) && at < n) at++;
+      up({ clips: [...clips, { at, url: r.url, start: pick.start, len: pick.len, name: f.name }] });
+      toast({ title: "ቅንጭቡ በራሱ ተመርጧል", description: `ከ${pick.start}ሰ ጀምሮ ${pick.len}ሰ፣ ከመስመር ${at + 1} በፊት። ከፈለግህ ከታች ማስተካከል ትችላለህ።` });
     } catch (e: any) {
       toast({ title: "ቪዲዮው አልተጫነም", description: String(e?.message || e).slice(0, 200), variant: "destructive" });
     } finally { setBusy(false); }
@@ -49,7 +74,7 @@ export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
       <p className="text-xs text-muted-foreground">አቅራቢው ዜናውን ሲያቀርብ በመካከል ከምንጩ ቪዲዮ ቅንጭብ በድምጹ ይጫወታል፤ ሲያልቅ ወደ ስቱዲዮ ይመለሳል። ስክሪፕቱ ባለበት መስመር ድምጽ ፍጠር፤ ቅንጭቦቹ የሚሠሩት ድምጹ ከተፈጠረ በኋላ ነው። ቅንጭቡ የሌላ ሰው ከሆነ ባለቤቱን መጥቀስና መብት ማረጋገጥ የእርስዎ ኃላፊነት ነው።</p>
       <input ref={file} type="file" accept="video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) add(f); e.target.value = ""; }} data-testid="input-clip-file" />
       <Button size="sm" variant="secondary" onClick={() => file.current?.click()} disabled={busy || !n} data-testid="button-add-clip">
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} ቪዲዮ ቅንጭብ ጨምር
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} ቪዲዮ ጫን (ቅንጭቡ በራሱ ይመረጣል)
       </Button>
       {!n && <div className="text-xs text-muted-foreground">መጀመሪያ ስክሪፕት ፍጠር።</div>}
       {clips.map((c, i) => (

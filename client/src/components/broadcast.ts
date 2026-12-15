@@ -105,7 +105,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
   // ---- brand logo, top-right (uploaded logo, or the TikTok Mizan wordmark)
   let logoBottom = 60;
   if (ov.logo) {
-    const sc = Math.max(0.8, Math.min(2.2, d.logoScale ?? 1.6));
+    const sc = Math.max(0.3, Math.min(2.6, d.logoScale ?? 1.6));
     const xR = W - 24, yT = 52;
     if (logo && logo.width) {
       const lw = Math.min(150 * sc, (logo.width / logo.height) * 74 * sc), lh = (logo.height / logo.width) * lw;
