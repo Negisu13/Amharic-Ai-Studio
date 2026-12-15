@@ -93,7 +93,9 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
   const [sending, setSending] = useState("");
   const [copied, setCopied] = useState(false);
 
-  const logo = useImg(logoUrl);
+  const [logoOv, setLogoOv] = useState<string>(() => { try { return localStorage.getItem("lyricsLogo") || ""; } catch { return ""; } });
+  const [logoBusy, setLogoBusy] = useState(false);
+  const logo = useImg(logoOv || logoUrl || "/tiktok-mizan-logo.jpg");
   const bgImg = useImg(bgUrl);
   const theme = THEMES.find((x) => x.id === themeId) || THEMES[THEMES.length - 1];
   const cv = useRef<HTMLCanvasElement>(null);
@@ -158,7 +160,8 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
 
     const brand = (alpha: number) => {
       ctx.save(); ctx.globalAlpha = alpha;
-      if (lg && lg.width) { const lw = Math.min(150 * ls0, (lg.width / lg.height) * 120 * ls0), lh = (lg.height / lg.width) * lw; ctx.drawImage(lg, W - 110 - lw, 150, lw, lh); }
+      if (lg && lg.width && Math.abs(lg.width / lg.height - 1) < 0.12) { const s = 150 * ls0, cx = W - 110 - s / 2, cy = 150 + s / 2, cw = lg.width * 0.84, ch = lg.height * 0.84; ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, s / 2, 0, Math.PI * 2); ctx.clip(); ctx.drawImage(lg, (lg.width - cw) / 2, (lg.height - ch) / 2, cw, ch, cx - s / 2, cy - s / 2, s, s); ctx.restore(); ctx.beginPath(); ctx.arc(cx, cy, s / 2, 0, Math.PI * 2); ctx.strokeStyle = "#E0B53A"; ctx.lineWidth = 3; ctx.stroke(); }
+      else if (lg && lg.width) { const lw = Math.min(150 * ls0, (lg.width / lg.height) * 120 * ls0), lh = (lg.height / lg.width) * lw; ctx.drawImage(lg, W - 110 - lw, 150, lw, lh); }
       else { ctx.fillStyle = "rgba(6,8,14,0.78)"; rr(ctx, W - 110 - 180 * ls0, 150, 180 * ls0, 56 * ls0, 10 * ls0); ctx.fill(); ctx.strokeStyle = "#E0B53A"; ctx.lineWidth = 2.5; ctx.stroke(); ctx.fillStyle = "#fff"; ctx.font = `900 ${Math.round(26 * ls0)}px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("TIKTOK MIZAN", W - 110 - 90 * ls0, 150 + 28 * ls0); }
       ctx.restore();
     };
@@ -238,6 +241,19 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
     catch (e: any) { toast({ title: "ጀርባ ምስል አልተሰራም", description: String(e?.message || e).slice(0, 200), variant: "destructive" }); }
     finally { setBgBusy(false); }
   };
+  const pickLogo = () => {
+    const i = document.createElement("input"); i.type = "file"; i.accept = "image/*";
+    i.onchange = async () => {
+      const f = i.files?.[0]; if (!f) return; setLogoBusy(true);
+      try {
+        const ext = (f.name.split(".").pop() || "png").toLowerCase();
+        const r = await fetch(`${API_BASE}/api/upload?ext=${encodeURIComponent(ext)}`, { method: "POST", headers: { "Content-Type": f.type || "image/png", ...authHeaders() }, body: f });
+        if (!r.ok) throw new Error((await r.text()).slice(0, 160)); const u = (await r.json()).url; setLogoOv(u); try { localStorage.setItem("lyricsLogo", u); } catch {}
+      } catch (e: any) { toast({ title: "ሎጎው አልተጫነም", description: String(e?.message || e).slice(0, 200), variant: "destructive" }); }
+      finally { setLogoBusy(false); }
+    };
+    i.click();
+  };
   const pickBg = () => {
     const i = document.createElement("input"); i.type = "file"; i.accept = "image/*";
     i.onchange = async () => {
@@ -296,7 +312,7 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
             {timed.length >= 2 && <p className="text-xs text-primary">✓ የግጥሙ ጊዜ ከሙዚቃው ራሱ ተወስዷል — ማስተካከያ አያስፈልግም።</p>}
             <div className="space-y-1 text-xs"><div>ግጥሙ የሚጀምርበት ሰከንድ: {lead}ሰ (ጊዜ ከሌለው ግጥም ብቻ ይሰራል)</div><Slider min={0} max={Math.max(30, Math.round(dur / 3))} step={1} value={[lead]} onValueChange={(v) => setLead(v[0])} /></div>
             <div className="space-y-1 text-xs"><div>መጨረሻ ላይ ያለ ሙዚቃ ብቻ: {tail}ሰ</div><Slider min={0} max={30} step={1} value={[tail]} onValueChange={(v) => setTail(v[0])} /></div>
-            <div className="space-y-1 text-xs"><div>የሎጎ መጠን: {Math.round(logoSc * 100)}%</div><Slider min={0.3} max={2.2} step={0.1} value={[logoSc]} onValueChange={(v) => setLogoSc(v[0])} data-testid="slider-lyrics-logo" /></div>
+            <div className="space-y-1 text-xs"><div className="flex items-center justify-between"><span>የሎጎ መጠን: {Math.round(logoSc * 100)}%</span><Button size="sm" variant="secondary" onClick={pickLogo} disabled={logoBusy} data-testid="button-lyrics-logo-upload"><Upload className="h-4 w-4" /> ሎጎ ቀይር</Button></div><Slider min={0.3} max={2.2} step={0.1} value={[logoSc]} onValueChange={(v) => setLogoSc(v[0])} data-testid="slider-lyrics-logo" /></div>
             <Textarea rows={5} value={lyrics} onChange={(e) => setLyrics(e.target.value)} placeholder="ግጥም (እያንዳንዱ መስመር በየተራ ይታያል)" data-testid="input-lyrics-text" />
             <Textarea rows={2} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="መግለጫ" />
             <Input value={tags} onChange={(e) => setTags(e.target.value)} />
