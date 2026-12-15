@@ -94,6 +94,7 @@ export const stockUrl = (id?: string) => PRESENTERS.find((p) => p.id === id)?.ur
 export const isStock = (url?: string) => !!url && url.includes("presenters/");
 export type Backdrop = { id: string; url: string; label: string; swatch: string };
 export const BACKDROPS: Backdrop[] = [
+  { id: "mizan-studio", url: "./backdrops/mizan-studio.jpg", label: "የቲክቶክ ሚዛን ስቱዲዮ", swatch: "#c9a23a" },
   { id: "talk-green", url: "./backdrops/talk-green.jpg", label: "ኤመራልድ ቶክ-ሾው", swatch: "#14513f" },
   { id: "news-blue", url: "./backdrops/news-blue.jpg", label: "ሰማያዊ የዜና ስቱዲዮ", swatch: "#1b4f9c" },
   { id: "podcast-warm", url: "./backdrops/podcast-warm.jpg", label: "ሞቃት ፖድካስት", swatch: "#8a5a2b" },
@@ -104,7 +105,7 @@ export const BACKDROPS: Backdrop[] = [
   { id: "office", url: "./backdrops/office.jpg", label: "ሚኒማሊስት ቢሮ", swatch: "#c9ccd0" },
 ];
 export const BG_COLORS = ["#0f3d30", "#123a6b", "#5b1f1f", "#3d1f5b", "#6b4a12", "#111111", "#e8ece9", "#b3261e"];
-export const defaultBackdrop = (studio: string) => (studio === "news" ? "news-blue" : studio === "panel" ? "talk-green" : "");
+export const defaultBackdrop = (studio: string) => (studio === "news" ? "mizan-studio" : studio === "panel" ? "talk-green" : "");
 export const backdropUrl = (d: { backdrop?: string; bgUrl: string; studio: string }) => {
   const id = d.backdrop ?? defaultBackdrop(d.studio);
   if (!id || id === "ai") return d.bgUrl;
@@ -119,7 +120,7 @@ export const DESKS = [
   { id: "none", label: "ጠረጴዛ የለም" },
 ];
 export const deskOf = (d: { desk?: string; studio: string; backdrop?: string }) =>
-  d.desk || (d.backdrop === "cultural" ? "cultural" : d.backdrop === "office" ? "office" : d.studio === "panel" ? "podcast" : d.studio === "news" ? "news" : "office");
+  d.desk || ((d.backdrop ?? defaultBackdrop(d.studio)) === "mizan-studio" ? "none" : d.backdrop === "cultural" ? "cultural" : d.backdrop === "office" ? "office" : d.studio === "panel" ? "podcast" : d.studio === "news" ? "news" : "office");
 export const MIZAN_CATEGORIES = [
   { id: "news", label: "ዜና", en: "News", color: "#b3261e" },
   { id: "sport", label: "ስፖርት", en: "Sport", color: "#1f8a4c" },
