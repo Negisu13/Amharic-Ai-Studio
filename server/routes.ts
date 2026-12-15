@@ -89,14 +89,33 @@ function extractJSON(text: string): any {
   return JSON.parse(raw.slice(start, end + 1));
 }
 
+// Models sometimes slip words in Korean / Chinese / Japanese / Cyrillic / Arabic / Thai into Amharic text.
+// Detect that, ask once more, and as a last resort strip the stray characters.
+const FOREIGN = /[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u9fff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f]/;
+const FOREIGN_G = new RegExp(FOREIGN.source, "g");
+function stripForeign(v: any): any {
+  if (typeof v === "string") return v.replace(FOREIGN_G, "").replace(/[ \t]{2,}/g, " ").trim();
+  if (Array.isArray(v)) return v.map(stripForeign);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stripForeign(x)]));
+  return v;
+}
 async function llmJSON(system: string, prompt: string) {
-  if (geminiEnabled()) return extractJSON(await geminiText(system, prompt));
-  const r = await runAI({ mode: "text", system, prompt });
-  return extractJSON(r.text);
+  const once = async (p: string) => {
+    if (geminiEnabled()) return extractJSON(await geminiText(system, p));
+    const r = await runAI({ mode: "text", system, prompt: p });
+    return extractJSON(r.text);
+  };
+  let out = await once(prompt);
+  if (FOREIGN.test(JSON.stringify(out))) {
+    out = await once(prompt + "\n\nIMPORTANT: your previous answer contained Korean/Chinese/Japanese/Cyrillic/Arabic characters. Rewrite everything ONLY in the requested language: Amharic in Ge'ez (Ethiopic) script, English in Latin letters. No other writing systems at all.");
+    if (FOREIGN.test(JSON.stringify(out))) out = stripForeign(out);
+  }
+  return out;
 }
 
 const SYS = `You are the creative engine of an Amharic AI media studio for Ethiopian creators.
 Always write natural, modern, conversational Amharic in Ge'ez script (Ethiopic), as spoken in Addis Ababa, unless a field is explicitly English.
+Use ONLY Ge'ez (Ethiopic) script for Amharic and Latin letters for English; never Korean, Chinese, Japanese, Cyrillic or Arabic characters.
 Never invent statistics, quotes, or news facts. If a topic is news, keep claims general and suggest the creator verify facts.
 Respond with ONLY valid JSON, no commentary.`;
 

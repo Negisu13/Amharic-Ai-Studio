@@ -3,7 +3,7 @@ import type { Avatar, ProjectData } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose } from "./studioScene";
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
-import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, type Weather } from "./broadcast";
+import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, type Weather } from "./broadcast";
 import { media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl } from "@/lib/studio";
 
 export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }> };
@@ -173,6 +173,10 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   useEffect(() => { fetch(`${API_BASE}/api/weather`).then((r) => r.json()).then((w) => w?.cities && setWeather(w)).catch(() => {}); }, []);
   const dest = useRef<MediaStreamAudioDestinationNode | null>(null);
   const srcBound = useRef(false);
+  // source-video sound bites: narration pauses, the clip plays with its own sound, then the studio resumes
+  const inset = useRef<{ v: HTMLVideoElement; startedAt: number; len: number } | null>(null);
+  const doneClips = useRef<Set<number>>(new Set());
+  const clipEls = useRef<Map<string, HTMLVideoElement>>(new Map());
   const music = useRef<MusicNodes | null>(null);
   const raf = useRef(0);
   const clock = useRef<{ start: number; running: boolean }>({ start: 0, running: false });
@@ -254,6 +258,13 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const { presenter, presenterB, logo } = imgs.current;
     const accent = d.style.accent || "#E0B53A";
     ctx.clearRect(0, 0, W, H);
+    if (inset.current) {
+      const iv = inset.current.v;
+      ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+      if (iv.readyState >= 2) cover(ctx, iv, 0, 0, W, H);
+      drawBroadcast(ctx, { W, H, t, d, ov: overlayOf(d), logo, weather: imgs.current.weather, accent, FONT });
+      return;
+    }
     // audio level
     let level = 0;
     const an = analyser.current;
@@ -406,9 +417,9 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         drawCircle(presenter, d.avatar || defaultAvatar, 190, cy, pr, sp === "A");
         drawCircle(presenterB, d.avatarB || defaultAvatarB, W - 190, cy, pr, sp === "B");
       }
-      const cardW = 312, cardH = 420, top = 420;
+      const cardW = 312, cardH = 420, top = 420 - Math.round(stackGeom(d, ov, W, H).lift * 0.8);
       ([["A", 186, presenter], ["B", W - 186, presenterB]] as const).forEach(([k, x, img]) => {
-        let tagY = cy + 140 + 49;
+        let tagY = cy + 140 + 49 - Math.round(stackGeom(d, ov, W, H).lift * 0.8);
         if (!avatarMode) { const r2 = drawCard(img, x, top, cardW, cardH, sp === k, k === "A" ? 0 : 1.9); tagY = r2.y + r2.ch + 36; }
         const name = k === "A" ? d.style.lowerName || "አቅራቢ A" : d.style.nameB ?? (d.style.lowerRole || "አቅራቢ B");
         const ptitle = k === "A" ? d.style.titleA : d.style.titleB;
@@ -436,7 +447,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       if (cat && cat.id !== "news") { const cl = bi(d, cat.label, cat.en); ctx.font = `700 22px ${FONT}`; const cw = ctx.measureText(cl).width + 32; ctx.fillStyle = cat.color; roundRect(ctx, 36, 124, cw, 40, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(cl, 52, 145); }
     }
     if (d.studio === "news" && !ov.ticker) {
-      const ty = H - 92;
+      const ty = H - 92 - stackGeom(d, ov, W, H).lift;
       ctx.fillStyle = "#0f3d30"; ctx.fillRect(0, ty, W, 60);
       ctx.font = `700 24px ${FONT}`;
       const tl = tickerLabelOf(d);
@@ -469,7 +480,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       ctx.font = `700 34px ${FONT}`;
       const lines2 = two ? wrap(ctx, hp[1], W - 120).slice(0, 2) : [];
       const lh = 68, lh2 = 46, bh = lines.length * lh + lines2.length * lh2 + 40;
-      const hy = scene ? Math.min(FRONT_Y + 24, H - 110 - bh) : 150;
+      const hy = scene ? Math.min(FRONT_Y + 24, stackGeom(d, ov, W, H).top - 20 - bh) : 150;
       ctx.fillStyle = accent; roundRect(ctx, 40, hy, W - 80, bh, 18); ctx.fill();
       ctx.fillStyle = "#111"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
       ctx.font = `800 52px ${FONT}`; lines.forEach((l, i) => ctx.fillText(l, W / 2, hy + 20 + lh / 2 + i * lh));
@@ -479,7 +490,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     // lower third (solo/news)
     if (d.style.lowerName && d.studio !== "panel" && !hideCenter) {
-      const y = scene ? FRONT_Y - 150 : cy + r + 50;
+      const y = (scene ? FRONT_Y - 150 : cy + r + 50) - Math.round(stackGeom(d, ov, W, H).lift * 0.98);
       ctx.font = `700 34px ${FONT}`;
       const nw = Math.max(ctx.measureText(d.style.lowerName).width, 200) + 50;
       ctx.fillStyle = "#ffffff"; roundRect(ctx, 50, y, nw, 58, 6); ctx.fill();
@@ -497,8 +508,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     if (d.studio === "panel" && !hideCenter && scene) {
       const spk = seg?.speaker || "A";
       const nameB = d.style.nameB ?? d.style.lowerRole ?? "";
-      drawNameBar(ctx, { W, y: FRONT_Y - 150, side: "left", name: d.style.lowerName || "", title: d.style.titleA, accent, FONT, active: spk === "A" });
-      drawNameBar(ctx, { W, y: FRONT_Y - 150, side: "right", name: nameB, title: d.style.titleB, accent, FONT, active: spk === "B" });
+      drawNameBar(ctx, { W, y: FRONT_Y - 150 - Math.round(stackGeom(d, ov, W, H).lift * 0.98), side: "left", name: d.style.lowerName || "", title: d.style.titleA, accent, FONT, active: spk === "A" });
+      drawNameBar(ctx, { W, y: FRONT_Y - 150 - Math.round(stackGeom(d, ov, W, H).lift * 0.98), side: "right", name: nameB, title: d.style.titleB, accent, FONT, active: spk === "B" });
     }
 
     // subtitles
@@ -524,11 +535,12 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         ctx.font = `600 ${fs2}px "Inter", ${FONT}`;
         const all2 = wrap(ctx, pieces[1], W - 100), pages2 = Math.max(1, Math.ceil(all2.length / 2));
         const pg2 = Math.min(pages2 - 1, Math.floor((into / span) * pages2));
-        exLines = all2.slice(pg2 * 2, pg2 * 2 + 2);
+        exLines = all2.slice(pg2 * 2, pg2 * 2 + (lines.length > 1 ? 1 : 2)).slice(0, lines.length > 1 ? 1 : 2);
         ctx.font = `700 ${fs}px ${FONT}`;
       }
       const exH = exLines.length ? exLines.length * lh2 + 8 : 0;
-      const bottomPad = ov.ticker ? (ov.weather ? 196 : 162) : d.studio === "news" ? 150 : 110;
+      const geo = stackGeom(d, ov, W, H);
+      const bottomPad = ov.ticker || ov.weather ? H - geo.top + 16 : (d.studio === "news" ? 150 : 110) + geo.lift;
       const baseY = d.style.position === "mid" ? H * 0.72 : H - bottomPad - lines.length * lh - exH + lh / 2;
       ctx.textBaseline = "middle"; ctx.lineJoin = "round";
       if (scene) {
@@ -599,8 +611,59 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     actx.current!.resume();
   }
 
+  /** One hidden <video> per clip url; its sound is routed through the same graph as the narration so it is recorded too. */
+  function clipEl(url: string): HTMLVideoElement {
+    let v = clipEls.current.get(url);
+    if (v) return v;
+    v = document.createElement("video");
+    v.crossOrigin = "anonymous"; v.playsInline = true; v.preload = "auto"; v.src = media(url);
+    try {
+      ensureCtx();
+      const ac = actx.current!, g = ac.createGain(); g.gain.value = 1;
+      ac.createMediaElementSource(v).connect(g); g.connect(ac.destination); g.connect(dest.current!);
+    } catch {}
+    clipEls.current.set(url, v);
+    return v;
+  }
+  function endInset() {
+    const it = inset.current; if (!it) return;
+    try { it.v.pause(); } catch {}
+    inset.current = null;
+    const a = audio.current;
+    if (a && dataRef.current.audioUrl && !a.ended) a.play().catch(() => {});
+  }
+  function dueClip(t: number): number {
+    const d = dataRef.current, cl = d.clips || [];
+    if (!d.audioUrl || !cl.length) return -1;
+    const n = d.segments.length, lastEnd = n ? d.segments[n - 1].end : duration();
+    for (let i = 0; i < cl.length; i++) {
+      if (doneClips.current.has(i) || !cl[i].url) continue;
+      const trig = cl[i].at >= n ? lastEnd : d.segments[Math.max(0, cl[i].at)].start;
+      if (t >= trig - 0.03) return i;
+    }
+    return -1;
+  }
+  function startInset(i: number) {
+    const clip = dataRef.current.clips![i];
+    doneClips.current.add(i);
+    const v = clipEl(clip.url);
+    audio.current?.pause(); video.current?.pause();
+    try { v.currentTime = Math.max(0, clip.start || 0); } catch {}
+    v.play().catch(() => {});
+    const len = clip.len && clip.len > 0 ? clip.len : Math.min(20, Number.isFinite(v.duration) && v.duration > 0 ? v.duration - (clip.start || 0) : 10);
+    inset.current = { v, startedAt: performance.now(), len };
+    if (music.current && actx.current) music.current.gain.gain.setTargetAtTime((dataRef.current.music?.volume ?? 0.3) * music.current.scale * 0.1, actx.current.currentTime, 0.1);
+  }
+
   function loop() {
     const t = now();
+    if (inset.current) {
+      const it = inset.current;
+      if (it.v.ended || (performance.now() - it.startedAt) / 1000 >= it.len) endInset();
+      draw(t); raf.current = requestAnimationFrame(loop); return;
+    }
+    const due = dueClip(t);
+    if (due >= 0) { startInset(due); draw(t); raf.current = requestAnimationFrame(loop); return; }
     const v = video.current;
     if (v && dataRef.current.bgVideoUrl && dataRef.current.audioUrl && dataRef.current.ownVoice && Math.abs(v.currentTime - t) > 0.3 && v.duration > t) v.currentTime = t;
     draw(t);
@@ -613,6 +676,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     clock.current.running = false;
     if (audio.current) { audio.current.pause(); }
     if (video.current) { video.current.pause(); }
+    if (inset.current) { try { inset.current.v.pause(); } catch {} inset.current = null; }
     if (music.current) { music.current.stop(); music.current = null; }
     setPlaying(false);
   }
@@ -627,6 +691,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const outs = [actx.current.destination, dest.current!];
       music.current = m!.style === "custom" ? startCustomMusic(actx.current, outs, m!.url!, m!.volume ?? 0.3) : startMusic(actx.current, outs, m!.style, m!.volume ?? 0.3);
     }
+    doneClips.current = new Set(); inset.current = null;
+    (d.clips || []).forEach((c) => c.url && clipEl(c.url)); // preload so the cut-in is instant
     if (video.current && d.bgVideoUrl) { video.current.currentTime = 0; video.current.play().catch(() => {}); }
     if (d.audioUrl && audio.current) {
       audio.current.currentTime = 0;
@@ -645,7 +711,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const c = canvas.current!;
       const stream = (c as any).captureStream(30) as MediaStream;
       const d = dataRef.current;
-      if (d.audioUrl || (d.music && d.music.style !== "none")) { ensureCtx(); dest.current?.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr)); }
+      if (d.audioUrl || (d.music && d.music.style !== "none") || (d.clips || []).length) { ensureCtx(); dest.current?.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr)); }
       const types = ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
       const mime = types.find((m) => (window as any).MediaRecorder?.isTypeSupported?.(m)) || "video/webm";
       const ext = mime.startsWith("video/mp4") ? "mp4" : "webm";
@@ -660,7 +726,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         const iv = setInterval(() => {
           const t = now();
           onProgress?.(Math.min(1, t / total));
-          if (!clock.current.running && (!audio.current || audio.current.paused)) { clearInterval(iv); res(); }
+          if (!inset.current && !clock.current.running && (!audio.current || audio.current.paused)) { clearInterval(iv); res(); }
         }, 200);
       });
       rec.stop();

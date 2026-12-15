@@ -19,6 +19,8 @@ export type Prediction = { retention: number; hookHold: number; engagement: stri
 export type Avatar = { skin: string; hair: string; shirt: string; style: "short" | "long" | "wrap" };
 export type Music = { style: "none" | "calm" | "upbeat" | "news" | "custom"; volume: number; duck: boolean; url?: string; lyrics?: string; name?: string };
 /** Translation of on-screen text into the "other" language (English when the main language is not English, otherwise Amharic). */
+/** Source-video sound bite: plays full-screen WITH its own sound before segment `at` (segments.length = after the last one); narration pauses meanwhile. */
+export type Clip = { at: number; url: string; start?: number; len?: number; name?: string };
 export type I18n = { to: "en" | "am"; segments: string[]; hook?: string; title?: string; ticker: string[] };
 export type Approval = { approved: boolean; by: string; at: string; note: string; aiLabel: boolean };
 
@@ -58,6 +60,8 @@ export type ProjectData = {
   // on-screen language, logo size and studio intro animation
   textLang?: "main" | "other" | "both"; i18n?: I18n;
   logoScale?: number;
+  clips?: Clip[];
+  safeArea?: boolean; // keep captions/ticker above TikTok's caption + buttons (default on)
   intro?: { on?: boolean; text?: string; sub?: string };
   tickerLabelEn?: string;
 };

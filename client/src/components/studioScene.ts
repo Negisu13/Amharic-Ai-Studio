@@ -121,15 +121,6 @@ export function drawMonitor(ctx: CanvasRenderingContext2D, mon: NonNullable<Scen
   gl.addColorStop(0, "rgba(255,255,255,0.10)"); gl.addColorStop(0.35, "rgba(255,255,255,0)"); gl.addColorStop(1, "rgba(255,255,255,0.04)");
   ctx.fillStyle = gl; ctx.fillRect(x, y, w, h);
   ctx.restore();
-  // label tab
-  ctx.save();
-  ctx.font = `700 20px ${font}`; ctx.textBaseline = "middle";
-  const lw = ctx.measureText(mon.label).width + 46;
-  ctx.fillStyle = accent; rr(ctx, x, y + h - 2, lw, 34, 6); ctx.fill();
-  ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(x + 16, y + h + 15, 5 + Math.sin(t * 6) * 1.5, 0, Math.PI * 2); ctx.fill();
-  ctx.fillText(mon.label, x + 28, y + h + 16);
-  if (mon.page) { ctx.font = `600 18px ${font}`; const pw2 = ctx.measureText(mon.page).width + 20; ctx.fillStyle = "rgba(0,0,0,0.7)"; rr(ctx, x + w - pw2, y + h - 2, pw2, 30, 6); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(mon.page, x + w - pw2 + 10, y + h + 13); }
-  ctx.restore();
 }
 function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();

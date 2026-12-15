@@ -49,6 +49,56 @@ function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
+
+/** Lift of the bottom stack so TikTok's caption / action buttons never cover it. */
+export const SAFE_LIFT = 214;
+export function stackGeom(d: ProjectData, ov: { ticker: boolean; weather: boolean }, W: number, H: number) {
+  const safe = d.safeArea ?? true, lift = safe ? SAFE_LIFT : 0, tickH = 84, tabH = 34;
+  const ty = H - 34 - lift - tickH;
+  const wy = ov.ticker ? ty - tabH - 38 : H - 52 - lift;
+  const top = ov.weather ? wy : ov.ticker ? ty - tabH : H - 34 - lift;
+  return { lift, tickH, tabH, ty, wy, top, rightPad: safe ? 104 : 0 };
+}
+/** Headline slides: one slide = 1 line (single language) or 2 lines (main + translation). */
+export function tickerSlides(d: ProjectData): string[][] {
+  const am = [d.script?.title || d.topic || "", ...(d.tickerItems || [])].map((x) => x.trim());
+  const en = d.i18n?.ticker || [], tl = d.textLang || "main";
+  const out: string[][] = [];
+  am.forEach((a, i) => {
+    const o = (en[i] || "").trim();
+    if (tl === "main" || !o) { if (a) out.push([a]); }
+    else if (tl === "other") out.push([o]);
+    else if (!a) out.push([o]);
+    else if (a.length <= 32 && o.length <= 66) out.push([a, o]); // short enough to stack both languages
+    else { out.push([a]); out.push([o]); }                        // long: show each language in full, one after the other
+  });
+  return out;
+}
+function wrapWords(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
+  const out: string[] = []; let cur = "";
+  for (const w of text.split(/\s+/).filter(Boolean)) {
+    const t = cur ? cur + " " + w : w;
+    if (ctx.measureText(t).width <= maxW || !cur) cur = t; else { out.push(cur); cur = w; }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+function ellipsize(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
+  let t = text; while (t.length > 2 && ctx.measureText(t + "…").width > maxW) t = t.slice(0, -1);
+  return t === text ? t : t + "…";
+}
+function fitLine(ctx: CanvasRenderingContext2D, text: string, maxW: number, sizes: number[], weight: number, FONT: string) {
+  for (const fs of sizes) { ctx.font = `${weight} ${fs}px ${FONT}`; if (ctx.measureText(text).width <= maxW) return { txt: text, fs }; }
+  const fs = sizes[sizes.length - 1]; ctx.font = `${weight} ${fs}px ${FONT}`; return { txt: ellipsize(ctx, text, maxW), fs };
+}
+function fitWrap(ctx: CanvasRenderingContext2D, text: string, maxW: number, sizes: number[], maxLines: number, weight: number, FONT: string) {
+  for (const fs of sizes) { ctx.font = `${weight} ${fs}px ${FONT}`; const ls = wrapWords(ctx, text, maxW); if (ls.length <= maxLines && ls.every((l) => ctx.measureText(l).width <= maxW)) return { lines: ls, fs }; }
+  const fs = sizes[sizes.length - 1]; ctx.font = `${weight} ${fs}px ${FONT}`;
+  const ls = wrapWords(ctx, text, maxW).slice(0, maxLines);
+  if (ls.length) ls[ls.length - 1] = ellipsize(ctx, ls[ls.length - 1] + (wrapWords(ctx, text, maxW).length > maxLines ? " …" : ""), maxW);
+  return { lines: ls, fs };
+}
+
 export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: number; t: number; d: ProjectData; ov: Ov; logo: HTMLImageElement | null; weather: Weather | null; accent: string; FONT: string }) {
   const { W, H, t, d, ov, logo, weather, accent, FONT } = o;
   ctx.save(); ctx.textBaseline = "middle"; ctx.textAlign = "left";
@@ -90,52 +140,74 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(txt, x + bw / 2, y + 22);
     ctx.font = `600 15px ${FONT}`; ctx.fillText(sub, x + bw / 2, y + 45); ctx.textAlign = "left";
   }
-  // ---- bottom stack: weather strip above the ticker
-  const tickH = 62, ty = H - 96;
+  // ---- bottom stack (weather strip, label tab, headline bar), lifted above TikTok's caption zone
+  const g = stackGeom(d, ov, W, H);
+  const { ty, tickH, tabH, lift: lf, rightPad } = g;
   if (ov.weather) {
-    const wy = ov.ticker ? ty - 38 : H - 52, wh = 36;
-    ctx.fillStyle = "rgba(6,10,22,0.82)"; ctx.fillRect(0, wy, W, wh);
+    const wy = g.wy, wh = 36, right = W - rightPad;
+    ctx.fillStyle = "rgba(6,10,22,0.86)"; ctx.fillRect(0, wy, W, wh);
     ctx.font = `700 18px ${FONT}`;
     const lab = bi(d, "የአየር ሁኔታ", "Weather"); const lw = ctx.measureText(lab).width + 24;
     ctx.fillStyle = "#1b4f9c"; ctx.fillRect(0, wy, lw, wh); ctx.fillStyle = "#fff"; ctx.fillText(lab, 12, wy + wh / 2 + 1);
-    const date = dateLabel(d); ctx.font = `600 17px ${FONT}`; const dw = ctx.measureText(date).width + 24;
-    ctx.fillStyle = "rgba(255,255,255,0.12)"; ctx.fillRect(W - dw, wy, dw, wh); ctx.fillStyle = "#fff"; ctx.fillText(date, W - dw + 12, wy + wh / 2 + 1);
+    const date = dateLabel(d); ctx.font = `600 16px ${FONT}`; const dw = ctx.measureText(date).width + 22;
+    ctx.fillStyle = "rgba(255,255,255,0.14)"; ctx.fillRect(right - dw, wy, dw, wh); ctx.fillStyle = "#fff"; ctx.fillText(date, right - dw + 11, wy + wh / 2 + 1);
     const cities = weather?.cities || [];
     if (cities.length) {
-      const per = 2, pages = Math.ceil(cities.length / per), pg = Math.floor(t / 4) % pages, fade = Math.min(1, (t % 4) / 0.35);
-      const txt = cities.slice(pg * per, pg * per + per).map((c) => `${c.name} ${c.temp}°C ${c.text}`).join("   ·   ");
-      ctx.save(); ctx.beginPath(); ctx.rect(lw + 6, wy, W - lw - dw - 12, wh); ctx.clip();
-      ctx.globalAlpha = fade; ctx.fillStyle = "#e8eefc"; ctx.font = `600 18px ${FONT}`; ctx.fillText(txt, lw + 16, wy + wh / 2 + 1); ctx.restore();
+      // always show whole city lines: 2 cities per page if they fit, otherwise 1; font shrinks to fit
+      const avail = right - dw - lw - 24;
+      const line = (c: { name: string; temp: number; text: string }) => `${c.name} ${c.temp}°C ${c.text}`;
+      const fits = (txt: string, fs: number) => { ctx.font = `600 ${fs}px ${FONT}`; return ctx.measureText(txt).width <= avail; };
+      let per = 2;
+      for (let i = 0; i < cities.length; i += 2) if (!fits(cities.slice(i, i + 2).map(line).join("   ·   "), 14)) { per = 1; break; }
+      const pages = Math.ceil(cities.length / per), pg = Math.floor(t / 4) % pages, fade = Math.min(1, (t % 4) / 0.35);
+      const txt = cities.slice(pg * per, pg * per + per).map(line).join("   ·   ");
+      let fs = 18; while (fs > 12 && !fits(txt, fs)) fs--;
+      ctx.save(); ctx.beginPath(); ctx.rect(lw + 6, wy, avail + 12, wh); ctx.clip();
+      ctx.globalAlpha = fade; ctx.fillStyle = "#e8eefc"; ctx.font = `600 ${fs}px ${FONT}`; ctx.fillText(txt, lw + 16, wy + wh / 2 + 1); ctx.restore();
     }
   }
   if (ov.ticker) {
-    // label: red box with a pulsing live dot, measured so the word is never cut ("ሰበር ዜና")
-    const label = tickerLabelOf(d);
-    ctx.font = `800 25px ${FONT}`;
-    const lw = Math.ceil(ctx.measureText(label).width) + 62;
+    const right = W - rightPad;
+    // headline bar
     ctx.fillStyle = accent; ctx.fillRect(0, ty, W, tickH);
-    ctx.fillStyle = "#c4161c"; ctx.fillRect(0, ty, lw, tickH);
-    ctx.beginPath(); ctx.moveTo(lw, ty); ctx.lineTo(lw + 18, ty); ctx.lineTo(lw, ty + tickH); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = "#fff"; ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(t * 3)); ctx.beginPath(); ctx.arc(22, ty + tickH / 2, 7, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
-    ctx.fillText(label, 38, ty + tickH / 2 + 1);
-    // clock box at the right end
-    let cw = 0;
-    if (ov.clock) {
-      ctx.font = `800 25px "Inter", ${FONT}`; cw = ctx.measureText("00:00").width + 30;
-      ctx.fillStyle = "#0b0d12"; ctx.fillRect(W - cw, ty, cw, tickH);
-      ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(`${hh}${blink}${mi}`, W - cw / 2, ty + 24);
-      ctx.font = `600 13px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillText(clockSub(d), W - cw / 2, ty + 47); ctx.textAlign = "left";
-    }
-    // scrolling marquee of full headlines
-    const heads = tickerHeads(d);
-    if (!heads.length) heads.push("TikTok Mizan");
-    const tick = heads.join("   ◆   ") + "   ◆   ";
-    ctx.save(); ctx.beginPath(); ctx.rect(lw + 22, ty, W - lw - 22 - cw, tickH); ctx.clip();
-    ctx.fillStyle = "#111"; ctx.font = `700 27px ${FONT}`;
-    const tw = ctx.measureText(tick).width; const off = (t * 95) % tw;
-    for (let k = 0; k < 3; k++) ctx.fillText(tick, lw + 30 - off + k * tw, ty + tickH / 2 + 1);
-    ctx.restore();
     ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.fillRect(0, ty + tickH - 3, W, 3);
+    // red label tab with pulsing live dot, sitting on the bar
+    const label = tickerLabelOf(d), tabY = ty - tabH;
+    ctx.font = `800 21px ${FONT}`;
+    const lw = Math.ceil(ctx.measureText(label).width) + 56;
+    ctx.fillStyle = "#c4161c"; ctx.fillRect(0, tabY, lw, tabH);
+    ctx.beginPath(); ctx.moveTo(lw, tabY); ctx.lineTo(lw + 16, tabY); ctx.lineTo(lw, tabY + tabH); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(t * 3)); ctx.beginPath(); ctx.arc(20, tabY + tabH / 2, 6, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+    ctx.fillText(label, 36, tabY + tabH / 2 + 1);
+    // clock chip in the label row
+    if (ov.clock) {
+      ctx.font = `800 21px "Inter", ${FONT}`; const tw = ctx.measureText("00:00").width;
+      ctx.font = `600 12px ${FONT}`; const sw = ctx.measureText(clockSub(d)).width;
+      const cw = tw + sw + 34, cx = right - cw;
+      ctx.fillStyle = "#0b0d12"; ctx.fillRect(cx, tabY, cw, tabH);
+      ctx.fillStyle = "#fff"; ctx.font = `800 21px "Inter", ${FONT}`; ctx.fillText(`${hh}${blink}${mi}`, cx + 12, tabY + tabH / 2 + 1);
+      ctx.font = `600 12px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillText(clockSub(d), cx + 22 + tw, tabY + tabH / 2 + 1);
+    }
+    // headlines: one at a time, shown in full (wrapped / shrunk to fit), crossfading
+    const slides = tickerSlides(d);
+    if (!slides.length) slides.push(["TikTok Mizan"]);
+    const per = 3.6, i = Math.floor(t / per) % slides.length, ph = t % per;
+    const fin = Math.min(1, ph / 0.3), fout = Math.min(1, (per - ph) / 0.25), al = Math.min(fin, fout);
+    const maxW = right - 24 - 14;
+    const lines = slides[i];
+    let items: { txt: string; fs: number }[] = [];
+    if (lines.length > 1) {
+      lines.slice(0, 2).forEach((l, k) => { const f = fitLine(ctx, l, maxW, k === 0 ? [27, 24, 21, 18] : [21, 19, 17, 15], k === 0 ? 800 : 600, FONT); items.push({ txt: f.txt, fs: f.fs }); });
+    } else {
+      const f = fitWrap(ctx, lines[0], maxW, [28, 25, 22, 19], 2, 800, FONT); items = f.lines.map((txt) => ({ txt, fs: f.fs }));
+    }
+    const gap = 4, total = items.reduce((n, it) => n + it.fs * 1.2, 0) + gap * (items.length - 1);
+    let yy = ty + (tickH - 3 - total) / 2 + 2 + (1 - fin) * 10;
+    ctx.save(); ctx.globalAlpha = al; ctx.fillStyle = "#111";
+    items.forEach((it, k) => { ctx.font = `${lines.length > 1 && k === 1 ? 600 : 800} ${it.fs}px ${FONT}`; ctx.fillText(it.txt, 24, yy + it.fs * 0.6); yy += it.fs * 1.2 + gap; });
+    ctx.restore();
+    // progress dots for the headline carousel
+    if (slides.length > 1) { for (let k = 0; k < slides.length && k < 8; k++) { ctx.fillStyle = k === i ? "#111" : "rgba(0,0,0,0.28)"; ctx.beginPath(); ctx.arc(right - 14 - (Math.min(slides.length, 8) - 1 - k) * 12, ty + tickH - 12, 3.5, 0, Math.PI * 2); ctx.fill(); } }
   }
   ctx.restore();
 }

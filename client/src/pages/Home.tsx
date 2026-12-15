@@ -7,6 +7,7 @@ import {
   sanitizeProject, scriptParts, segmentsFromTimings, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
   PRESENTERS, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
+  catOf,
 } from "@/lib/studio";
 import { LIGHTING } from "@/components/studioScene";
 import { Preview, type PreviewHandle, renderThumbnail } from "@/components/Preview";
@@ -26,10 +27,14 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { MusicPanel } from "@/components/MusicPanel";
+import { MusicStudio } from "@/components/MusicStudio";
+import { PrankStudio } from "@/components/PrankStudio";
+import { ClipsPanel } from "@/components/ClipsPanel";
 import {
   Sparkles, TrendingUp, FileText, Mic, Film, ShieldCheck, CheckCircle2, FolderOpen, UserCog, Loader2, Wand2,
   RefreshCw, Upload, Download, ExternalLink, Copy, AlertTriangle, XCircle, Circle, Plus, Trash2, Lock,
   LayoutGrid, Music, ImageIcon, Video, Scissors, MessageSquare, CalendarDays, BarChart3, Send, Gauge, Users,
+  Drama,
 } from "lucide-react";
 
 /** Normalise hashtags: one complete word per tag, leading #, no duplicates (never cut words). */
@@ -100,6 +105,8 @@ function StatusBadge({ status }: { status: string }) {
 
 export default function Home() {
   const { toast } = useToast();
+  const [musicOpen, setMusicOpen] = useState(false);
+  const [prankOpen, setPrankOpen] = useState(false);
   const [mode, setMode] = useState<"guided" | "pro">("guided");
   const [step, setStep] = useState(1);
   const [pid, setPid] = useState<number | null>(null);
@@ -354,8 +361,10 @@ export default function Home() {
     setStatus(approveIt ? "review" : "changes"); setReviewComment("");
   });
   const tiktokUpload = () => run("tiktok", async () => {
+    const meta = await ensureMeta();
     const r = await api<any>("POST", "/api/tiktok/upload", { video: downloadName, projectId: pid });
-    toast({ title: "ወደ TikTok Inbox ተልኳል", description: `publish_id: ${r.publishId} — በTikTok መተግበሪያህ ውስጥ ረቂቁን ከፍተህ ለጥፍ።` });
+    copy(`${meta.caption}\n\n${meta.hashtags.join(" ")}`); // TikTok's inbox upload cannot carry a caption: it is copied for pasting
+    toast({ title: "ወደ TikTok Inbox ተልኳል", description: `መግለጫውና ታጎቹ ተቀድተዋል — በTikTok መተግበሪያህ ውስጥ ረቂቁን ከፍተህ ለጥፋቸው (publish_id: ${r.publishId})።` });
   });
   const avatarPicker = (key: "avatar" | "avatarB", a: Avatar) => (
     <div className="space-y-2 rounded-lg border border-border p-3">
@@ -377,14 +386,36 @@ export default function Home() {
     const next = cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p];
     up({ platforms: next.length ? ALL_PLATFORMS.filter((x) => next.includes(x)) : [p] });
   };
+  // Caption + hashtags must always travel with the video. If the check step never ran (one-click videos, loaded projects)
+  // or the script changed since, create them now (AI check, with a local fallback), so nothing is posted without a description.
+  const ensureMeta = async (): Promise<{ caption: string; hashtags: string[] }> => {
+    const cur = data.check;
+    const sc = data.script;
+    const stale = !!sc && !!data.checkedText && data.checkedText !== scriptText(sc);
+    if (cur?.caption?.trim() && !stale) return { caption: cur.caption, hashtags: cleanTags(cur.hashtags) };
+    if (sc) {
+      try {
+        const text = scriptText(sc);
+        const c = await postJSON<Check>("/api/check", { script: text, platform: data.schedule?.platform || "TikTok", platforms: platformsOf(data) });
+        c.hashtags = cleanTags(c.hashtags);
+        if (c.caption?.trim()) { up({ check: c, checkedText: text }); return { caption: c.caption, hashtags: c.hashtags }; }
+      } catch {}
+    }
+    const title = sc?.title || data.topic || "";
+    const caption = [sc?.hook || title, sc?.cta].filter(Boolean).join("\n").trim() || title;
+    const hashtags = cleanTags([catOf(data.category)?.label, "TikTokMizan", "ኢትዮጵያ", ...String(data.topic || "").split(/\s+/).slice(0, 2)]).slice(0, 8);
+    up({ check: { ...(cur || {}), caption, hashtags } as any });
+    return { caption, hashtags };
+  };
   const publishAll = () => run("publish", async () => {
     const targets = platformsOf(data);
-    const r = await api<{ results: { platform: string; ok: boolean; mode: string; message: string; ref?: string }[] }>("POST", "/api/publish", { video: downloadName, platforms: targets, caption: data.check?.caption || "", title: s?.title || data.topic, hashtags: data.check?.hashtags || [], projectId: pid });
+    const meta = await ensureMeta();
+    const r = await api<{ results: { platform: string; ok: boolean; mode: string; message: string; ref?: string }[] }>("POST", "/api/publish", { video: downloadName, platforms: targets, caption: meta.caption, title: s?.title || data.topic, hashtags: meta.hashtags, projectId: pid });
     setPublishRes(r.results);
     const posted = { ...(data.posted || {}) };
     r.results.forEach((x) => { if (x.ok) posted[x.platform] = { at: new Date().toISOString(), ref: x.ref }; });
     up({ posted });
-    if (r.results.some((x) => x.mode === "manual") && c) copy(`${c.caption}\n\n${c.hashtags.join(" ")}`);
+    if (r.results.some((x) => x.mode === "manual") || r.results.some((x) => x.platform === "TikTok")) copy(`${meta.caption}\n\n${meta.hashtags.join(" ")}`);
     const okN = r.results.filter((x) => x.ok).length;
     toast({ title: `${okN}/${targets.length} መድረኮች በAPI ተልከዋል`, description: okN < targets.length ? "ላልተገናኙት መድረኮች መግለጫው ተቀድቷል፤ \"ክፈት\" ብለህ በእጅ ጫን።" : "ሁሉም ተልከዋል።" });
   });
@@ -963,6 +994,7 @@ export default function Home() {
           {!!data.broll?.length && <Button variant="ghost" onClick={() => up({ broll: [] })} data-testid="button-clear-broll">B-roll አስወግድ</Button>}
         </div>
         {busy === "broll" && <p className="text-xs text-muted-foreground">ምስሎቹ እየተሳሉ ነው፤ 1–2 ደቂቃ ሊወስድ ይችላል...</p>}
+        <ClipsPanel data={data} up={up} />
         <div className="space-y-1.5">
           <Label>AI ቪዲዮ ክሊፕ (Text-to-Video)</Label>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -1378,6 +1410,8 @@ export default function Home() {
             ))}
           </div>
           <Button variant="ghost" size="icon" onClick={() => setToolsOpen(true)} aria-label="የስቱዲዮ መሳሪያዎች" data-testid="button-tools"><LayoutGrid className="h-5 w-5" /></Button>
+          <Button variant="ghost" size="icon" onClick={() => setPrankOpen(true)} aria-label="የፕራንክ ስቱዲዮ" data-testid="button-prank-studio"><Drama className="h-5 w-5" /></Button>
+          <Button variant="ghost" size="icon" onClick={() => setMusicOpen(true)} aria-label="የሙዚቃ ማምረቻ" data-testid="button-music-studio"><Music className="h-5 w-5" /></Button>
           <Button variant="ghost" size="icon" onClick={() => setBrandOpen(true)} aria-label="የብራንድ መገለጫ" data-testid="button-brand"><UserCog className="h-5 w-5" /></Button>
           <Button variant="ghost" size="icon" onClick={() => setProjectsOpen(true)} aria-label="ፕሮጀክቶች" data-testid="button-projects"><FolderOpen className="h-5 w-5" /></Button>
         </div>
@@ -1468,6 +1502,12 @@ export default function Home() {
         </SheetContent>
       </Sheet>
 
+      <PrankStudio open={prankOpen} onOpenChange={setPrankOpen} onExported={(r) => {
+        setDownloadName(r.name); setDownload(`/api/download/${r.name}`);
+        up({ check: { ...(data.check || {}), caption: r.caption, hashtags: r.hashtags } as any, ...(data.script ? { checkedText: scriptText(data.script) } : {}) });
+        setStep(6); toast({ title: "የፕራንክ ቪዲዮ ወደ መላኪያ ተልኳል", description: "መግለጫውና ታጎቹ ተያይዘዋል።" });
+      }} />
+      <MusicStudio open={musicOpen} onOpenChange={setMusicOpen} onUse={(t) => up({ music: { volume: data.music?.volume ?? 0.3, duck: data.music?.duck ?? true, style: "custom", url: t.url, name: t.title, lyrics: t.lyrics } })} />
       <ToolsSheet open={toolsOpen} onOpenChange={setToolsOpen} tab={toolsTab} setTab={setToolsTab} me={me} setMe={setMe}
         onOpenProject={openProject} currentFeatures={curFeatures} />
 

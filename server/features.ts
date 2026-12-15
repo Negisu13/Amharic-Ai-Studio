@@ -354,15 +354,17 @@ Return JSON: {"prompts":["...", "..."]}`);
   // Text-to-Video / Image-to-Video clip (Veo)
   app.post("/api/video-clip", async (req, res) => {
     try {
-      const { prompt = "", imageUrl = "" } = req.body || {};
-      const p = `Vertical 9:16 cinematic short clip, no text, no logos. ${prompt}`;
+      const { prompt = "", imageUrl = "", prank = false, consent = false } = req.body || {};
+      if (prank && !consent) return res.status(400).json({ message: "ለፕራንክ ክሊፕ በፎቶው ላይ ያለው ሰው ፈቃድ (ወይም የራስህ መሆኑን) ማረጋገጥ ያስፈልጋል።" });
+      const safe = prank ? "Harmless comedic transformation only: no violence, no gore, no injury, no nudity or sexual content, no real-world harm, nothing that could pass as real news. Keep the same person recognisable at the start. " : "";
+      const p = `Vertical 9:16 cinematic short clip, no text, no logos. ${safe}${prompt}`;
       const n = `clip-${rid()}.mp4`;
       const img = imageUrl ? fromUrl(imageUrl) : "";
       const hasImg = img && fs.existsSync(img);
       const mime = img.endsWith(".png") ? "image/png" : "image/jpeg";
       if (geminiEnabled()) fs.writeFileSync(mp(n), await geminiVideo(p, hasImg ? { data: fs.readFileSync(img), mime } : undefined));
       else await runAI({ mode: "video", prompt: p, duration: 8, out: mp(n), ...(hasImg ? { image: img, image_mime: mime } : {}) }, 420000);
-      audit(null, "media.video_clip", null, prompt.slice(0, 120));
+      audit(null, prank ? "media.prank_clip" : "media.video_clip", null, String(prompt).slice(0, 120));
       res.json({ url: `/api/media/${n}` });
     } catch (e) { fail(res, e); }
   });
