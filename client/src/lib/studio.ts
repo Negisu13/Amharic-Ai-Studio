@@ -1,10 +1,7 @@
 import { API_BASE, setToken, authHeaders } from "./queryClient";
 
-export type Script = { title: string; hook: string; body: string[]; cta: string; altHooks?: string[]; speakers?: ("A" | "B")[]; stories?: { title: string; at: number }[] };
-export type Segment = { text: string; start: number; end: number; kind: "hook" | "body" | "cta"; speaker?: "A" | "B"; story?: number };
-export type EvItem = { url: string; note?: string; desc?: string; caution?: string };
-/** Multi-story news bulletin: every story has its own headline and its own evidence photos. */
-export type Bulletin = { stories: { title: string; note?: string; evidence: EvItem[] }[]; secondsEach?: number };
+export type Script = { title: string; hook: string; body: string[]; cta: string; altHooks?: string[]; speakers?: ("A" | "B")[] };
+export type Segment = { text: string; start: number; end: number; kind: "hook" | "body" | "cta"; speaker?: "A" | "B" };
 export type CheckItem = { rule: string; ok: boolean; note: string };
 export type Check = {
   status: "green" | "yellow" | "red"; summary: string; items: CheckItem[];
@@ -45,7 +42,6 @@ export type ProjectData = {
   category?: string;                          // news | sport | economic | political | tech | social
   newsSource?: { title: string; titleAm?: string; summary?: string; link: string; source: string; at: string } | null;
   evidence?: { url: string; note?: string; desc?: string; caution?: string }[]; // photos shown on the studio monitor
-  bulletin?: Bulletin;                        // several stories in one video (each with own photos); script.stories marks where each starts
   overlay?: { logo?: boolean; brandText?: string; clock?: boolean; weather?: boolean; ticker?: boolean }; // broadcast branding
   tickerItems?: string[];                     // extra headlines for the scrolling ticker
   backdrop?: string;                          // studio backdrop id, "ai" = generated bgUrl, "color" = solid colour
@@ -151,8 +147,20 @@ export const bi = (d: { language?: string; textLang?: string }, am: string, en: 
 };
 export const i18nOk = (d: { i18n?: I18n; segments: any[] }) => !!d.i18n && Array.isArray(d.i18n.segments) && d.i18n.segments.length === d.segments.length;
 /** Pieces of a text to show: [main], [translation] or [main, translation]. Falls back to main when no translation exists. */
-export function textPieces(d: { textLang?: string }, main: string, other?: string): string[] {
-  const tl = d.textLang || "main", o = (other || "").trim();
+const ETH = /[\u1200-\u139f\u2d80-\u2ddf\uab00-\uab2f]/g;
+const ethShare = (x: string) => { const l = x.replace(/[\s\d!-\/:-@[-`{-~\u1360-\u1368\u00ab\u00bb\u2013-\u201d\u2026]/g, ""); return l.length ? (l.match(ETH) || []).length / l.length : 0; };
+/** The translation only if it really is one: not a copy of the main text and written in the target script
+ *  (projects translated earlier may hold Amharic echoed back as "English", which showed every line twice). */
+export function realOther(d: { i18n?: I18n }, main: string, other?: string): string {
+  const o = (other || "").trim();
+  if (!o || o === main.trim()) return "";
+  const to = d.i18n?.to;
+  if (to === "en" && ethShare(o) >= 0.1) return "";
+  if (to === "am" && ethShare(o) <= 0.5) return "";
+  return o;
+}
+export function textPieces(d: { textLang?: string; i18n?: I18n }, main: string, other?: string): string[] {
+  const tl = d.textLang || "main", o = realOther(d, main, other);
   if (tl === "main" || !o) return [main];
   return tl === "other" ? [o] : [main, o];
 }
@@ -195,7 +203,7 @@ export function buildSegments(s: Script, duration: number): Segment[] {
   let t = 0;
   return parts.map((p) => {
     const len = (p.text.length / total) * d;
-    const seg: Segment = { text: p.text, kind: p.kind, start: +t.toFixed(2), end: +(t + len).toFixed(2), ...(p.speaker ? { speaker: p.speaker } : {}), ...(p.story !== undefined ? { story: p.story } : {}) };
+    const seg: Segment = { text: p.text, kind: p.kind, start: +t.toFixed(2), end: +(t + len).toFixed(2), ...(p.speaker ? { speaker: p.speaker } : {}) };
     t += len;
     return seg;
   });
@@ -249,21 +257,16 @@ export function sanitizeProject<T extends { duration: any; segments: any[]; scri
 }
 
 /** Ordered script lines with kind and (for panel) speaker. */
-export function scriptParts(s: Script): { text: string; kind: Segment["kind"]; speaker?: "A" | "B"; story?: number }[] {
-  // bulletin: body line k belongs to the last story whose start (`at`) is <= k; hook / cta belong to no story (-1)
-  const st = s.stories && s.stories.length ? s.stories : undefined;
-  const storyOf = (k: number) => { let r = 0; st!.forEach((x, i) => { if (x.at <= k) r = i; }); return r; };
+export function scriptParts(s: Script): { text: string; kind: Segment["kind"]; speaker?: "A" | "B" }[] {
   const raw = [
-    { text: s.hook, kind: "hook" as const, ...(st ? { story: -1 } : {}) },
-    ...s.body.map((t, k) => ({ text: t, kind: "body" as const, ...(st ? { story: storyOf(k) } : {}) })),
-    { text: s.cta, kind: "cta" as const, ...(st ? { story: -1 } : {}) },
+    { text: s.hook, kind: "hook" as const }, ...s.body.map((t) => ({ text: t, kind: "body" as const })), { text: s.cta, kind: "cta" as const },
   ];
   const sp = s.speakers && s.speakers.length ? s.speakers : undefined;
   return raw.map((p, i) => ({ ...p, ...(sp ? { speaker: (sp[i] === "B" ? "B" : "A") as "A" | "B" } : {}) })).filter((p) => p.text && p.text.trim());
 }
 /** Segments from exact per-line timings (panel per-line TTS). */
 export function segmentsFromTimings(s: Script, timings: { start: number; end: number }[]): Segment[] {
-  return scriptParts(s).map((p, i) => ({ text: p.text, kind: p.kind, start: timings[i]?.start ?? 0, end: timings[i]?.end ?? 0, ...(p.speaker ? { speaker: p.speaker } : {}), ...(p.story !== undefined ? { story: p.story } : {}) }));
+  return scriptParts(s).map((p, i) => ({ text: p.text, kind: p.kind, start: timings[i]?.start ?? 0, end: timings[i]?.end ?? 0, ...(p.speaker ? { speaker: p.speaker } : {}) }));
 }
 /** Session token kept in memory only (sandbox blocks storage APIs). */
 export { setToken, authHeaders };

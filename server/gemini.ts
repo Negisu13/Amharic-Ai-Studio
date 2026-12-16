@@ -82,14 +82,27 @@ export async function geminiTTS(text: string, voice: string): Promise<Buffer> {
   return pcmToWav(raw, rate);
 }
 
-export async function geminiImage(prompt: string, aspectRatio = "9:16"): Promise<Buffer> {
-  const j = await generate(IMAGE_MODEL, {
-    contents: [{ role: "user", parts: [{ text: prompt }] }],
-    generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio } },
-  }, 240000);
+/** Image call that works on every Gemini image model: some models reject imageConfig.aspectRatio
+ *  ("Aspect ratio is not enabled for this model"), so retry once without it and ask for the format in the prompt.
+ *  The studio canvas crops with object-cover, so a non-9:16 result still fills the frame. */
+async function imageCall(inParts: any[], aspectRatio: string): Promise<Buffer> {
+  const body = (withRatio: boolean) => ({
+    contents: [{ role: "user", parts: withRatio ? inParts : [...inParts, { text: `Compose the image as a vertical ${aspectRatio} portrait frame (tall, for phone video).` }] }],
+    generationConfig: withRatio ? { responseModalities: ["IMAGE"], imageConfig: { aspectRatio } } : { responseModalities: ["TEXT", "IMAGE"] },
+  });
+  let j: any;
+  try { j = await generate(IMAGE_MODEL, body(true), 240000); }
+  catch (e: any) {
+    if (!/aspect.?ratio|image.?config/i.test(String(e?.message || ""))) throw e;
+    j = await generate(IMAGE_MODEL, body(false), 240000);
+  }
   const p = parts(j).find((x: any) => x.inlineData?.data);
   if (!p) throw new Error("Gemini ምስል አልመለሰም");
   return Buffer.from(p.inlineData.data, "base64");
+}
+
+export async function geminiImage(prompt: string, aspectRatio = "9:16"): Promise<Buffer> {
+  return imageCall([{ text: prompt }], aspectRatio);
 }
 
 // Model ids change often: use GEMINI_VIDEO_MODEL to pin one; otherwise try the known Gemini API Veo ids in order.
@@ -131,13 +144,7 @@ export async function geminiTranscribe(data: Buffer, mime: string, prompt: strin
 
 /** Image-to-image edit (e.g. place presenter in a studio). */
 export async function geminiImageEdit(prompt: string, img: Buffer, mime: string, aspectRatio = "9:16"): Promise<Buffer> {
-  const j = await generate(IMAGE_MODEL, {
-    contents: [{ role: "user", parts: [{ inlineData: { mimeType: mime, data: img.toString("base64") } }, { text: prompt }] }],
-    generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio } },
-  }, 240000);
-  const p = parts(j).find((x: any) => x.inlineData?.data);
-  if (!p) throw new Error("Gemini ምስል አልመለሰም");
-  return Buffer.from(p.inlineData.data, "base64");
+  return imageCall([{ inlineData: { mimeType: mime, data: img.toString("base64") } }, { text: prompt }], aspectRatio);
 }
 
 /** Veo text/image-to-video (long-running operation, polled). */

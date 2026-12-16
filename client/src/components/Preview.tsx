@@ -3,7 +3,7 @@ import type { Avatar, ProjectData, Clip } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose } from "./studioScene";
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
-import { drawBroadcast, drawNameBar, drawIntro, drawStoryChrome, tickerHeads, tickerLabelOf, stackGeom, type Weather } from "./broadcast";
+import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, type Weather } from "./broadcast";
 import { media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl } from "@/lib/studio";
 
 export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }> };
@@ -192,7 +192,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const desk = useDeskAssets(integ ? deskOf(data) : undefined);
   const logo = useImage(data.logoUrl);
   const broll = useImages(data.broll);
-  const evid = useImages((data.bulletin ? data.bulletin.stories.flatMap((st) => st.evidence) : data.evidence || []).map((e) => e.url));
+  const evid = useImages((data.evidence || []).map((e) => e.url));
   const dataRef = useRef(data);
   dataRef.current = data;
   const imgs = useRef({ bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather });
@@ -292,12 +292,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       if (rms < 0.004) voice = 0;
     }
     const { sA, sB, desk, integ, evid } = imgs.current;
-    // bulletin: the studio monitor shows only the photos of the story that is being read
-    const bl = d.bulletin, curSeg = d.segments.find((s) => t >= s.start && t < s.end);
-    const storyNow = bl && typeof curSeg?.story === "number" ? curSeg.story : -1;
-    const storyEv = (k: number) => { let off = 0; for (let i = 0; i < k; i++) off += bl!.stories[i]?.evidence.length || 0; return (bl!.stories[k]?.evidence || []).map((e, i) => ({ ...e, img: evid[off + i] || null })); };
-    const evList = (bl ? (storyNow >= 0 ? storyEv(storyNow) : []) : (d.evidence || []).map((e, i) => ({ ...e, img: evid[i] || null }))).filter((e) => e.url);
-    const storyFirst = bl && storyNow >= 0 ? d.segments.findIndex((s) => s.story === storyNow) : 0;
+    const evList = (d.evidence || []).map((e, i) => ({ ...e, img: evid[i] || null })).filter((e) => e.url);
     const ov = overlayOf(d);
     const pmode = d.presenterMode || "auto";
     const scene = integ && !!sA && (d.studio !== "panel" || !!sB) && pmode !== "avatar" && pmode !== "wave" && pmode !== "none";
@@ -314,7 +309,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const layout: SceneLayout = { shot: { s: 1, fx: W / 2, fy: H * 0.4 }, slots: [] };
       // evidence photo on the studio wall monitor (rotates per segment)
       if (hasEv) {
-        const ei = Math.max(0, segIdx - storyFirst) % evList.length;
+        const ei = Math.max(0, segIdx) % evList.length;
         const r = panel ? { x: 188, y: 118, w: 344, h: 250 } : { x: 26, y: 214, w: 372, h: 290 };
         layout.monitor = { ...r, img: evList[ei].img, label: "ማስረጃ", page: evList.length > 1 ? `${ei + 1}/${evList.length}` : "" };
       }
@@ -331,23 +326,14 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const headY = FRONT_Y + 18 - act.ph + (act.asset.meta.mouthC[1] - 60) * (act.ph / act.asset.meta.h);
       let shot = pickShot(W, H, d.studio, segIdx, sg ? t - sg.start : 0, sg ? sg.end - sg.start : 1, act.cx, headY, d.camera !== false);
       // every 4th segment the camera cuts to the evidence screen
-      if (layout.monitor && d.camera !== false && (bl ? segIdx - storyFirst === 2 : segIdx % 4 === 3)) {
-        // fit the zoomed monitor in the free band between the top logo and the caption box, so the photo never covers the subtitles
-        const m = layout.monitor;
-        const g0 = stackGeom(d, ov, W, H), fs0 = d.style.fontSize || 44;
-        const bilingual = !!d.textLang && d.textLang !== "main" && i18nOk(d);
-        const boxH = fs0 * 2.7 + 24 + (bilingual ? 100 : 0);
-        const capBottom = ov.ticker || ov.weather ? g0.top - 16 : H - (d.studio === "news" ? 150 : 110) - g0.lift;
-        const bandTop = bl ? 260 : 170, bandBottom = Math.max(bandTop + 200, capBottom - boxH - 16);
-        const s2 = Math.min(1.75, (W * 0.94) / (m.w + 20), (bandBottom - bandTop) / m.h);
-        shot = { s: s2 * (1 + 0.02 * Math.min(1, (sg ? t - sg.start : 0) / 4)), fx: m.x + m.w / 2, fy: 0 };
+      if (layout.monitor && d.camera !== false && segIdx % 4 === 3) {
+        const m = layout.monitor, s2 = Math.min(1.75, (W * 0.94) / (m.w + 20));
+        shot = { s: s2 * (1 + 0.03 * Math.min(1, (sg ? t - sg.start : 0) / 4)), fx: m.x + m.w / 2, fy: m.y + m.h / 2 + 30 };
         shot.fx = Math.min(W - W / (2 * shot.s), Math.max(W / (2 * shot.s), shot.fx));
-        // screen y of a world point = 0.4H + (y - fy) * s  -> put the monitor centre in the middle of the band
-        shot.fy = m.y + m.h / 2 - ((bandTop + bandBottom) / 2 - 0.4 * H) / shot.s;
         shot.fy = Math.max((0.4 * H) / shot.s, shot.fy);
       } else if (layout.monitor) {
         // keep the evidence screen fully in frame (below the logo) during presenter shots
-        const m = layout.monitor, top = bl ? 260 : 150, pad = 8;
+        const m = layout.monitor, top = 150, pad = 8;
         shot = { ...shot, s: Math.min(shot.s, 1.12, (W - 2 * pad) / m.w) };
         const sc = shot.s;
         const fxMin = m.x + m.w - (W - pad - W / 2) / sc, fxMax = m.x - (pad - W / 2) / sc;
@@ -459,6 +445,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     }
 
     // news chrome
+    let chromeRight = 0; // right edge of the NEWS / LIVE chips: the logo must not cover them
     if (d.studio === "news") {
       const l1 = bi(d, "ዜና", "NEWS"), l2 = bi(d, "ቀጥታ ዘገባ", "LIVE");
       ctx.font = `700 30px ${FONT}`; const w1 = ctx.measureText(l1).width + 48;
@@ -467,6 +454,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       ctx.font = `600 24px ${FONT}`; const w2 = ctx.measureText(l2).width + 40;
       ctx.fillStyle = "rgba(0,0,0,0.55)"; roundRect(ctx, 36 + w1 + 10, 60, w2, 56, 8); ctx.fill();
       ctx.fillStyle = "#fff"; ctx.fillText(l2, 36 + w1 + 30, 89);
+      chromeRight = 36 + w1 + 10 + w2;
       const cat = catOf(d.category);
       if (cat && cat.id !== "news") { const cl = bi(d, cat.label, cat.en); ctx.font = `700 22px ${FONT}`; const cw = ctx.measureText(cl).width + 32; ctx.fillStyle = cat.color; roundRect(ctx, 36, 124, cw, 40, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(cl, 52, 145); }
     }
@@ -488,28 +476,32 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     } else if (d.studio === "panel") {
       const pl = bi(d, "የውይይት መድረክ", "DISCUSSION");
       ctx.font = `700 28px ${FONT}`; const pw = ctx.measureText(pl).width + 36;
+      chromeRight = 36 + pw;
       ctx.fillStyle = accent; roundRect(ctx, 36, 60, pw, 56, 8); ctx.fill();
       ctx.fillStyle = "#111"; ctx.textBaseline = "middle"; ctx.fillText(pl, 52, 89);
     }
 
     // broadcast branding: TikTok Mizan logo (top-right), live clock, weather strip, scrolling breaking-news ticker
-    const dTick = bl && storyNow >= 0 && d.script ? { ...d, script: { ...d.script, title: d.script.stories?.[storyNow]?.title || d.script.title }, tickerItems: (d.script.stories || []).filter((_, i) => i !== storyNow).map((x) => x.title) } : d;
-    drawBroadcast(ctx, { W, H, t, d: dTick, ov, logo, weather: imgs.current.weather, accent, FONT });
+    drawBroadcast(ctx, { W, H, t, d, ov, logo, weather: imgs.current.weather, accent, FONT, avoidLeft: chromeRight });
     drawIntro(ctx, { W, H, t, d, logo, accent, FONT });
 
     // hook title first 3s
     if (d.style.showHookTitle && d.script?.hook && t < 3.2) {
       const hp = textPieces(d, d.script.hook, d.i18n?.hook), two = hp.length > 1;
-      ctx.font = `800 52px ${FONT}`;
-      const lines = wrap(ctx, hp[0], W - 120).slice(0, two ? 2 : 3);
-      ctx.font = `700 34px ${FONT}`;
-      const lines2 = two ? wrap(ctx, hp[1], W - 120).slice(0, 2) : [];
-      const lh = 68, lh2 = 46, bh = lines.length * lh + lines2.length * lh2 + 40;
-      const hy = scene ? Math.min(FRONT_Y + 24, stackGeom(d, ov, W, H).top - 20 - bh) : 150;
+      // shrink the font until the WHOLE hook fits (never cut a sentence off mid-way)
+      const maxW = W - 130;
+      let fs1 = 52, lines: string[] = [];
+      for (fs1 = 52; fs1 >= 30; fs1 -= 4) { ctx.font = `800 ${fs1}px ${FONT}`; lines = wrap(ctx, hp[0], maxW); if (lines.length <= (two ? 3 : 4)) break; }
+      fs1 = Math.max(30, fs1);
+      let fs2 = 34, lines2: string[] = [];
+      if (two) for (fs2 = 34; fs2 >= 22; fs2 -= 3) { ctx.font = `700 ${fs2}px ${FONT}`; lines2 = wrap(ctx, hp[1], maxW); if (lines2.length <= 3) break; }
+      fs2 = Math.max(22, fs2);
+      const lh = Math.round(fs1 * 1.3), lh2 = Math.round(fs2 * 1.35), bh = lines.length * lh + lines2.length * lh2 + 40;
+      const hy = scene ? Math.max(140, Math.min(FRONT_Y + 24, stackGeom(d, ov, W, H).top - 20 - bh)) : 150;
       ctx.fillStyle = accent; roundRect(ctx, 40, hy, W - 80, bh, 18); ctx.fill();
       ctx.fillStyle = "#111"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
-      ctx.font = `800 52px ${FONT}`; lines.forEach((l, i) => ctx.fillText(l, W / 2, hy + 20 + lh / 2 + i * lh));
-      ctx.font = `700 34px ${FONT}`; ctx.globalAlpha = 0.85; lines2.forEach((l, i) => ctx.fillText(l, W / 2, hy + 20 + lines.length * lh + lh2 / 2 + i * lh2)); ctx.globalAlpha = 1;
+      ctx.font = `800 ${fs1}px ${FONT}`; lines.forEach((l, i) => ctx.fillText(l, W / 2, hy + 20 + lh / 2 + i * lh));
+      ctx.font = `700 ${fs2}px ${FONT}`; ctx.globalAlpha = 0.85; lines2.forEach((l, i) => ctx.fillText(l, W / 2, hy + 20 + lines.length * lh + lh2 / 2 + i * lh2)); ctx.globalAlpha = 1;
       ctx.textAlign = "left";
     }
 
@@ -568,11 +560,12 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const bottomPad = ov.ticker || ov.weather ? H - geo.top + 16 : (d.studio === "news" ? 150 : 110) + geo.lift;
       const baseY = d.style.position === "mid" ? H * 0.72 : H - bottomPad - lines.length * lh - exH + lh / 2;
       ctx.textBaseline = "middle"; ctx.lineJoin = "round";
-      if (scene) {
-        // broadcast caption box so the text sits inside the studio design
+      if (scene || d.studio !== "solo") {
+        // broadcast caption box so the text stays readable over busy backdrops (e.g. the logo/slogan painted on the studio wall)
         let mw = 0; lines.forEach((l) => (mw = Math.max(mw, ctx.measureText(l).width)));
+        if (exLines.length) { ctx.font = `600 ${fs2}px "Inter", ${FONT}`; exLines.forEach((l) => (mw = Math.max(mw, ctx.measureText(l).width))); ctx.font = `700 ${fs}px ${FONT}`; }
         const bw = Math.min(W - 40, mw + 60), bx = W / 2 - bw / 2, by = baseY - lh / 2 - 12, bh = lines.length * lh + exH + 24;
-        ctx.save(); ctx.fillStyle = "rgba(8,12,20,0.62)"; roundRect(ctx, bx, by, bw, bh, 14); ctx.fill();
+        ctx.save(); ctx.fillStyle = scene ? "rgba(8,12,20,0.62)" : "rgba(8,12,20,0.72)"; roundRect(ctx, bx, by, bw, bh, 14); ctx.fill();
         ctx.fillStyle = accent; ctx.fillRect(bx, by + 10, 6, bh - 20); ctx.restore();
       }
       const pageText = lines.join(" ");
@@ -601,12 +594,6 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         exLines.forEach((l, i) => { const y2 = baseY + lines.length * lh - lh / 2 + 8 + lh2 / 2 + i * lh2; ctx.strokeText(l, W / 2, y2); ctx.fillStyle = "#e8eefc"; ctx.fillText(l, W / 2, y2); });
       }
       ctx.textAlign = "left";
-    }
-
-    // bulletin: story wipe + headline strip (drawn last so it covers subtitles during the wipe)
-    if (bl && d.script?.stories?.length && storyNow >= 0) {
-      const first = d.segments.find((s) => s.story === storyNow);
-      if (first) drawStoryChrome(ctx, { W, H, tt: t - first.start, n: storyNow + 1, total: d.script.stories.length, title: d.script.stories[storyNow]?.title || "", logo, accent, FONT, d, stripY: 176 });
     }
 
     // progress

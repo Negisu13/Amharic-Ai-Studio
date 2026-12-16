@@ -45,7 +45,10 @@ export function registerLegal(app: Express) {
 <p>ያዘጋጀኸው ይዘት ኃላፊነት የአንተ ነው። በ AI የተሰራ ይዘት "በ AI የተሰራ" ተብሎ መመልከት አለበት። የTikTok ህጎችን ማክበር አለብህ።</p>`)));
 }
 
-const confusable = (x: string) => x.replace(/[O0]/g, "0").replace(/[lI1]/g, "1");
+// TikTok URL-prefix verification: GET /tiktok<code>.txt -> "tiktok-developers-site-verification=<code>".
+// Only codes listed in TIKTOK_VERIFY_CODES (comma-separated) are answered. Look-alike characters (0/O, l/I/1) are tolerated
+// so a mis-read code still resolves, and the code from the requested URL is echoed back exactly.
+const confusable = (s: string) => s.replace(/[O0]/g, "0").replace(/[lI1]/g, "1");
 const verifyCodes = () => (process.env.TIKTOK_VERIFY_CODES || "m1vKgQhnT2L2ib6L05kkOnlisMvkftNx").split(",").map((x) => x.trim()).filter(Boolean);
 export function registerTikTokVerify(app: Express) {
   app.get(/^\/tiktok([A-Za-z0-9]{16,64})\.txt$/, (req, res) => {
