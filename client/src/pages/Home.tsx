@@ -84,6 +84,56 @@ async function uploadFile(file: File): Promise<any> {
   return r.json();
 }
 
+/** "ማስታወቂያ / Sponsor Ad": sponsor photo or clip + short ad text, shown as a mid-roll break and/or a rotating card. */
+function SponsorPanel({ sp, onChange }: { sp?: ProjectData["sponsor"]; onChange: (sp: NonNullable<ProjectData["sponsor"]>) => void }) {
+  const v = sp || {};
+  const set = (p: Partial<NonNullable<ProjectData["sponsor"]>>) => onChange({ midroll: true, banner: true, secs: 4, ...v, ...p });
+  const [busy, setBusy] = useState(false);
+  const { toast } = useToast();
+  return (
+    <div className="space-y-2 rounded-lg border border-border p-3" data-testid="group-sponsor">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-sm font-medium">ማስታወቂያ / Sponsor Ad</div>
+        <Switch checked={!!v.on} onCheckedChange={(on) => set({ on })} data-testid="switch-sponsor" />
+      </div>
+      {v.on && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            {v.url ? (v.isVideo
+              ? <video src={media(v.url)} muted playsInline className="h-16 w-12 rounded object-cover" data-testid="video-sponsor" />
+              : <img src={media(v.url)} alt="sponsor" className="h-16 w-12 rounded object-cover" data-testid="img-sponsor" />) : null}
+            <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-3 py-2 text-xs" data-testid="button-sponsor-upload">
+              {busy ? "እየተጫነ ነው..." : v.url ? "ምስል/ቪዲዮ ቀይር" : "የስፖንሰር ምስል ወይም ቪዲዮ ጫን"}
+              <input type="file" accept="image/*,video/*" className="hidden" onChange={async (e) => {
+                const f = e.target.files?.[0]; if (!f) return; setBusy(true);
+                try { const r = await uploadFile(f); set({ url: r.url, isVideo: !!r.isVideo || f.type.startsWith("video/") }); }
+                catch (er: any) { toast({ title: "መጫን አልተቻለም", description: String(er?.message || er), variant: "destructive" }); }
+                finally { setBusy(false); e.target.value = ""; }
+              }} />
+            </label>
+            {v.url && <button type="button" className="text-xs text-muted-foreground underline" onClick={() => set({ url: "", isVideo: false })} data-testid="button-sponsor-remove">አስወግድ</button>}
+          </div>
+          <Input value={v.name || ""} onChange={(e) => set({ name: e.target.value })} placeholder="የስፖንሰሩ ስም (ለምሳሌ፦ Negisu Call)" data-testid="input-sponsor-name" />
+          <Input value={v.text || ""} onChange={(e) => set({ text: e.target.value })} placeholder="የማስታወቂያ ጽሑፍ (አማርኛ)፦ ለምሳሌ «ወልቃይት ገበያ — አሁኑኑ ይዘዙ!»" maxLength={90} data-testid="input-sponsor-text" />
+          <Input value={v.textEn || ""} onChange={(e) => set({ textEn: e.target.value })} placeholder="English line (optional)" maxLength={80} data-testid="input-sponsor-text-en" />
+          <label className="flex items-center justify-between gap-2 text-xs">በመሃል የማስታወቂያ ዕረፍት (~15ኛው ሰከንድ፣ ድምጹ ቆም ይላል)
+            <Switch checked={v.midroll !== false} onCheckedChange={(midroll) => set({ midroll })} data-testid="switch-sponsor-midroll" /></label>
+          {v.midroll !== false && (
+            <div className="flex items-center justify-between gap-2 text-xs">የዕረፍቱ ርዝመት
+              <div className="flex gap-1">{[3, 4, 5].map((n) => (
+                <button key={n} type="button" onClick={() => set({ secs: n })} className={`rounded-full border px-3 py-1 ${(v.secs ?? 4) === n ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`button-sponsor-secs-${n}`}>{n} ሰ.</button>
+              ))}</div>
+            </div>
+          )}
+          <label className="flex items-center justify-between gap-2 text-xs">የሚዞር የስፖንሰር ካርድ (በየ24 ሰከንዱ ለ6 ሰከንድ)
+            <Switch checked={v.banner !== false} onCheckedChange={(banner) => set({ banner })} data-testid="switch-sponsor-banner" /></label>
+          <p className="text-xs text-muted-foreground">ይህ ስፖንሰር ለአዲስ ቪዲዮዎችም በራሱ ይቀመጣል። የተከፈለበት ማስታወቂያ ከሆነ በመግለጫው ውስጥ #ad ወይም «Paid partnership» መጨመርን አትርሳ።</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Logo() {
   return (
     <svg viewBox="0 0 32 32" className="h-8 w-8" aria-label="ስቱዲዮ ሎጎ">
@@ -185,7 +235,8 @@ export default function Home() {
   }
   async function newProject() {
     const brand = data.brand;
-    const fresh = { ...emptyProject(), brand };
+    let sponsor: ProjectData["sponsor"]; try { sponsor = JSON.parse(localStorage.getItem("sponsorDefault") || "null") || undefined; } catch {}
+    const fresh = { ...emptyProject(), brand, ...(sponsor ? { sponsor } : {}) }; // the saved sponsor carries over to every new video
     const r = await apiRequest("POST", "/api/projects", { title: "አዲስ ቪዲዮ", status: "draft", data: JSON.stringify(fresh) });
     const p: Project = await r.json();
     await queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
@@ -920,6 +971,7 @@ export default function Home() {
           </div>
         )}
         <div className="space-y-2 rounded-lg border border-border p-3" data-testid="panel-backdrop">
+          <SponsorPanel sp={data.sponsor} onChange={(sp) => { up({ sponsor: sp }); try { localStorage.setItem("sponsorDefault", JSON.stringify(sp)); } catch {} }} />
           <div className="space-y-1.5" data-testid="group-framing">
             <div className="text-sm font-medium">የስቱዲዮ እይታ (Studio Framing)</div>
             <div className="grid grid-cols-3 gap-2">

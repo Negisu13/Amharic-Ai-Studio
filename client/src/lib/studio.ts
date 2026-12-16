@@ -34,6 +34,7 @@ export type ProjectData = {
   // proposal features (all optional for backwards compatibility)
   language?: "am" | "ti" | "om" | "en";
   voiceB?: string; presenterBUrl?: string;
+  sponsor?: Sponsor;              // paid ad: mid-roll commercial break and/or rotating sponsor card
   brollQueries?: string[];        // English stock-photo search words per line (from the one-click pack)
   ttsEngine?: "edge" | "gemini"; // "edge" (default) = free Microsoft Edge neural voices, no quota; "gemini" = Gemini TTS preview
   presenterMode?: "auto" | "real" | "photo" | "avatar" | "wave" | "none";
@@ -169,6 +170,29 @@ export function textPieces(d: { textLang?: string; i18n?: I18n }, main: string, 
   return tl === "other" ? [o] : [main, o];
 }
 export const INTRO_DUR = 2.3;
+/** Seconds of full, uncropped studio shown at the very start and the very end of a video. */
+export const STUDIO_HOLD = 2;
+export type Sponsor = {
+  on?: boolean; url?: string; isVideo?: boolean; name?: string;
+  text?: string; textEn?: string;  // short ad line (Amharic) + optional English line
+  midroll?: boolean; secs?: number; at?: number; // commercial break: 3-5 s, around 15 s in
+  banner?: boolean;                // rotating sponsor card above the ticker
+};
+/** The ad only runs when it has something to show. */
+export const sponsorOf = (d: { sponsor?: Sponsor }): Sponsor | null => {
+  const sp = d.sponsor;
+  return sp && sp.on && (sp.url || (sp.text || "").trim() || (sp.name || "").trim()) ? sp : null;
+};
+const SHOT_KINDS = ["wide", "ots", "full", "anchor"] as const;
+const SHOT_LENS = [6, 5, 7, 6];
+export type ShotKind = (typeof SHOT_KINDS)[number];
+/** Camera plan for the main part of the broadcast: wide studio -> anchor with news screen -> full-frame picture -> anchor, 5-7 s each. */
+export function shotCycle(u: number): { i: number; kind: ShotKind; start: number; end: number } | null {
+  if (!(u >= 0)) return null;
+  let s = 0;
+  for (let i = 0; i < 5000; i++) { const L = SHOT_LENS[i % 4]; if (u < s + L) return { i, kind: SHOT_KINDS[i % 4], start: s, end: s + L }; s += L; }
+  return null;
+}
 /** How long the opening hook headline stays on screen over the studio (seconds), like TV news openers. */
 export const hookSecsOf = (d: { style: { hookSecs?: number; showHookTitle?: boolean }; script?: { hook?: string } | null }) =>
   d.style.showHookTitle && d.script?.hook ? Math.max(3, Math.min(20, d.style.hookSecs ?? 10)) : 0;

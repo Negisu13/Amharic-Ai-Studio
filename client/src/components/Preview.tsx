@@ -1,9 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Avatar, ProjectData, Clip } from "@/lib/studio";
-import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose } from "./studioScene";
-import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR } from "@/lib/studio";
+import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose, type Shot } from "./studioScene";
+import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, type ShotKind } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
-import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, type Weather } from "./broadcast";
+import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
 import { media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl } from "@/lib/studio";
 
 export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }> };
@@ -80,7 +80,7 @@ function soft(img: Drawable): HTMLCanvasElement | null {
 function frameBg(ctx: CanvasRenderingContext2D, img: Drawable, framing: string, W: number, H: number, zoom = 1) {
   const [mw, mh] = dims(img); if (!mw || !mh) return;
   const cs = Math.max(W / mw, H / mh), ct = Math.min(W / mw, H / mh);
-  const s = (framing === "wide" ? Math.min(ct, cs * 0.82) : framing === "close" ? cs * 1.18 : Math.max(Math.sqrt(ct * cs), Math.min(cs, ct * 1.9))) * zoom;
+  const s = (framing === "contain" ? ct : framing === "wide" ? Math.min(ct, cs * 0.82) : framing === "close" ? cs * 1.18 : Math.max(Math.sqrt(ct * cs), Math.min(cs, ct * 1.9))) * zoom;
   if (s < cs * 0.999) {
     const sf = soft(img);
     if (sf) { ctx.save(); ctx.imageSmoothingQuality = "high"; cover(ctx, sf as any, 0, 0, W, H, 1.1); ctx.restore(); } else { ctx.fillStyle = "#06090f"; ctx.fillRect(0, 0, W, H); }
@@ -207,6 +207,9 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const inset = useRef<{ v: HTMLVideoElement; startedAt: number; len: number; clip?: Clip } | null>(null);
   const doneClips = useRef<Set<number>>(new Set());
   const clipEls = useRef<Map<string, HTMLVideoElement>>(new Map());
+  // mid-roll commercial break: narration pauses, the sponsor ad plays for a few seconds, then the broadcast resumes
+  const adBreak = useRef<{ startedAt: number; len: number; t: number; v: HTMLVideoElement | null } | null>(null);
+  const adDone = useRef(false);
   const music = useRef<MusicNodes | null>(null);
   const raf = useRef(0);
   const clock = useRef<{ start: number; running: boolean }>({ start: 0, running: false });
@@ -235,8 +238,9 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     load(); const id = setInterval(load, 60 * 60 * 1000);
     return () => { dead = true; clearInterval(id); };
   }, []);
-  const imgs = useRef({ bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather });
-  imgs.current = { bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather };
+  const spImg = useImage(data.sponsor?.on && data.sponsor.url && !data.sponsor.isVideo ? data.sponsor.url : "");
+  const imgs = useRef({ bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg });
+  imgs.current = { bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg };
 
   const duration = () => {
     const d = dataRef.current;
@@ -245,12 +249,13 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   };
 
   const now = () => {
+    if (adBreak.current) return adBreak.current.t; // the story clock stands still during the ad
     const a = audio.current;
     if (a && dataRef.current.audioUrl && !isNaN(a.duration)) return a.currentTime;
     return clock.current.running ? (performance.now() - clock.current.start) / 1000 : 0;
   };
 
-  function drawBackground(ctx: CanvasRenderingContext2D, t: number, d: ProjectData, framed = true, skipBroll = false) {
+  function drawBackground(ctx: CanvasRenderingContext2D, t: number, d: ProjectData, framed = true, skipBroll = false, framing?: string) {
     const { bg, broll } = imgs.current;
     const v = video.current;
     const segIdx = d.segments.findIndex((s) => t >= s.start && t < s.end);
@@ -259,7 +264,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const zoomAt = (tt: number, span: number) => (kb ? 1 + 0.08 * Math.min(1, Math.max(0, tt / Math.max(span, 1))) : 1);
     const base = () => {
       if (v && d.bgVideoUrl && v.readyState >= 2) cover(ctx, v, 0, 0, W, H);
-      else if (bg) { if (framed) frameBg(ctx, bg, d.style.framing || "medium", W, H, zoomAt(t, total)); else cover(ctx, bg, 0, 0, W, H, zoomAt(t, total)); }
+      else if (bg) { if (framed) frameBg(ctx, bg, framing || d.style.framing || "medium", W, H, framing === "contain" ? 1 : zoomAt(t, total)); else cover(ctx, bg, 0, 0, W, H, zoomAt(t, total)); }
       else {
         const c0 = d.bgColor || "#0f3d30";
         const g = ctx.createRadialGradient(W / 2, H * 0.38, 40, W / 2, H * 0.45, H * 0.8);
@@ -298,6 +303,11 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const { presenter, presenterB, logo } = imgs.current;
     const accent = d.style.accent || "#E0B53A";
     ctx.clearRect(0, 0, W, H);
+    // full, uncropped studio for the first and the last STUDIO_HOLD seconds (cameras, lights, overhead logo, desk)
+    const tot = duration();
+    const hold = tot > STUDIO_HOLD * 3 && (t < STUDIO_HOLD || t > tot - STUDIO_HOLD);
+    // camera plan for the main part (wide -> anchor + news screen -> full-frame picture -> anchor, 5-7 s each)
+    const cyc = !hold && d.camera !== false ? shotCycle(t - STUDIO_HOLD) : null;
     if (inset.current) {
       const iv = inset.current.v;
       ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
@@ -315,6 +325,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       drawBroadcast(ctx, { W, H, t, d, ov: overlayOf(d), logo, weather: imgs.current.weather, accent, FONT, liveHeads: liveHeads.current });
       return;
     }
+    if (adBreak.current) { drawAdBreak(ctx, d, accent, FONT); return; }
     // audio level
     let level = 0;
     const an = analyser.current;
@@ -372,28 +383,39 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const act = layout.slots.find((x) => x.speaking) || layout.slots[0];
       const headY = FRONT_Y + 18 - act.ph + (act.asset.meta.mouthC[1] - 60) * (act.ph / act.asset.meta.h);
       let shot = pickShot(W, H, d.studio, segIdx, sg ? t - sg.start : 0, sg ? sg.end - sg.start : 1, act.cx, headY, d.camera !== false);
-      // every 4th segment the camera cuts to the evidence screen
-      if (layout.monitor && d.camera !== false && segIdx % 4 === 3) {
-        const m = layout.monitor, s2 = Math.min(1.75, (W * 0.94) / (m.w + 20));
-        shot = { s: s2 * (1 + 0.03 * Math.min(1, (sg ? t - sg.start : 0) / 4)), fx: m.x + m.w / 2, fy: m.y + m.h / 2 + 30 };
-        shot.fx = Math.min(W - W / (2 * shot.s), Math.max(W / (2 * shot.s), shot.fx));
-        shot.fy = Math.max((0.4 * H) / shot.s, shot.fy);
-      } else if (layout.monitor) {
-        // keep the evidence screen fully in frame (below the logo) during presenter shots
+      const anchorShot = shot;
+      // keep the news screen fully in frame (below the logo) for over-the-shoulder shots
+      const fitScreen = (sh: Shot): Shot => {
+        if (!layout.monitor) return sh;
         const m = layout.monitor, top = 150, pad = 8;
-        shot = { ...shot, s: Math.min(shot.s, 1.12, (W - 2 * pad) / m.w) };
-        const sc = shot.s;
+        const out = { ...sh, s: Math.min(sh.s, 1.12, (W - 2 * pad) / m.w) };
+        const sc = out.s;
         const fxMin = m.x + m.w - (W - pad - W / 2) / sc, fxMax = m.x - (pad - W / 2) / sc;
-        shot.fx = Math.min(fxMax, Math.max(fxMin, shot.fx));
-        shot.fy = Math.min(shot.fy, m.y - (top - 0.4 * H) / sc);
-      }
-      // opening hook: hold a slow wide establishing shot so the whole studio is on show
-      const hk = hookSecsOf(d);
-      if (hk && t < hk) shot = { s: 1 + 0.05 * Math.min(1, t / hk), fx: W / 2, fy: H * 0.4 };
+        out.fx = Math.min(fxMax, Math.max(fxMin, out.fx));
+        out.fy = Math.min(out.fy, m.y - (top - 0.4 * H) / sc);
+        return out;
+      };
+      // the whole set, uncropped (background drawn with 0.55 parallax -> solve for a contain fit)
+      const bgI = imgs.current.bg;
+      const [bw0, bh0] = bgI ? dims(bgI) : [W, H];
+      const kc = bw0 && bh0 ? Math.min(W / bw0, H / bh0) / Math.max(W / bw0, H / bh0) : 1;
+      const containShot: Shot = { s: Math.max(0.6, 1 + (kc - 1) / 0.55), fx: W / 2, fy: H * 0.4 };
+      const shotOf = (k: ShotKind, u: number): Shot =>
+        k === "wide" ? { s: 1 + 0.04 * Math.min(1, u / 6), fx: W / 2, fy: H * 0.4 }
+        : k === "ots" ? (layout.monitor ? fitScreen({ ...anchorShot, s: Math.max(anchorShot.s, 1.08) }) : { ...anchorShot, s: Math.max(1.12, anchorShot.s * 0.92) })
+        : anchorShot; // "anchor", and under the full-frame picture
+      const lerpShot = (a: Shot, b: Shot, k: number): Shot => ({ s: a.s + (b.s - a.s) * k, fx: a.fx + (b.fx - a.fx) * k, fy: a.fy + (b.fy - a.fy) * k });
+      if (hold) shot = containShot;
+      else if (cyc) {
+        const u = t - STUDIO_HOLD, cur = shotOf(cyc.kind, u - cyc.start);
+        const prev = cyc.i === 0 ? containShot : shotOf((["wide", "ots", "full", "anchor"] as const)[(cyc.i - 1) % 4], u - cyc.start + 6);
+        const k = Math.min(1, (u - cyc.start) / 0.7), e = k * k * (3 - 2 * k); // smooth camera move between shots
+        shot = e < 1 ? lerpShot(prev, cur, e) : cur;
+      } else if (layout.monitor) shot = fitScreen(shot);
       // studio framing: wide pulls the camera back so the whole set (sign, desk emblem, cameras, lights) is in view
       const fr = d.style.framing || "medium";
-      if (fr === "wide") shot = { s: shot.s * 0.8, fx: W / 2, fy: H * 0.4 };
-      else if (fr === "close") shot = { ...shot, s: shot.s * 1.2 };
+      if (!hold && fr === "wide") shot = { s: shot.s * 0.8, fx: W / 2, fy: H * 0.4 };
+      else if (!hold && fr === "close") shot = { ...shot, s: shot.s * 1.2 };
       if (shot.s < 1) {
         const sf = imgs.current.bg ? soft(imgs.current.bg) : null;
         if (sf) cover(ctx, sf as any, 0, 0, W, H, 1.1); else { ctx.fillStyle = "#06090f"; ctx.fillRect(0, 0, W, H); }
@@ -410,7 +432,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       shade.addColorStop(0, "rgba(0,0,0,0)"); shade.addColorStop(1, "rgba(0,0,0,0.55)");
       ctx.fillStyle = shade; ctx.fillRect(0, 0, W, H);
     } else {
-      drawBackground(ctx, t, d);
+      drawBackground(ctx, t, d, true, hold, hold ? "contain" : undefined);
       const shade = ctx.createLinearGradient(0, H * 0.45, 0, H);
       shade.addColorStop(0, "rgba(0,0,0,0)"); shade.addColorStop(1, "rgba(0,0,0,0.72)");
       ctx.fillStyle = shade; ctx.fillRect(0, 0, W, H);
@@ -422,7 +444,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     const seg = d.segments.find((s) => t >= s.start && t < s.end) || (t === 0 ? d.segments[0] : undefined);
     const mode = d.presenterMode || "auto";
-    const hideCenter = mode === "none" || (!!d.bgVideoUrl && mode === "auto" && !presenter);
+    const hideCenter = mode === "none" || (!!d.bgVideoUrl && mode === "auto" && !presenter) || (hold && !scene); // the card would cover the studio
 
     const drawCircle = (img: HTMLImageElement | null, av: Avatar, cx: number, cy: number, r: number, active: boolean) => {
       const lv = active ? level : 0;
@@ -503,6 +525,26 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       else drawCircle(presenter, d.avatar || defaultAvatar, W / 2, cy, r, true);
     }
 
+    // full-frame news picture (evidence photo or B-roll) for the "full" shot of the camera plan, cross-faded
+    let fullOn = false;
+    if (cyc?.kind === "full") {
+      const evI = evList.map((e) => e.img).filter(Boolean) as HTMLImageElement[];
+      const brI = imgs.current.broll || [];
+      const si = d.segments.findIndex((g) => t >= g.start && t < g.end);
+      let pic: HTMLImageElement | null = evI.length ? evI[cyc.i % evI.length] : null;
+      if (!pic) { for (let k = Math.max(0, si); k >= 0 && !pic; k--) pic = brI[k] || null; if (!pic) pic = (brI.find(Boolean) as HTMLImageElement) || null; }
+      if (pic) {
+        const u = t - STUDIO_HOLD - cyc.start, len = cyc.end - cyc.start;
+        const al = Math.min(1, u / 0.45, (len - u) / 0.45);
+        ctx.save(); ctx.globalAlpha = Math.max(0, al);
+        ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+        cover(ctx, pic, 0, 0, W, H, 1.04 + 0.08 * (u / len));
+        const g = ctx.createLinearGradient(0, H * 0.55, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.6)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+        fullOn = al > 0.05;
+      }
+    }
+
     // news chrome
     let chromeRight = 0; const st = safeTop(d); // right edge of the NEWS / LIVE chips: the logo must not cover them
     if (d.studio === "news") {
@@ -542,60 +584,50 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     // broadcast branding: TikTok Mizan logo (top-right), live clock, weather strip, scrolling breaking-news ticker
     drawBroadcast(ctx, { W, H, t, d, ov, logo, weather: imgs.current.weather, accent, FONT, avoidLeft: chromeRight, liveHeads: liveHeads.current });
-    drawIntro(ctx, { W, H, t, d, logo, accent, FONT });
+    // (the old dark intro band is replaced by the full uncropped studio for the first STUDIO_HOLD seconds)
 
     // opening hook headline (default 10 s): a broadcast lower-third (BREAKING NEWS tab + headline + photo) over the
     // live studio — it is already on the very first frame, so the paused cover / thumbnail looks like a real newscast
     const hookDur = hookSecsOf(d);
     let hookH = 0;
-    if (hookDur && t < hookDur) {
-      const g0 = stackGeom(d, ov, W, H);
-      const hp = textPieces(d, d.script!.hook, d.i18n?.hook), two = hp.length > 1;
-      // picture for the headline banner: an evidence photo (unless it is already on the studio screen) or the first B-roll image
-      const brl = imgs.current.broll.filter(Boolean) as HTMLImageElement[];
-      const evImgs = evList.map((e) => e.img).filter(Boolean) as HTMLImageElement[];
-      const onScreen = scene && (evImgs.length > 0 || (d.studio !== "panel" && brl.length > 0));
-      const pic = onScreen ? null : evImgs[0] || brl[0] || null;
-      const x0 = 24, x1 = W - Math.max(24, g0.rightPad); // stay clear of TikTok's right-side buttons
-      const picW = pic ? 200 : 0, picGap = pic ? 16 : 0, padX = 22;
+    const g0 = stackGeom(d, ov, W, H);
+    const x0 = 24, x1 = W - Math.max(24, g0.rightPad); // stay clear of TikTok's right-side buttons
+    const stackBottom = ov.ticker || ov.weather ? g0.top - 12 : H - (d.studio === "news" ? 110 : 80) - g0.lift;
+    /** Broadcast lower-third (red tab + white headline panel + optional photo), stacked above the ticker. Returns its height. */
+    const lowerThird = (o: { main: string; sub?: string; pic?: Drawable | null; label: string; al: number; e: number; zoom?: number; tabColor?: string }) => {
+      const picW = o.pic ? 200 : 0, picGap = o.pic ? 16 : 0, padX = 22;
       const maxW = x1 - x0 - padX * 2 - 8 - picW - picGap;
-      // shrink the font until the WHOLE hook fits (never cut a sentence off)
+      // shrink the font until the WHOLE text fits (never cut a sentence off)
       const fit = (txt: string, sizes: number[], maxL: number, weight: number) => {
         let ls: string[] = [], f = sizes[0];
         for (f of sizes) { ctx.font = `${weight} ${f}px ${FONT}`; ls = wrap(ctx, txt, maxW); if (ls.length <= maxL) break; }
         return { ls, f };
       };
-      const A = fit(hp[0], [40, 36, 33, 30, 27, 25], 3, 800);
-      const B = two ? fit(hp[1], [26, 24, 22, 20, 18], 2, 600) : { ls: [] as string[], f: 0 };
+      const A = fit(o.main, [40, 36, 33, 30, 27, 25], 3, 800);
+      const B = o.sub ? fit(o.sub, [26, 24, 22, 20, 18], 2, 600) : { ls: [] as string[], f: 0 };
       const lh = Math.round(A.f * 1.28), lh2 = Math.round(B.f * 1.32), pad = 16;
       const textH = A.ls.length * lh + B.ls.length * lh2 + (B.ls.length ? 6 : 0);
-      const bh = Math.max(textH + pad * 2, pic ? 150 : 0);
+      const bh = Math.max(textH + pad * 2, o.pic ? 150 : 0);
       const tabH = 36;
-      const bottom = ov.ticker || ov.weather ? g0.top - 12 : H - (d.studio === "news" ? 110 : 80) - g0.lift;
-      const hy = bottom - bh; hookH = bh + tabH + 12;
-      const tIn = introOf(d).on ? INTRO_DUR * 0.55 : 0;           // the tab wipes in after the network sting starts
-      const k = t <= 0.001 ? 1 : Math.min(1, Math.max(0, (t - tIn) / 0.5)), e = 1 - Math.pow(1 - k, 3);
-      const al = Math.max(0, Math.min(1, (hookDur - t) / 0.4));
+      const hy = stackBottom - hookH - bh;
+      const { al, e } = o;
       ctx.save(); ctx.globalAlpha = al; ctx.textBaseline = "middle"; ctx.textAlign = "left";
-      // red BREAKING NEWS tab
-      const label = bi(d, "ሰበር ዜና", "BREAKING NEWS");
-      ctx.font = `800 21px ${FONT}`; const lw = ctx.measureText(label).width + 52;
+      ctx.font = `800 21px ${FONT}`; const lw = ctx.measureText(o.label).width + 52;
       const tw = lw * e;
-      ctx.fillStyle = "#c4161c"; ctx.fillRect(x0, hy - tabH, tw, tabH);
+      ctx.fillStyle = o.tabColor || "#c4161c"; ctx.fillRect(x0, hy - tabH, tw, tabH);
       ctx.beginPath(); ctx.moveTo(x0 + tw, hy - tabH); ctx.lineTo(x0 + tw + 14, hy - tabH); ctx.lineTo(x0 + tw, hy); ctx.closePath(); ctx.fill();
       ctx.save(); ctx.beginPath(); ctx.rect(x0, hy - tabH, tw, tabH); ctx.clip();
       ctx.fillStyle = "#fff"; ctx.globalAlpha = al * (0.55 + 0.45 * Math.abs(Math.sin(t * 3))); ctx.beginPath(); ctx.arc(x0 + 18, hy - tabH / 2, 6, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = al;
-      ctx.fillText(label, x0 + 34, hy - tabH / 2 + 1); ctx.restore();
-      // headline panel (white, accent edge), wipes open left -> right
+      ctx.fillText(o.label, x0 + 34, hy - tabH / 2 + 1); ctx.restore();
       const pw = (x1 - x0) * e;
       ctx.save(); ctx.beginPath(); ctx.rect(x0, hy, pw, bh); ctx.clip();
       ctx.shadowColor = "rgba(0,0,0,0.35)"; ctx.shadowBlur = 18; ctx.fillStyle = "#ffffff"; ctx.fillRect(x0, hy, x1 - x0, bh); ctx.shadowBlur = 0;
       ctx.fillStyle = accent; ctx.fillRect(x0, hy, 8, bh);
       ctx.fillStyle = "#0b0d12"; ctx.fillRect(x0, hy + bh - 4, x1 - x0, 4);
-      if (pic) {
+      if (o.pic) {
         const px = x0 + padX, py = hy + 12, ph = bh - 24;
         ctx.save(); roundRect(ctx, px, py, picW, ph, 6); ctx.clip();
-        cover(ctx, pic, px, py, picW, ph, 1.04 + 0.06 * Math.min(1, t / hookDur)); ctx.restore();
+        cover(ctx, o.pic, px, py, picW, ph, o.zoom || 1.04); ctx.restore();
       }
       const tx = x0 + padX + 8 + picW + picGap, ty0 = hy + (bh - textH) / 2;
       ctx.fillStyle = "#0b0d12"; ctx.font = `800 ${A.f}px ${FONT}`;
@@ -603,6 +635,41 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       if (B.ls.length) { ctx.fillStyle = "#3d4450"; ctx.font = `600 ${B.f}px "Inter", ${FONT}`; B.ls.forEach((l, i) => ctx.fillText(l, tx, ty0 + A.ls.length * lh + 6 + lh2 / 2 + i * lh2)); }
       ctx.restore();
       ctx.restore(); ctx.textAlign = "left";
+      return bh + tabH + 12;
+    };
+    // opening hook headline (default 10 s): BREAKING NEWS lower-third over the live studio, already on the first frame
+    const hookOn = !!hookDur && t < hookDur;
+    if (hookOn) {
+      const hp = textPieces(d, d.script!.hook, d.i18n?.hook);
+      // picture for the headline banner: an evidence photo (unless it is already on the studio screen) or the first B-roll image
+      const brl = imgs.current.broll.filter(Boolean) as HTMLImageElement[];
+      const evImgs = evList.map((e) => e.img).filter(Boolean) as HTMLImageElement[];
+      const onScreen = scene && (evImgs.length > 0 || (d.studio !== "panel" && brl.length > 0));
+      const pic = fullOn || onScreen ? null : evImgs[0] || brl[0] || null;
+      const e = 1; // on screen from the first frame
+      const al = Math.max(0, Math.min(1, (hookDur - t) / 0.4));
+      hookH += lowerThird({ main: hp[0], sub: hp[1], pic, label: bi(d, "ሰበር ዜና", "BREAKING NEWS"), al, e, zoom: 1.04 + 0.06 * Math.min(1, t / hookDur) });
+    }
+    // full-frame picture shot: the story headline as a broadcast lower-third
+    if (fullOn && !hookOn && cyc && d.script?.title) {
+      const u = t - STUDIO_HOLD - cyc.start, len = cyc.end - cyc.start;
+      const k = Math.min(1, Math.max(0, (u - 0.2) / 0.5)), e = 1 - Math.pow(1 - k, 3);
+      const tp = textPieces(d, d.script.title, d.i18n?.title);
+      hookH += lowerThird({ main: tp[0], sub: tp[1], label: bi(d, "ዜና", "NEWS"), al: Math.max(0, Math.min(1, (len - u) / 0.4)), e });
+    }
+    // rotating sponsor card: slides in for 6 s every 24 s (from 22 s, i.e. well after the mid-roll break), never over the
+    // opening headline, the full-frame picture shot or the studio hold, so the screen never gets crowded
+    const spn = sponsorOf(d);
+    if (spn && spn.banner !== false && !hold && !hookOn && !fullOn && t >= 22) {
+      const ph = (t - 22) % 24;
+      if (ph < 6) {
+        const k = Math.min(1, ph / 0.45), e = 1 - Math.pow(1 - k, 3);
+        const vEl = spn.isVideo && spn.url ? clipEls.current.get(spn.url) : null;
+        const thumb: Drawable | null = spn.isVideo ? (vEl && vEl.readyState >= 2 ? vEl : null) : imgs.current.spImg;
+        const main = (spn.text || spn.name || "").trim() || "ማስታወቂያ";
+        const sub = [spn.textEn, spn.text && spn.name ? spn.name : ""].filter(Boolean).join(" · ");
+        hookH += lowerThird({ main, sub, pic: thumb, label: bi(d, "ማስታወቂያ", "SPONSORED"), al: Math.max(0, Math.min(1, (6 - ph) / 0.4)), e, tabColor: "#b7791f" });
+      }
     }
 
     // lower third (solo/news)
@@ -731,6 +798,74 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     actx.current!.resume();
   }
 
+  /** Full-screen commercial: sponsor photo/clip, "ማስታወቂያ • SPONSORED" tag, ad text card and a countdown, inside the safe zone. */
+  function drawAdBreak(ctx: CanvasRenderingContext2D, d: ProjectData, accent: string, FONT: string) {
+    const ab = adBreak.current!; const sp = d.sponsor || {};
+    const el = (performance.now() - ab.startedAt) / 1000, left = Math.max(0, ab.len - el);
+    const media0: Drawable | null = ab.v && ab.v.readyState >= 2 ? ab.v : imgs.current.spImg;
+    ctx.fillStyle = "#0a0d12"; ctx.fillRect(0, 0, W, H);
+    if (media0) cover(ctx, media0, 0, 0, W, H, ab.v ? 1 : 1.03 + 0.05 * Math.min(1, el / ab.len));
+    else { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#1b2a22"); g.addColorStop(1, "#0a0d12"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+    const g2 = ctx.createLinearGradient(0, H * 0.45, 0, H); g2.addColorStop(0, "rgba(0,0,0,0)"); g2.addColorStop(1, "rgba(0,0,0,0.75)"); ctx.fillStyle = g2; ctx.fillRect(0, 0, W, H);
+    const st = safeTop(d), geo = stackGeom(d, overlayOf(d), W, H);
+    // tag + countdown
+    const tag = "ማስታወቂያ • SPONSORED";
+    ctx.font = `800 24px ${FONT}`; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+    const tw = ctx.measureText(tag).width + 40;
+    ctx.fillStyle = "#b7791f"; roundRect(ctx, 36, 60 + st, tw, 50, 8); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.fillText(tag, 56, 86 + st);
+    ctx.fillStyle = "rgba(0,0,0,0.55)"; roundRect(ctx, 36 + tw + 10, 60 + st, 50, 50, 25); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(String(Math.ceil(left)), 36 + tw + 35, 86 + st); ctx.textAlign = "left";
+    ctx.fillStyle = "rgba(255,255,255,0.25)"; ctx.fillRect(36, 118 + st, tw + 60, 5);
+    ctx.fillStyle = accent; ctx.fillRect(36, 118 + st, (tw + 60) * Math.min(1, el / ab.len), 5);
+    // ad text card (bottom, clear of TikTok's buttons and caption)
+    const main = (sp.text || "").trim(), sub = (sp.textEn || "").trim(), name = (sp.name || "").trim();
+    if (main || sub || name) {
+      const x0 = 36, x1 = W - Math.max(36, geo.rightPad), maxW = x1 - x0 - 48;
+      let f = 44, ls: string[] = [];
+      for (f of [44, 40, 36, 32, 28]) { ctx.font = `800 ${f}px ${FONT}`; ls = wrap(ctx, main || name, maxW); if (ls.length <= 3) break; }
+      ctx.font = `600 24px "Inter", ${FONT}`; const ls2 = sub ? wrap(ctx, sub, maxW).slice(0, 2) : [];
+      const lh = Math.round(f * 1.25), bh = ls.length * lh + ls2.length * 32 + (name && main ? 40 : 0) + 40;
+      const by = H - SAFE_LIFT - 40 - bh;
+      const k = Math.min(1, el / 0.4), e = 1 - Math.pow(1 - k, 3);
+      ctx.save(); ctx.globalAlpha = e; ctx.translate(0, (1 - e) * 40);
+      ctx.fillStyle = "rgba(255,255,255,0.95)"; roundRect(ctx, x0, by, x1 - x0, bh, 16); ctx.fill();
+      ctx.fillStyle = "#b7791f"; ctx.fillRect(x0, by + 16, 8, bh - 32);
+      let y = by + 20 + lh / 2;
+      ctx.fillStyle = "#0b0d12"; ctx.font = `800 ${f}px ${FONT}`; ls.forEach((l) => { ctx.fillText(l, x0 + 28, y); y += lh; });
+      ctx.fillStyle = "#3d4450"; ctx.font = `600 24px "Inter", ${FONT}`; ls2.forEach((l) => { ctx.fillText(l, x0 + 28, y - lh / 2 + 16); y += 32; });
+      if (name && main) { ctx.fillStyle = "#b7791f"; ctx.font = `700 24px ${FONT}`; ctx.fillText(name, x0 + 28, y - lh / 2 + 22); }
+      ctx.restore();
+    }
+    if (imgs.current.logo) { const lg = imgs.current.logo, lw = 110, lh2 = (lg.height / lg.width) * lw; ctx.globalAlpha = 0.9; ctx.drawImage(lg, W - 24 - lw, 56 + st, lw, lh2); ctx.globalAlpha = 1; }
+  }
+  /** When the commercial starts: the first sentence boundary at/after ~15 s (or the set time), never in the last 4 s. */
+  function adAt(): number {
+    const d = dataRef.current, sp = sponsorOf(d);
+    if (!sp || sp.midroll === false) return -1;
+    const tot = duration(); if (tot < 12) return -1;
+    const target = Math.min(sp.at ?? 15, tot * 0.6);
+    const seg = d.segments.find((g) => g.start >= target - 0.5 && g.start <= tot - 4);
+    return seg ? seg.start : d.segments.length ? -1 : target;
+  }
+  function startAd(t: number) {
+    const sp = dataRef.current.sponsor || {};
+    adDone.current = true;
+    audio.current?.pause(); video.current?.pause();
+    let v: HTMLVideoElement | null = null;
+    if (sp.isVideo && sp.url) { v = clipEl(sp.url); try { v.currentTime = 0; } catch {} v.play().catch(() => {}); }
+    adBreak.current = { startedAt: performance.now(), len: Math.max(3, Math.min(8, Number(sp.secs) || 4)), t, v };
+  }
+  function endAd() {
+    const ab = adBreak.current; if (!ab) return;
+    try { ab.v?.pause(); } catch {}
+    adBreak.current = null;
+    const d = dataRef.current, a = audio.current;
+    if (a && d.audioUrl && !a.ended) a.play().catch(() => {});
+    else if (clock.current.running) clock.current.start += performance.now() - ab.startedAt; // clock mode: skip the pause
+    if (video.current && d.bgVideoUrl) video.current.play().catch(() => {});
+  }
+
   /** One hidden <video> per clip url; its sound is routed through the same graph as the narration so it is recorded too. */
   function clipEl(url: string): HTMLVideoElement {
     let v = clipEls.current.get(url);
@@ -776,7 +911,14 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   }
 
   function loop() {
+    if (adBreak.current) {
+      const ab = adBreak.current;
+      if ((performance.now() - ab.startedAt) / 1000 >= ab.len) endAd();
+      draw(now()); raf.current = requestAnimationFrame(loop); return;
+    }
     const t = now();
+    const aT = adDone.current ? -1 : adAt();
+    if (aT >= 0 && t >= aT - 0.03 && !inset.current) { startAd(t); draw(t); raf.current = requestAnimationFrame(loop); return; }
     if (inset.current) {
       const it = inset.current;
       if (it.v.ended || (performance.now() - it.startedAt) / 1000 >= it.len) endInset();
@@ -797,6 +939,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     if (audio.current) { audio.current.pause(); }
     if (video.current) { video.current.pause(); }
     if (inset.current) { try { inset.current.v.pause(); } catch {} inset.current = null; }
+    if (adBreak.current) { try { adBreak.current.v?.pause(); } catch {} adBreak.current = null; }
     if (music.current) { music.current.stop(); music.current = null; }
     setPlaying(false);
   }
@@ -811,8 +954,9 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const outs = [actx.current.destination, dest.current!];
       music.current = m!.style === "custom" ? startCustomMusic(actx.current, outs, m!.url!, m!.volume ?? 0.3) : startMusic(actx.current, outs, m!.style, m!.volume ?? 0.3);
     }
-    doneClips.current = new Set(); inset.current = null;
+    doneClips.current = new Set(); inset.current = null; adDone.current = false; adBreak.current = null;
     (d.clips || []).forEach((c) => c.url && clipEl(c.url)); // preload so the cut-in is instant
+    const spn = sponsorOf(d); if (spn?.isVideo && spn.url) clipEl(spn.url);
     if (video.current && d.bgVideoUrl) { video.current.currentTime = 0; video.current.play().catch(() => {}); }
     if (d.audioUrl && audio.current) {
       audio.current.currentTime = 0;
@@ -831,7 +975,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const c = canvas.current!;
       const stream = (c as any).captureStream(30) as MediaStream;
       const d = dataRef.current;
-      if (d.audioUrl || (d.music && d.music.style !== "none") || (d.clips || []).length) { ensureCtx(); dest.current?.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr)); }
+      if (d.audioUrl || (d.music && d.music.style !== "none") || (d.clips || []).length || (sponsorOf(d)?.isVideo)) { ensureCtx(); dest.current?.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr)); }
       const types = ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
       const mime = types.find((m) => (window as any).MediaRecorder?.isTypeSupported?.(m)) || "video/webm";
       const ext = mime.startsWith("video/mp4") ? "mp4" : "webm";
@@ -846,7 +990,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         const iv = setInterval(() => {
           const t = now();
           onProgress?.(Math.min(1, t / total));
-          if (!inset.current && !clock.current.running && (!audio.current || audio.current.paused)) { clearInterval(iv); res(); }
+          if (!inset.current && !adBreak.current && !clock.current.running && (!audio.current || audio.current.paused)) { clearInterval(iv); res(); }
         }, 200);
       });
       rec.stop();
