@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import { registerLegal } from "./legal";
+import { registerLegal, registerTikTokVerify } from "./legal";
 import express from "express";
 import type { Server } from "node:http";
 import { spawn } from "node:child_process";
@@ -144,6 +144,7 @@ function fail(res: Response, e: any) {
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
   registerLegal(app);
+  registerTikTokVerify(app);
   app.use("/api/media", (_req, res, next) => { res.setHeader("Access-Control-Allow-Origin", "*"); next(); }, express.static(MEDIA));
   // stock presenters/backdrops served with CORS so the canvas recorder can use them (not tainted)
   const PUB = [path.resolve(process.cwd(), "dist/public"), path.resolve(process.cwd(), "client/public")].find((d) => fs.existsSync(path.join(d, "presenters"))) || path.resolve(process.cwd(), "client/public");

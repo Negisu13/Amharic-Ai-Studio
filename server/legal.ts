@@ -44,3 +44,13 @@ export function registerLegal(app: Express) {
 <hr><h2>የአገልግሎት ውል (በአጭሩ)</h2>
 <p>ያዘጋጀኸው ይዘት ኃላፊነት የአንተ ነው። በ AI የተሰራ ይዘት "በ AI የተሰራ" ተብሎ መመልከት አለበት። የTikTok ህጎችን ማክበር አለብህ።</p>`)));
 }
+
+const confusable = (x: string) => x.replace(/[O0]/g, "0").replace(/[lI1]/g, "1");
+const verifyCodes = () => (process.env.TIKTOK_VERIFY_CODES || "m1vKgQhnT2L2ib6L05kkOnlisMvkftNx").split(",").map((x) => x.trim()).filter(Boolean);
+export function registerTikTokVerify(app: Express) {
+  app.get(/^\/tiktok([A-Za-z0-9]{16,64})\.txt$/, (req, res) => {
+    const code = String((req.params as any)[0] || "");
+    if (!verifyCodes().some((c) => confusable(c) === confusable(code))) return res.status(404).send("Not found");
+    res.type("text/plain").send(`tiktok-developers-site-verification=${code}`);
+  });
+}
