@@ -51,6 +51,25 @@ export const LANGS: Record<string, string> = {
   en: "English",
 };
 
+const ETH_RE = /[\u1200-\u139f\u2d80-\u2ddf\uab00-\uab2f]/g;
+/** Share of letters written in Ge'ez (Ethiopic) script, 0..1. */
+export function ethShare(x: string) { const l = String(x || "").replace(/[\s\d!-\/:-@[-`{-~\u1360-\u1368\u00ab\u00bb\u2013-\u201d\u2026]/g, ""); return l.length ? (l.match(ETH_RE) || []).length / l.length : 0; }
+/** System prompt for the chosen language. The base prompt says "always write Amharic", which made English videos come out in Amharic. */
+export function sysFor(SYS: string, language: string) {
+  if (!language || language === "am" || !LANGS[language]) return SYS;
+  return SYS.replace(/Always write natural, modern, conversational Amharic[^\n]*\n/,
+    `LANGUAGE: write EVERY text field in ${LANGS[language]}. The topic, headline or source may be in Amharic: translate it — never answer in Amharic.\n`);
+}
+/** Ask for a script and make sure it really is in the chosen language (one strict retry). */
+export async function scriptJSON(llmJSON: (s: string, p: string) => Promise<any>, SYS: string, prompt: string, language: string) {
+  const sys = sysFor(SYS, language);
+  let data = await llmJSON(sys, prompt);
+  const latin = language === "en" || language === "om";
+  const wrong = (d: any) => latin && ethShare([d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta].join(" ")) > 0.15;
+  if (wrong(data)) data = await llmJSON(sys, prompt + `\n\nIMPORTANT: your previous answer was in Amharic. Rewrite EVERYTHING (title, hook, body, cta, altHooks) in ${LANGS[language]} only, using Latin letters. No Ge'ez/Ethiopic script at all.`);
+  return data;
+}
+
 // ---------- auth helpers
 type User = { id: number; name: string; role: string };
 function usersCount(): number { return (sqlite.prepare("SELECT COUNT(*) n FROM users").get() as any).n; }
@@ -274,12 +293,12 @@ Return ONLY JSON: {"text":"full transcript","lines":[{"start":0.0,"end":2.5,"tex
     try {
       const { text = "", brand = {}, seconds = 45, studio = "solo", language = "am" } = req.body || {};
       if (String(text).trim().length < 20) return res.status(400).json({ message: "ጽሑፉ በጣም አጭር ነው" });
-      const data = await llmJSON(SYS, `Turn the following long text into a ${seconds}-second vertical short-video script written in ${LANGS[language] || LANGS.am}.
+      const data = await scriptJSON(llmJSON, SYS, `Turn the following long text into a ${seconds}-second vertical short-video script written in ${LANGS[language] || LANGS.am}.
 Keep only facts present in the text. Studio: ${studio}. Brand: ${JSON.stringify(brand)}.
 ${studio === "panel" ? 'Make it a lively conversation between two hosts A and B; "speakers" gives the speaker for hook, each body line, and cta in order.' : ""}
 Text:
 """${String(text).slice(0, 12000)}"""
-Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B",...]' : ""}}`);
+Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B",...]' : ""}}`, language);
       res.json(data);
     } catch (e) { fail(res, e); }
   });

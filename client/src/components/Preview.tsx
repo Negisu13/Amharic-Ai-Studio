@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Avatar, ProjectData, Clip } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose } from "./studioScene";
-import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk } from "@/lib/studio";
+import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, type Weather } from "./broadcast";
 import { media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl } from "@/lib/studio";
@@ -340,6 +340,9 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         shot.fx = Math.min(fxMax, Math.max(fxMin, shot.fx));
         shot.fy = Math.min(shot.fy, m.y - (top - 0.4 * H) / sc);
       }
+      // opening hook: hold a slow wide establishing shot so the whole studio is on show
+      const hk = hookSecsOf(d);
+      if (hk && t < hk) shot = { s: 1 + 0.05 * Math.min(1, t / hk), fx: W / 2, fy: H * 0.4 };
       ctx.save(); applyShot(ctx, W, H, shot, 0.55);
       ctx.filter = "blur(1.5px)"; drawBackground(ctx, t, d); ctx.filter = "none";
       ctx.restore();
@@ -485,24 +488,57 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     drawBroadcast(ctx, { W, H, t, d, ov, logo, weather: imgs.current.weather, accent, FONT, avoidLeft: chromeRight });
     drawIntro(ctx, { W, H, t, d, logo, accent, FONT });
 
-    // hook title first 3s
-    if (d.style.showHookTitle && d.script?.hook && t < 3.2) {
-      const hp = textPieces(d, d.script.hook, d.i18n?.hook), two = hp.length > 1;
-      // shrink the font until the WHOLE hook fits (never cut a sentence off mid-way)
-      const maxW = W - 130;
-      let fs1 = 52, lines: string[] = [];
-      for (fs1 = 52; fs1 >= 30; fs1 -= 4) { ctx.font = `800 ${fs1}px ${FONT}`; lines = wrap(ctx, hp[0], maxW); if (lines.length <= (two ? 3 : 4)) break; }
-      fs1 = Math.max(30, fs1);
-      let fs2 = 34, lines2: string[] = [];
-      if (two) for (fs2 = 34; fs2 >= 22; fs2 -= 3) { ctx.font = `700 ${fs2}px ${FONT}`; lines2 = wrap(ctx, hp[1], maxW); if (lines2.length <= 3) break; }
-      fs2 = Math.max(22, fs2);
-      const lh = Math.round(fs1 * 1.3), lh2 = Math.round(fs2 * 1.35), bh = lines.length * lh + lines2.length * lh2 + 40;
-      const hy = scene ? Math.max(140, Math.min(FRONT_Y + 24, stackGeom(d, ov, W, H).top - 20 - bh)) : 150;
-      ctx.fillStyle = accent; roundRect(ctx, 40, hy, W - 80, bh, 18); ctx.fill();
+    // opening hook headline (default 10 s): big title card during the intro curtain, then a TV-style headline
+    // banner sitting above the ticker so the studio and presenter stay visible behind it
+    const hookDur = hookSecsOf(d);
+    let hookH = 0;
+    if (hookDur && t < hookDur) {
+      const hp = textPieces(d, d.script!.hook, d.i18n?.hook), two = hp.length > 1;
+      const introOn = introOf(d).on && t < INTRO_DUR;
+      // picture for the headline banner, like TV news: an evidence photo (unless it is already on the studio monitor) or the first B-roll image
+      const brl = imgs.current.broll.filter(Boolean) as HTMLImageElement[];
+      const evImgs = evList.map((e) => e.img).filter(Boolean) as HTMLImageElement[];
+      const pic = introOn ? null : (scene && evImgs.length ? brl[0] : evImgs[0] || brl[0]) || null;
+      const picW = pic ? 230 : 0, picGap = pic ? 18 : 0;
+      const maxW = W - 130 - picW - picGap;
+      // shrink the font until the WHOLE hook fits (never cut a sentence off)
+      const fit = (txt: string, sizes: number[], maxL: number, weight: number) => {
+        let ls: string[] = [], f = sizes[0];
+        for (f of sizes) { ctx.font = `${weight} ${f}px ${FONT}`; ls = wrap(ctx, txt, maxW); if (ls.length <= maxL) break; }
+        return { ls, f };
+      };
+      const A = introOn ? fit(hp[0], [52, 48, 44, 40, 36, 32, 30], two ? 3 : 4, 800) : fit(hp[0], pic ? [38, 34, 31, 28, 26] : [42, 38, 34, 31, 28], pic ? 4 : 3, 800);
+      const B = two ? (introOn ? fit(hp[1], [34, 31, 28, 25, 22], 3, 700) : fit(hp[1], [28, 26, 24, 22, 20], pic ? 3 : 2, 600)) : { ls: [] as string[], f: 0 };
+      const lh = Math.round(A.f * 1.3), lh2 = Math.round(B.f * 1.35), pad = introOn ? 20 : 16;
+      const textH = A.ls.length * lh + B.ls.length * lh2;
+      const bh = Math.max(textH + pad * 2, pic ? 172 : 0);
+      const textTop = (bh - textH) / 2;
+      const geo = stackGeom(d, ov, W, H);
+      let hy: number, al = 1, dx = 0;
+      if (introOn) hy = scene ? Math.max(140, Math.min(FRONT_Y + 24, geo.top - 20 - bh)) : 150;
+      else {
+        const bottom = ov.ticker || ov.weather ? geo.top - 14 : H - (d.studio === "news" ? 120 : 90) - geo.lift;
+        hy = bottom - bh; hookH = bh + 14;
+        const t0 = introOf(d).on ? INTRO_DUR : 0;
+        const k = Math.min(1, Math.max(0, (t - t0) / 0.45));
+        dx = (1 - (1 - Math.pow(1 - k, 3))) * -W * 0.6;          // slides in from the left
+        al = Math.min(1, (hookDur - t) / 0.4);                    // fades out at the end
+      }
+      ctx.save(); ctx.globalAlpha = Math.max(0, al); ctx.translate(dx, 0);
+      ctx.fillStyle = accent; roundRect(ctx, 40, hy, W - 80, bh, introOn ? 18 : 12); ctx.fill();
+      if (!introOn) { ctx.fillStyle = "#b3261e"; ctx.fillRect(40, hy, 10, bh); }
+      if (pic) {
+        // framed photo on the left of the banner, slow push-in
+        const px = 58, py = hy + 10, ph = bh - 20;
+        ctx.save(); roundRect(ctx, px, py, picW, ph, 8); ctx.clip();
+        cover(ctx, pic, px, py, picW, ph, 1.04 + 0.06 * Math.min(1, t / hookDur)); ctx.restore();
+        ctx.save(); roundRect(ctx, px, py, picW, ph, 8); ctx.strokeStyle = "#111"; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+      }
+      const tx = pic ? 58 + picW + picGap + maxW / 2 : W / 2;
       ctx.fillStyle = "#111"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
-      ctx.font = `800 ${fs1}px ${FONT}`; lines.forEach((l, i) => ctx.fillText(l, W / 2, hy + 20 + lh / 2 + i * lh));
-      ctx.font = `700 ${fs2}px ${FONT}`; ctx.globalAlpha = 0.85; lines2.forEach((l, i) => ctx.fillText(l, W / 2, hy + 20 + lines.length * lh + lh2 / 2 + i * lh2)); ctx.globalAlpha = 1;
-      ctx.textAlign = "left";
+      ctx.font = `800 ${A.f}px ${FONT}`; A.ls.forEach((l, i) => ctx.fillText(l, tx, hy + textTop + lh / 2 + i * lh));
+      if (B.ls.length) { ctx.font = `${introOn ? 700 : 600} ${B.f}px "Inter", ${FONT}`; ctx.globalAlpha = Math.max(0, al) * 0.85; B.ls.forEach((l, i) => ctx.fillText(l, tx, hy + textTop + A.ls.length * lh + lh2 / 2 + i * lh2)); }
+      ctx.restore(); ctx.textAlign = "left";
     }
 
     // lower third (solo/news)
@@ -530,7 +566,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     }
 
     // subtitles
-    const hookShown = d.style.showHookTitle && !!d.script?.hook && t < 3.2;
+    const hookShown = !!hookDur && t < hookDur;
     if (seg && !(hookShown && seg.kind === "hook")) {
       const anim = d.style.textAnim || "none";
       const into = t - seg.start, span = Math.max(0.1, seg.end - seg.start);
@@ -557,7 +593,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       }
       const exH = exLines.length ? exLines.length * lh2 + 8 : 0;
       const geo = stackGeom(d, ov, W, H);
-      const bottomPad = ov.ticker || ov.weather ? H - geo.top + 16 : (d.studio === "news" ? 150 : 110) + geo.lift;
+      const bottomPad = (ov.ticker || ov.weather ? H - geo.top + 16 : (d.studio === "news" ? 150 : 110) + geo.lift) + hookH; // sit above the hook banner while it shows
       const baseY = d.style.position === "mid" ? H * 0.72 : H - bottomPad - lines.length * lh - exH + lh / 2;
       ctx.textBaseline = "middle"; ctx.lineJoin = "round";
       if (scene || d.studio !== "solo") {

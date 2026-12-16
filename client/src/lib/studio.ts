@@ -13,6 +13,7 @@ export type Style = {
   font?: string; textAnim?: "none" | "pop" | "karaoke"; transition?: "fade" | "slide" | "zoom" | "cut";
   // panel shows: name + title lower-third for each presenter (A uses lowerName; B falls back to lowerRole for old projects)
   nameB?: string; titleA?: string; titleB?: string;
+  hookSecs?: number; // seconds the opening hook headline stays on screen (default 10)
 };
 export type PlatformPrediction = { platform: string; views: number; viewsLow?: number; viewsHigh?: number; retention: number; score: number; note?: string };
 export type Prediction = { retention: number; hookHold: number; engagement: string; score: number; reasons: string[]; fixes: string[]; altTitles: string[]; bestTime: string; at?: string; views?: number; platforms?: PlatformPrediction[] };
@@ -165,6 +166,9 @@ export function textPieces(d: { textLang?: string; i18n?: I18n }, main: string, 
   return tl === "other" ? [o] : [main, o];
 }
 export const INTRO_DUR = 2.3;
+/** How long the opening hook headline stays on screen over the studio (seconds), like TV news openers. */
+export const hookSecsOf = (d: { style: { hookSecs?: number; showHookTitle?: boolean }; script?: { hook?: string } | null }) =>
+  d.style.showHookTitle && d.script?.hook ? Math.max(3, Math.min(20, d.style.hookSecs ?? 10)) : 0;
 export const introOf = (d: { intro?: ProjectData["intro"]; studio: string; overlay?: ProjectData["overlay"] }) => ({
   on: d.intro?.on ?? d.studio !== "solo",
   text: d.intro?.text || overlayOf(d).brandText,

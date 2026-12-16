@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import { storage, sqlite } from "./storage";
 import { geminiEnabled, geminiText, geminiTTS, geminiImage, geminiMusic, NO_AI_MESSAGE } from "./gemini";
 import { insertProjectSchema } from "@shared/schema";
-import { registerFeatures, LANGS } from "./features";
+import { registerFeatures, LANGS, scriptJSON, sysFor } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
 
 const ROOT = process.cwd();
@@ -181,27 +181,28 @@ Return JSON: {"topics":[{"title":"Amharic title (max 10 words)","angle":"one Amh
       const lo = Math.max(3, Math.round((secs * 2.2) / 8) - 3), hi = Math.max(5, Math.round((secs * 2.2) / 6) - 2);
       const bodyLines = secs <= 60 ? (studio === "panel" ? "4-6" : "3-5") : `${lo}-${hi}`;
       const style = studio === "news" ? "TV news anchor, formal but warm" : studio === "panel" ? "a lively two-host panel/debate show: host A and host B take turns, B may challenge A, stay respectful" : "solo creator talking to camera, friendly";
-      const data = await llmJSON(SYS, `Write a ${seconds}-second vertical video script in ${lang} about: "${topic}".
+      const data = await scriptJSON(llmJSON, SYS, `Write a ${seconds}-second vertical video script in ${lang} about: "${topic}".
 Studio style: ${style}.
 Brand voice: name=${brand.name || "-"}, tone=${brand.tone || "friendly"}, audience=${brand.audience || "Ethiopian youth"}, avoid words: ${brand.banned || "none"}.${brand.samples ? `\nMatch the style of these sample texts by the creator:\n"""${String(brand.samples).slice(0, 2000)}"""` : ""}${template ? `\nExtra instruction from the creator's prompt library: ${template}` : ""}${categoryPrompt(category)}${source && source.title ? `\nThis is based on a real news report (${source.source || "news"}, ${source.at || ""}): "${String(source.title).slice(0, 300)}"${source.summary ? ` — ${String(source.summary).slice(0, 400)}` : ""}. Report ONLY what this headline/summary says, attribute it to the source by name (e.g. "${source.source || "ምንጩ"} እንደዘገበው"), do not add facts, numbers or quotes that are not in it, and say details are still developing if unclear.` : ""}${Array.isArray(evidence) && evidence.length ? `\nEvidence photos shown on the studio screen while presenting:\n${evidence.slice(0, 4).map((e: any, i: number) => `Photo ${i + 1}: ${String(e.desc || e.note || "").slice(0, 400)}`).join("\n")}\nThe presenter${studio === "panel" ? "s look at and discuss" : " points at and explains"} the photo(s) on screen ("በስክሪኑ ላይ እንደምታዩት..."), describing only what is visible and noting what still needs verification.` : ""}
 Rules: hook must grab attention in the first 3 seconds (question, surprising fact framed generally, or bold promise). About 2.2 words per second total.
 Body is ${bodyLines} short sentences, each one subtitle line (max 9 words)${Number(seconds) > 60 ? ", organised as a clear story: intro, 3-6 key points with examples, recap" : ""}. CTA is one sentence. Write every field in ${lang}.
 Also give 2 alternative hooks.${studio === "panel" ? `\n"speakers" lists who says each line, in order: hook, every body line, cta (values "A" or "B", alternate).` : ""}
-Return JSON: {"title":"...","hook":"...","body":["...","..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B","A","B"]' : ""}}`);
+Return JSON: {"title":"...","hook":"...","body":["...","..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B","A","B"]' : ""}}`, language);
       res.json(data);
     } catch (e) { fail(res, e); }
   });
 
   app.post("/api/check", async (req, res) => {
     try {
-      const { script, platform: p0 = "TikTok", platforms } = req.body || {};
+      const { script, platform: p0 = "TikTok", platforms, language = "am" } = req.body || {};
+      const ml = language === "am" || !LANGS[language] ? "Amharic" : LANGS[language];
       const platform = Array.isArray(platforms) && platforms.length ? platforms.join(", ") : p0;
-      const data = await llmJSON(SYS, `Review this Amharic short-video script before publishing on ${platform}. Script:
+      const data = await llmJSON(sysFor(SYS, language), `Review this ${ml} short-video script before publishing on ${platform}. Script:
 """${script}"""
 Check against ${platform} Community Guidelines and Ethiopian context: hate speech or ethnic incitement, violence, harassment/defamation of real people, misinformation or unverified claims, dangerous health/financial advice, sexual content, minors, spam/misleading title, copyrighted material mentions, AI-generated content disclosure.
-Also write publish metadata in Amharic.
+Write summary, rule names and notes in Amharic (for the creator). Write the publish metadata (caption, hashtags, thumbnailText, replies) in ${ml}, the language of the video.
 Return JSON: {"status":"green|yellow|red","summary":"one Amharic sentence","items":[{"rule":"Amharic rule name","ok":true,"note":"short Amharic note"}],
-"caption":"Amharic caption max 150 chars","hashtags":["#... (6-8 complete hashtags, never cut a word, mix Amharic and English, suitable for all target platforms)", "..."],"thumbnailText":"max 5 Amharic words","replies":["2 short Amharic comment reply drafts"]}`);
+"caption":"${ml} caption max 150 chars","hashtags":["#... (6-8 complete hashtags, never cut a word, ${ml === "Amharic" ? "mix Amharic and English" : `in ${ml} and English`}, suitable for all target platforms)", "..."],"thumbnailText":"max 5 words in ${ml}","replies":["2 short comment reply drafts in ${ml}"]}`);
       res.json(data);
     } catch (e) { fail(res, e); }
   });

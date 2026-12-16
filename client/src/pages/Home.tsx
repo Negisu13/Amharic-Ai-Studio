@@ -263,7 +263,7 @@ export default function Home() {
   const runCheck = (d = data, s = d.script) => run("check", async () => {
     if (!s) throw new Error("መጀመሪያ ስክሪፕት ፍጠር");
     const text = scriptText(s);
-    const c = await postJSON<Check>("/api/check", { script: text, platform: d.schedule?.platform || "TikTok", platforms: platformsOf(d) });
+    const c = await postJSON<Check>("/api/check", { script: text, platform: d.schedule?.platform || "TikTok", platforms: platformsOf(d), language: d.language || "am" });
     c.hashtags = cleanTags(c.hashtags);
     setData((x) => ({ ...x, check: c, checkedText: text, ...invalidateApproval(x) }));
     predictFor(d, s).catch(() => {}); // the forecast appears automatically after every check
@@ -400,7 +400,7 @@ export default function Home() {
     if (sc) {
       try {
         const text = scriptText(sc);
-        const c = await postJSON<Check>("/api/check", { script: text, platform: data.schedule?.platform || "TikTok", platforms: platformsOf(data) });
+        const c = await postJSON<Check>("/api/check", { script: text, platform: data.schedule?.platform || "TikTok", platforms: platformsOf(data), language: data.language || "am" });
         c.hashtags = cleanTags(c.hashtags);
         if (c.caption?.trim()) { up({ check: c, checkedText: text }); return { caption: c.caption, hashtags: c.hashtags }; }
       } catch {}
@@ -1126,9 +1126,19 @@ export default function Home() {
               </div>
             </div>
             <div className="flex items-center justify-between gap-2 self-end">
-              <Label htmlFor="hooktitle">Hook ርዕስ በመጀመሪያ 3 ሰከንድ</Label>
+              <Label htmlFor="hooktitle">Hook ርዕስ በስቱዲዮው ላይ (መጀመሪያ {data.style.hookSecs ?? 10} ሰከንድ)</Label>
               <Switch id="hooktitle" checked={data.style.showHookTitle} onCheckedChange={(v) => up({ style: { ...data.style, showHookTitle: v } })} data-testid="switch-hook-title" />
             </div>
+            {data.style.showHookTitle && (
+              <div className="flex items-center justify-between gap-2 self-end">
+                <span className="text-sm">የHook ርዕስ ቆይታ</span>
+                <div className="flex gap-1">
+                  {[5, 10, 15].map((n) => (
+                    <button key={n} type="button" onClick={() => up({ style: { ...data.style, hookSecs: n } })} className={`rounded-full border px-3 py-1 text-sm ${(data.style.hookSecs ?? 10) === n ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`button-hooksecs-${n}`}>{n} ሰ.</button>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>

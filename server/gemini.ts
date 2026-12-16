@@ -64,10 +64,17 @@ function pcmToWav(pcm: Buffer, rate = 24000, channels = 1, bits = 16): Buffer {
   return Buffer.concat([h, pcm]);
 }
 
+/** How to read the text: the language follows the script it is written in (English videos were read as "Amharic"). */
+function readAs(text: string) {
+  const l = text.replace(/[\s\d!-\/:-@[-`{-~]/g, "");
+  const eth = l.length ? (l.match(/[\u1200-\u139f\u2d80-\u2ddf\uab00-\uab2f]/g) || []).length / l.length : 1;
+  return eth > 0.5 ? "clear, natural Amharic (am-ET)" : "clear, natural English (or the language the text is written in), with a neutral international accent";
+}
+
 export async function geminiTTS(text: string, voice: string): Promise<Buffer> {
   const voiceName = voice ? voice.charAt(0).toUpperCase() + voice.slice(1).toLowerCase() : "Kore";
   const j = await generate(TTS_MODEL, {
-    contents: [{ role: "user", parts: [{ text: `Read aloud in clear, natural Amharic (am-ET), warm and energetic social-media tone:\n${text}` }] }],
+    contents: [{ role: "user", parts: [{ text: `Read aloud in ${readAs(text)}, warm and energetic social-media tone:\n${text}` }] }],
     generationConfig: {
       responseModalities: ["AUDIO"],
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } },
@@ -115,7 +122,7 @@ const cap = (v: string) => (v ? v.charAt(0).toUpperCase() + v.slice(1).toLowerCa
 export async function geminiDialogue(lines: { speaker: string; text: string }[], voices: Record<string, string>): Promise<Buffer> {
   const script = lines.map((l) => `${l.speaker}: ${l.text}`).join("\n");
   const j = await generate(TTS_MODEL, {
-    contents: [{ role: "user", parts: [{ text: `TTS the following Amharic conversation between A and B, natural and lively:\n${script}` }] }],
+    contents: [{ role: "user", parts: [{ text: `TTS the following conversation between A and B in ${readAs(script)}, natural and lively:\n${script}` }] }],
     generationConfig: {
       responseModalities: ["AUDIO"],
       speechConfig: {
