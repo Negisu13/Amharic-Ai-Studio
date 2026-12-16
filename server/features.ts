@@ -61,9 +61,17 @@ export function sysFor(SYS: string, language: string) {
     `LANGUAGE: write EVERY text field in ${LANGS[language]}. The topic, headline or source may be in Amharic: translate it — never answer in Amharic.\n`);
 }
 /** Ask for a script and make sure it really is in the chosen language (one strict retry). */
-export async function scriptJSON(llmJSON: (s: string, p: string) => Promise<any>, SYS: string, prompt: string, language: string) {
+// words that announce a death / arrest: such claims must come from the source, never from the model
+const GRAVE = /ሞተ|ሞቱ|ሞተች|ሞቷል|ሞታለች|አረፉ|አረፈ|አረፈች|ዐረፉ|ሕይወታቸው (?:አለፈ|አልፏል)|ህይወታቸው (?:አለፈ|አልፏል)|ሕይወቱ አለፈ|ህይወቱ አለፈ|ተገደሉ|ተገደለ|ተገደለች|ታሰሩ|ታሰረ|ታሰረች|በቁጥጥር ስር ዋሉ|\b(?:died|dies|dead|passed away|killed|was killed|assassinated|arrested|detained)\b/i;
+const allText = (d: any) => [d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta, ...(Array.isArray(d?.altHooks) ? d.altHooks : [])].join(" ");
+export async function scriptJSON(llmJSON: (s: string, p: string) => Promise<any>, SYS: string, prompt: string, language: string, grounding = "") {
   const sys = sysFor(SYS, language);
   let data = await llmJSON(sys, prompt);
+  // fact guard: a script may only report a death/arrest if the topic or source itself says so
+  if (GRAVE.test(allText(data)) && !GRAVE.test(grounding)) {
+    data = await llmJSON(sys, prompt + "\n\nIMPORTANT: your previous answer claimed that someone died, was killed or was arrested. The source does NOT say that. Remove every such claim and report only what the topic/source states.");
+    if (GRAVE.test(allText(data)) && !GRAVE.test(grounding)) throw new Error("ስክሪፕቱ በምንጩ ያልተጠቀሰ የሞት/የእስር ዜና ይዟል፤ እንደገና ሞክር ወይም ርዕሱን በግልጽ ጻፍ።");
+  }
   const latin = language === "en" || language === "om";
   const wrong = (d: any) => latin && ethShare([d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta].join(" ")) > 0.15;
   if (wrong(data)) data = await llmJSON(sys, prompt + `\n\nIMPORTANT: your previous answer was in Amharic. Rewrite EVERYTHING (title, hook, body, cta, altHooks) in ${LANGS[language]} only, using Latin letters. No Ge'ez/Ethiopic script at all.`);
@@ -298,7 +306,7 @@ Keep only facts present in the text. Studio: ${studio}. Brand: ${JSON.stringify(
 ${studio === "panel" ? 'Make it a lively conversation between two hosts A and B; "speakers" gives the speaker for hook, each body line, and cta in order.' : ""}
 Text:
 """${String(text).slice(0, 12000)}"""
-Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B",...]' : ""}}`, language);
+Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B",...]' : ""}}`, language, String(text));
       res.json(data);
     } catch (e) { fail(res, e); }
   });

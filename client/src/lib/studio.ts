@@ -14,6 +14,7 @@ export type Style = {
   // panel shows: name + title lower-third for each presenter (A uses lowerName; B falls back to lowerRole for old projects)
   nameB?: string; titleA?: string; titleB?: string;
   hookSecs?: number; // seconds the opening hook headline stays on screen (default 10)
+  framing?: "wide" | "medium" | "close"; // studio framing: wide shows the whole set (sign, desk, cameras), close = tight on the anchor
 };
 export type PlatformPrediction = { platform: string; views: number; viewsLow?: number; viewsHigh?: number; retention: number; score: number; note?: string };
 export type Prediction = { retention: number; hookHold: number; engagement: string; score: number; reasons: string[]; fixes: string[]; altTitles: string[]; bestTime: string; at?: string; views?: number; platforms?: PlatformPrediction[] };

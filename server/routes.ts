@@ -118,6 +118,11 @@ const SYS = `You are the creative engine of an Amharic AI media studio for Ethio
 Always write natural, modern, conversational Amharic in Ge'ez script (Ethiopic), as spoken in Addis Ababa, unless a field is explicitly English.
 Use ONLY Ge'ez (Ethiopic) script for Amharic and Latin letters for English; never Korean, Chinese, Japanese, Cyrillic or Arabic characters.
 Never invent statistics, quotes, or news facts. If a topic is news, keep claims general and suggest the creator verify facts.
+STRICT NEWS ACCURACY:
+- Use only facts given in the topic or source text. If a detail is not given, leave it out; never fill gaps from guesswork.
+- Never say that a living person has died, been killed, arrested, resigned, been sacked, hospitalised or charged unless the source text says so explicitly. If it is only a claim or rumour, say "reports say" (ሪፖርቶች እንደሚሉት) and name the source.
+- Never invent dates, numbers, casualty figures, quotes or official statements. Do not present speculation as breaking news.
+SINGLE TOPIC: title, hook, body, cta and altHooks must all be about the ONE topic you were given. Never mix in other headlines or unrelated stories.
 Respond with ONLY valid JSON, no commentary.`;
 
 let trendCache: { at: number; data: any } | null = null;
@@ -187,7 +192,7 @@ Brand voice: name=${brand.name || "-"}, tone=${brand.tone || "friendly"}, audien
 Rules: hook must grab attention in the first 3 seconds (question, surprising fact framed generally, or bold promise). About 2.2 words per second total.
 Body is ${bodyLines} short sentences, each one subtitle line (max 9 words)${Number(seconds) > 60 ? ", organised as a clear story: intro, 3-6 key points with examples, recap" : ""}. CTA is one sentence. Write every field in ${lang}.
 Also give 2 alternative hooks.${studio === "panel" ? `\n"speakers" lists who says each line, in order: hook, every body line, cta (values "A" or "B", alternate).` : ""}
-Return JSON: {"title":"...","hook":"...","body":["...","..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B","A","B"]' : ""}}`, language);
+Return JSON: {"title":"...","hook":"...","body":["...","..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B","A","B"]' : ""}}`, language, [topic, source?.title, source?.titleAm, source?.summary, ...(Array.isArray(evidence) ? evidence.map((e: any) => e?.desc || e?.note || "") : [])].filter(Boolean).join(" "));
       res.json(data);
     } catch (e) { fail(res, e); }
   });

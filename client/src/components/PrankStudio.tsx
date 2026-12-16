@@ -346,7 +346,8 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
           const res = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1`, { method: "POST", headers: { "Content-Type": blob.type, ...authHeaders() }, body: blob });
           if (!res.ok) throw new Error((await res.text()).slice(0, 200));
           const j = await res.json(); setExported(j.name);
-          toast({ title: "ቪዲዮው ተዘጋጅቷል", description: "አውርደው ወይም ወደ ማጽደቅና መላክ ይሂዱ።" });
+          handoffRef.current(j.name); // straight to the "ready to post?" prompt with caption + AI label
+
         } catch (e: any) { toast({ title: "ማውጣት አልተሳካም", description: String(e?.message || e).slice(0, 200), variant: "destructive" }); }
         finally { setBusy(""); }
       };
@@ -406,13 +407,14 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
     } catch (e: any) { toast({ title: "AI ክሊፕ አልተሳካም", description: String(e?.message || e).slice(0, 220), variant: "destructive" }); }
     finally { setBusy(""); }
   };
-  const handoff = () => {
+  const handoff = (name = exported) => {
     const tg = tags.split(/[\s,]+/).map((x) => x.replace(/^#*/, "")).filter(Boolean);
     if (!tg.some((x) => /^ai/i.test(x))) tg.push("AIgenerated");
     const cap = (caption.trim() ? caption.trim() : "ፕራንክ! 😂") + "\n\n🤖 በ AI የተሰራ / AI-generated";
-    onExported({ name: exported, caption: cap, hashtags: tg.map((x) => `#${x}`) });
+    onExported({ name, caption: cap, hashtags: tg.map((x) => `#${x}`) });
     onOpenChange(false);
   };
+  const handoffRef = useRef(handoff); handoffRef.current = handoff; // latest caption/tags when the recording finishes
 
   const canGen = !!before && !!prompt.trim() && consent && !busy;
   const row = "flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm";
@@ -496,7 +498,7 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
               {exported ? (
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" asChild><a href={media(`/api/download/${exported}`)} download data-testid="link-prank-download"><Download className="h-4 w-4" /> አውርድ</a></Button>
-                  <Button size="sm" onClick={handoff} data-testid="button-prank-handoff"><Send className="h-4 w-4" /> ወደ ማጽደቅና መላክ</Button>
+                  <Button size="sm" onClick={() => handoff()} data-testid="button-prank-handoff"><Send className="h-4 w-4" /> ወደ ማጽደቅና መላክ</Button>
                 </div>
               ) : <p className="text-xs text-muted-foreground">«ቅዳና አውጣ» ብለህ ቪዲዮውን አዘጋጅ፤ ከዚያ እዚህ ይታያል።</p>}
             </div>

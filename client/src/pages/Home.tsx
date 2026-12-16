@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { queryClient, apiRequest, API_BASE } from "@/lib/queryClient";
+import { queryClient, apiRequest, API_BASE, authHeaders } from "@/lib/queryClient";
 import type { Project } from "@shared/schema";
 import {
   type ProjectData, type Script, type Check, emptyProject, buildSegments, scoreHook, scriptText, postJSON, VOICES, media,
@@ -24,7 +24,7 @@ import { Slider } from "@/components/ui/slider";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { MusicPanel } from "@/components/MusicPanel";
 import { MusicStudio } from "@/components/MusicStudio";
@@ -144,6 +144,10 @@ export default function Home() {
   const [newTpl, setNewTpl] = useState({ name: "", text: "" });
   const [reviewComment, setReviewComment] = useState("");
   const [downloadName, setDownloadName] = useState("");
+  // title / caption / hashtags that belong to the finished video (news, prank or lyrics video), so the Post screen is never empty
+  type PostMeta = { name: string; title: string; caption: string; hashtags: string[]; external?: boolean };
+  const [postMeta, setPostMeta] = useState<PostMeta | null>(null);
+  const [postAsk, setPostAsk] = useState(false);
   const [guard, setGuard] = useState<Guard>(null);
   const pendingGen = useRef(false);
 
@@ -392,7 +396,8 @@ export default function Home() {
   };
   // Caption + hashtags must always travel with the video. If the check step never ran (one-click videos, loaded projects)
   // or the script changed since, create them now (AI check, with a local fallback), so nothing is posted without a description.
-  const ensureMeta = async (): Promise<{ caption: string; hashtags: string[] }> => {
+  const ensureMeta = async (fresh = false): Promise<{ caption: string; hashtags: string[] }> => {
+    if (!fresh && postMeta && postMeta.name === downloadName && postMeta.caption.trim()) return { caption: postMeta.caption, hashtags: postMeta.hashtags };
     const cur = data.check;
     const sc = data.script;
     const stale = !!sc && !!data.checkedText && data.checkedText !== scriptText(sc);
@@ -411,10 +416,12 @@ export default function Home() {
     up({ check: { ...(cur || {}), caption, hashtags } as any });
     return { caption, hashtags };
   };
+  /** Ask "Video is ready! Shall I take you to Post?" for any finished video. */
+  const offerPost = (m: PostMeta) => { setDownloadName(m.name); setDownload(`/api/download/${m.name}`); setPostMeta(m); setPostAsk(true); };
   const publishAll = () => run("publish", async () => {
     const targets = platformsOf(data);
     const meta = await ensureMeta();
-    const r = await api<{ results: { platform: string; ok: boolean; mode: string; message: string; ref?: string }[] }>("POST", "/api/publish", { video: downloadName, platforms: targets, caption: meta.caption, title: s?.title || data.topic, hashtags: meta.hashtags, projectId: pid });
+    const r = await api<{ results: { platform: string; ok: boolean; mode: string; message: string; ref?: string }[] }>("POST", "/api/publish", { video: downloadName, platforms: targets, caption: meta.caption, title: (postMeta?.name === downloadName && postMeta.title) || s?.title || data.topic, hashtags: meta.hashtags, projectId: pid });
     setPublishRes(r.results);
     const posted = { ...(data.posted || {}) };
     r.results.forEach((x) => { if (x.ok) posted[x.platform] = { at: new Date().toISOString(), ref: x.ref }; });
@@ -495,9 +502,14 @@ export default function Home() {
     setDownload(""); setRenderP(0);
     try {
       const { blob, ext } = await preview.current.record((p) => setRenderP(p));
-      const r = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1`, { method: "POST", body: blob });
+      if (!blob || !blob.size) throw new Error("ቪዲዮው ባዶ ሆኖ ወጣ — እንደገና ሞክር (ገጹን ሳትቀይር ጠብቅ)።");
+      const r = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1`, { method: "POST", headers: { "Content-Type": blob.type || "video/webm", ...authHeaders() }, body: blob });
+      if (!r.ok) throw new Error(`ቪዲዮው አልተቀመጠም (${r.status})`);
       const j = await r.json();
+      if (!j?.name) throw new Error("ቪዲዮው አልተቀመጠም");
       setDownload(`${API_BASE}${j.download}`); setDownloadName(j.name); setStatus("exported");
+      const meta = await ensureMeta(true); // this project's own caption, never a previous prank/music video's
+      setPostMeta({ name: j.name, title: s?.title || data.topic || "", ...meta }); setPostAsk(true);
       api("POST", "/api/audit", { action: "video.export", projectId: pid, detail: `${j.name} variant ${data.activeVariant || "A"}`, by: data.approval.by }).catch(() => {});
     } catch (e: any) { toast({ title: "ቪዲዮ ማዘጋጀት አልተሳካም", description: String(e.message || e), variant: "destructive" }); }
     finally { setRenderP(null); }
@@ -509,6 +521,8 @@ export default function Home() {
   }
 
   const s = data.script;
+  // a finished prank / lyrics video can be posted straight away (it has its own title, caption and AI label)
+  const externalReady = !!postMeta?.external && postMeta.name === downloadName && !!downloadName;
   const hook = useMemo(() => scoreHook(s?.hook || "", data.seconds, data.segments.length > 0), [s?.hook, data.seconds, data.segments.length]);
   const checkStale = !!data.check && data.checkedText !== scriptText(s);
   const needsConsent = !!(data.presenterUrl || data.presenterBUrl || data.ownVoice);
@@ -885,6 +899,15 @@ export default function Home() {
           </div>
         )}
         <div className="space-y-2 rounded-lg border border-border p-3" data-testid="panel-backdrop">
+          <div className="space-y-1.5" data-testid="group-framing">
+            <div className="text-sm font-medium">የስቱዲዮ እይታ (Studio Framing)</div>
+            <div className="grid grid-cols-3 gap-2">
+              {([["wide", "ሰፊ (Wide)"], ["medium", "መካከለኛ (Medium)"], ["close", "ቅርብ (Close-up)"]] as const).map(([id, l]) => (
+                <button key={id} type="button" onClick={() => up({ style: { ...data.style, framing: id } })} className={`rounded-lg border px-2 py-2 text-xs ${(data.style.framing || "medium") === id ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`button-framing-${id}`}>{l}</button>
+              ))}
+            </div>
+            <div className="text-xs text-muted-foreground">ሰፊ፦ ሙሉው ስቱዲዮ (ምልክቱ፣ ጠረጴዛው፣ ካሜራዎቹ) ሳይቆረጥ ይታያል · ቅርብ፦ በአቅራቢው ላይ ያተኩራል</div>
+          </div>
           <div className="text-sm font-medium">የስቱዲዮ ዳራ (Studio Backdrop)</div>
           <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
             {BACKDROPS.map((b) => {
@@ -1324,15 +1347,22 @@ export default function Home() {
         </div>
       </div>
 
-      <div className={`rounded-xl border p-4 ${data.approval.approved ? "border-border bg-card" : "border-dashed border-border opacity-60"}`}>
+      <div className={`rounded-xl border p-4 ${data.approval.approved || externalReady ? "border-border bg-card" : "border-dashed border-border opacity-60"}`}>
         <div className="mb-2 font-semibold">ማተም (Publish)</div>
-        {!data.approval.approved ? <p className="text-sm text-muted-foreground">ከጸደቀ በኋላ ብቻ ይከፈታል።</p> : (
+        {externalReady && postMeta && (
+          <div className="mb-3 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm" data-testid="panel-post-ready">
+            <div className="font-semibold">{postMeta.title}</div>
+            <div className="whitespace-pre-wrap text-xs text-muted-foreground">{postMeta.caption}</div>
+            <div className="text-xs text-primary">{postMeta.hashtags.join(" ")}</div>
+          </div>
+        )}
+        {!data.approval.approved && !externalReady ? <p className="text-sm text-muted-foreground">ከጸደቀ በኋላ ብቻ ይከፈታል።</p> : (
           <div className="space-y-3">
             <div className="flex flex-wrap gap-2">
               <Button onClick={renderVideo} disabled={renderP !== null} data-testid="button-render">{renderP !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Film className="h-4 w-4" />} ቪዲዮውን አዘጋጅ</Button>
               {download && <a href={download} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground" data-testid="link-download"><Download className="h-4 w-4" /> ቪዲዮውን አውርድ</a>}
-              {downloadName && <Button onClick={async () => { const r = await shareVideoFile(downloadName, `${c?.caption || ""}\n\n${(c?.hashtags || []).join(" ")}`.trim()); toast({ title: r.ok ? "ማጋራት" : "ማጋራት አልተቻለም", description: r.message, variant: r.ok ? undefined : "destructive" }); }} data-testid="button-share-video"><Send className="h-4 w-4" /> ወደ TikTok አጋራ</Button>}
-              {c && <Button variant="secondary" onClick={() => copy(`${c.caption}\n\n${c.hashtags.join(" ")}`)} data-testid="button-copy-caption"><Copy className="h-4 w-4" /> መግለጫ ቅዳ</Button>}
+              {downloadName && <Button onClick={async () => { const pc = externalReady && postMeta ? postMeta : c; const r = await shareVideoFile(downloadName, `${pc?.caption || ""}\n\n${(pc?.hashtags || []).join(" ")}`.trim()); toast({ title: r.ok ? "ማጋራት" : "ማጋራት አልተቻለም", description: r.message, variant: r.ok ? undefined : "destructive" }); }} data-testid="button-share-video"><Send className="h-4 w-4" /> ወደ TikTok አጋራ</Button>}
+              {(c || externalReady) && <Button variant="secondary" onClick={() => { const pc = (externalReady && postMeta ? postMeta : c)!; copy(`${pc.caption}\n\n${pc.hashtags.join(" ")}`); }} data-testid="button-copy-caption"><Copy className="h-4 w-4" /> መግለጫ ቅዳ</Button>}
               <a href="https://www.tiktok.com/upload" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-secondary" data-testid="link-tiktok"><ExternalLink className="h-4 w-4" /> TikTok ላይ ክፈት</a>
             </div>
             {renderP !== null && <div className="space-y-1"><Progress value={renderP * 100} /><p className="text-xs text-muted-foreground">ቪዲዮው በእውነተኛ ጊዜ እየተቀረጸ ነው — ገጹን አትዝጋ።</p></div>}
@@ -1521,16 +1551,48 @@ export default function Home() {
       <ViralKit open={viralOpen} onOpenChange={setViralOpen} topic={data.script?.title || data.topic || ""} onCaption={(txt) => up({ check: { ...(data.check || {}), caption: [data.check?.caption, txt].filter(Boolean).join("\n\n"), hashtags: data.check?.hashtags || [] } as any })} />
       <ErrorBoundary label="Prank Studio" onReset={() => setPrankOpen(false)}>
       <PrankStudio open={prankOpen} onOpenChange={setPrankOpen} onExported={(r) => {
-        setDownloadName(r.name); setDownload(`/api/download/${r.name}`);
-        up({ check: { ...(data.check || {}), caption: r.caption, hashtags: r.hashtags } as any, ...(data.script ? { checkedText: scriptText(data.script) } : {}) });
-        setStep(6); toast({ title: "የፕራንክ ቪዲዮ ወደ መላኪያ ተልኳል", description: "መግለጫውና ታጎቹ ተያይዘዋል።" });
+        setPrankOpen(false);
+        offerPost({ name: r.name, title: (r.caption.split("\n")[0] || "ፕራንክ").slice(0, 90), caption: r.caption, hashtags: r.hashtags, external: true });
       }} />
       </ErrorBoundary>
       <MusicStudio open={musicOpen} onOpenChange={setMusicOpen} logoUrl={data.logoUrl} onVideo={(r) => {
-        setDownloadName(r.name); setDownload(`/api/download/${r.name}`);
-        up({ check: { ...(data.check || {}), caption: r.caption, hashtags: r.hashtags } as any, ...(data.script ? { checkedText: scriptText(data.script) } : {}) });
-        setStep(6); toast({ title: "የሙዚቃ ቪዲዮው ወደ መላኪያ ተልኳል", description: "መግለጫውና ታጎቹ ተያይዘዋል።" });
+        setMusicOpen(false);
+        offerPost({ name: r.name, title: r.title, caption: r.caption, hashtags: r.hashtags, external: true });
       }} onUse={(t) => up({ music: { volume: data.music?.volume ?? 0.3, duck: data.music?.duck ?? true, style: "custom", url: t.url, name: t.title, lyrics: t.lyrics } })} />
+      <Dialog open={postAsk} onOpenChange={setPostAsk}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto" data-testid="dialog-post-ask">
+          <DialogHeader>
+            <DialogTitle>ቪዲዮው ተዘጋጅቷል! ወደ Post ልምራህ?</DialogTitle>
+            <DialogDescription>Video is ready! Shall I take you to Post?</DialogDescription>
+          </DialogHeader>
+          {postMeta && (
+            <div className="space-y-3">
+              <video src={media(`/api/download/${postMeta.name}`)} controls playsInline className="mx-auto max-h-64 rounded-lg bg-black" data-testid="video-post-preview" />
+              <div className="rounded-lg border border-border p-3 text-sm">
+                <div className="font-semibold" data-testid="text-post-title">{postMeta.title || "—"}</div>
+                <div className="mt-1 whitespace-pre-wrap text-muted-foreground" data-testid="text-post-caption">{postMeta.caption}</div>
+                <div className="mt-1 text-primary" data-testid="text-post-tags">{postMeta.hashtags.join(" ")}</div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {(["TikTok", "YouTube Shorts", "Instagram Reels", "Facebook Reels"] as const).map((p) => (
+                  <Button key={p} variant="secondary" onClick={async () => {
+                    // YouTube shows a title field: put the title first; the others take caption + hashtags
+                    const txt = `${p === "YouTube Shorts" && postMeta.title ? `${postMeta.title}\n\n` : ""}${postMeta.caption}\n\n${postMeta.hashtags.join(" ")}${p === "YouTube Shorts" ? " #Shorts" : ""}`.trim();
+                    const r = await shareVideoFile(postMeta.name, txt);
+                    toast({ title: r.ok ? `${p} ምረጥ` : "ማጋራት አልተቻለም", description: r.ok ? `በማጋሪያው ዝርዝር ውስጥ ${p}ን ምረጥ፤ መግለጫው ተቀድቷል — ለጥፈው።` : r.message, variant: r.ok ? undefined : "destructive" });
+                    if (r.ok) markManual(p);
+                  }} data-testid={`button-post-${p.split(" ")[0].toLowerCase()}`}><Send className="h-4 w-4" /> {p}</Button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">እያንዳንዱ ቁልፍ ቪዲዮውን ከስልክህ የማጋሪያ ዝርዝር ጋር ይከፍታል፤ መግለጫውና ሃሽታጎቹ ይቀዳሉ። በAPI የተገናኙ መድረኮች ካሉ «ወደ Post ገጽ» ሄደህ «ወደ ሁሉም መድረኮች ላክ»ን ተጫን።</p>
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button variant="ghost" onClick={() => setPostAsk(false)} data-testid="button-post-later">በኋላ</Button>
+            <Button onClick={() => { setPostAsk(false); setStep(6); setTimeout(() => document.querySelector('[data-testid="panel-multi-publish"]')?.scrollIntoView({ behavior: "smooth" }), 300); }} data-testid="button-post-go">አዎ፣ ወደ Post ገጽ</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <ToolsSheet open={toolsOpen} onOpenChange={setToolsOpen} tab={toolsTab} setTab={setToolsTab} me={me} setMe={setMe}
         onOpenProject={openProject} currentFeatures={curFeatures} />
 

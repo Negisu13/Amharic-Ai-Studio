@@ -3,7 +3,7 @@ import type { Avatar, ProjectData, Clip } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose } from "./studioScene";
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
-import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, type Weather } from "./broadcast";
+import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, type Weather } from "./broadcast";
 import { media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl } from "@/lib/studio";
 
 export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }> };
@@ -63,6 +63,36 @@ function cover(ctx: CanvasRenderingContext2D, img: Drawable, x: number, y: numbe
   const r = Math.max(w / mw, h / mh) * zoom;
   const iw = mw * r, ih = mh * r;
   ctx.drawImage(img, x + (w - iw) / 2 + dx, y + (h - ih) / 2, iw, ih);
+}
+
+// soft, blurred copy of a backdrop (tiny canvas scaled up) used to fill the frame around a zoomed-out studio
+const softCache = new WeakMap<object, HTMLCanvasElement>();
+function soft(img: Drawable): HTMLCanvasElement | null {
+  if (img instanceof HTMLVideoElement) return null;
+  let c = softCache.get(img); if (c) return c;
+  const [mw, mh] = dims(img); if (!mw || !mh) return null;
+  c = document.createElement("canvas"); c.width = 36; c.height = Math.max(8, Math.round((36 * mh) / mw));
+  const x = c.getContext("2d")!; x.drawImage(img, 0, 0, c.width, c.height);
+  softCache.set(img, c); return c;
+}
+/** Draw a backdrop with the chosen framing. Wide fits the whole studio (a 16:9 set keeps its sign, desk and cameras
+ *  instead of losing both sides), medium is in between, close fills the frame tightly. Gaps get a soft blurred fill. */
+function frameBg(ctx: CanvasRenderingContext2D, img: Drawable, framing: string, W: number, H: number, zoom = 1) {
+  const [mw, mh] = dims(img); if (!mw || !mh) return;
+  const cs = Math.max(W / mw, H / mh), ct = Math.min(W / mw, H / mh);
+  const s = (framing === "wide" ? Math.min(ct, cs * 0.82) : framing === "close" ? cs * 1.18 : Math.max(Math.sqrt(ct * cs), Math.min(cs, ct * 1.9))) * zoom;
+  if (s < cs * 0.999) {
+    const sf = soft(img);
+    if (sf) { ctx.save(); ctx.imageSmoothingQuality = "high"; cover(ctx, sf as any, 0, 0, W, H, 1.1); ctx.restore(); } else { ctx.fillStyle = "#06090f"; ctx.fillRect(0, 0, W, H); }
+    ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(0, 0, W, H);
+  }
+  const iw = mw * s, ih = mh * s;
+  const c = H * 0.42 - ih / 2;
+  const y = ih >= H ? Math.min(0, Math.max(H - ih, c)) : Math.max(0, Math.min(H - ih, c));
+  ctx.drawImage(img, (W - iw) / 2, y, iw, ih);
+  if (s < cs * 0.999) { // soft edge where the studio meets the fill
+    ctx.save(); ctx.strokeStyle = "rgba(0,0,0,0.35)"; ctx.lineWidth = 6; ctx.strokeRect((W - iw) / 2, y, iw, ih); ctx.restore();
+  }
 }
 
 function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
@@ -195,6 +225,16 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const evid = useImages((data.evidence || []).map((e) => e.url));
   const dataRef = useRef(data);
   dataRef.current = data;
+  // hourly "የዓለምና የኢትዮጵያ ትኩስ ክስተቶች" feed -> Amharic headlines for the ticker crawl
+  const liveHeads = useRef<string[]>([]);
+  useEffect(() => {
+    let dead = false;
+    const load = () => fetch(`${API_BASE}/api/news-radar`).then((r) => (r.ok ? r.json() : null)).then((j) => {
+      if (!dead && j?.items) liveHeads.current = (j.items as any[]).map((x) => String(x.titleAm || "")).filter(Boolean);
+    }).catch(() => {});
+    load(); const id = setInterval(load, 60 * 60 * 1000);
+    return () => { dead = true; clearInterval(id); };
+  }, []);
   const imgs = useRef({ bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather });
   imgs.current = { bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather };
 
@@ -210,7 +250,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     return clock.current.running ? (performance.now() - clock.current.start) / 1000 : 0;
   };
 
-  function drawBackground(ctx: CanvasRenderingContext2D, t: number, d: ProjectData) {
+  function drawBackground(ctx: CanvasRenderingContext2D, t: number, d: ProjectData, framed = true, skipBroll = false) {
     const { bg, broll } = imgs.current;
     const v = video.current;
     const segIdx = d.segments.findIndex((s) => t >= s.start && t < s.end);
@@ -219,7 +259,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const zoomAt = (tt: number, span: number) => (kb ? 1 + 0.08 * Math.min(1, Math.max(0, tt / Math.max(span, 1))) : 1);
     const base = () => {
       if (v && d.bgVideoUrl && v.readyState >= 2) cover(ctx, v, 0, 0, W, H);
-      else if (bg) cover(ctx, bg, 0, 0, W, H, zoomAt(t, total));
+      else if (bg) { if (framed) frameBg(ctx, bg, d.style.framing || "medium", W, H, zoomAt(t, total)); else cover(ctx, bg, 0, 0, W, H, zoomAt(t, total)); }
       else {
         const c0 = d.bgColor || "#0f3d30";
         const g = ctx.createRadialGradient(W / 2, H * 0.38, 40, W / 2, H * 0.45, H * 0.8);
@@ -236,7 +276,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       }
     };
     base();
-    const img = segIdx >= 0 ? broll[segIdx] : null;
+    const img = segIdx >= 0 && !skipBroll ? broll[segIdx] : null;
     if (img && segIdx >= 0) {
       const s = d.segments[segIdx];
       const into = t - s.start;
@@ -272,7 +312,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip(); ctx.translate(W / 2, H / 2); ctx.rotate(a);
         ctx.drawImage(iv, sx, sy, sw, sh, -(sw * sc) / 2, -(sh * sc) / 2, sw * sc, sh * sc); ctx.restore();
       }
-      drawBroadcast(ctx, { W, H, t, d, ov: overlayOf(d), logo, weather: imgs.current.weather, accent, FONT });
+      drawBroadcast(ctx, { W, H, t, d, ov: overlayOf(d), logo, weather: imgs.current.weather, accent, FONT, liveHeads: liveHeads.current });
       return;
     }
     // audio level
@@ -303,8 +343,13 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const sp = d.studio === "panel" ? sg?.speaker || "A" : "A";
       const panel = d.studio === "panel";
       const hasEv = evList.length > 0;
-      const ph = panel ? (hasEv ? 620 : 650) : hasEv ? 800 : 860;
-      const cxA = panel ? (hasEv ? 158 : 196) : hasEv ? 478 : W / 2, cxB = hasEv ? 562 : 524;
+      // over-the-shoulder news screen: evidence photos, otherwise the B-roll for this part of the story
+      const brl = imgs.current.broll || [];
+      const brlAt = (i: number) => { for (let k = Math.max(0, i); k >= 0; k--) if (brl[k]) return brl[k]; return brl.find(Boolean) || null; };
+      const scrB = !hasEv && brl.some(Boolean) && d.studio !== "panel" ? brlAt(segIdx) : null;
+      const hasScr = hasEv || !!scrB;
+      const ph = panel ? (hasEv ? 620 : 650) : hasScr ? 800 : 860;
+      const cxA = panel ? (hasEv ? 158 : 196) : hasScr ? 478 : W / 2, cxB = hasEv ? 562 : 524;
       const playing = clock.current.running || (!!audio.current && !audio.current.paused);
       const layout: SceneLayout = { shot: { s: 1, fx: W / 2, fy: H * 0.4 }, slots: [] };
       // evidence photo on the studio wall monitor (rotates per segment)
@@ -312,15 +357,17 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         const ei = Math.max(0, segIdx) % evList.length;
         const r = panel ? { x: 188, y: 118, w: 344, h: 250 } : { x: 26, y: 214, w: 372, h: 290 };
         layout.monitor = { ...r, img: evList[ei].img, label: "ማስረጃ", page: evList.length > 1 ? `${ei + 1}/${evList.length}` : "" };
+      } else if (scrB) {
+        layout.monitor = { x: 26, y: 214, w: 372, h: 290, img: scrB as any, label: bi(d, "ዜና", "NEWS"), page: "" };
       }
       // speaking poses: with evidence they alternate pointing at the screen / explaining / neutral
       const poseFor = (speaking: boolean): Pose => {
         if (!speaking) return "base";
-        if (hasEv && segIdx >= 0) return segIdx % 3 === 1 || segIdx % 3 === 2 && segIdx % 2 === 0 ? "point" : segIdx % 3 === 2 ? "gest" : "base";
+        if (hasScr && segIdx >= 0) return segIdx % 3 === 1 || segIdx % 3 === 2 && segIdx % 2 === 0 ? "point" : segIdx % 3 === 2 ? "gest" : "base";
         return segIdx % 2 === 1 ? "gest" : "base";
       };
       // listeners glance at the monitor; A sits left of it (points right -> mirrored)
-      layout.slots.push({ cx: cxA, ph, asset: sA!, speaking: sp === "A", listening: panel && sp !== "A" && playing, pose: poseFor(sp === "A"), phase: 0, flip: hasEv && panel && poseFor(sp === "A") === "point", look: hasEv ? (panel ? 2.5 : -2.5) : 0 });
+      layout.slots.push({ cx: cxA, ph, asset: sA!, speaking: sp === "A", listening: panel && sp !== "A" && playing, pose: poseFor(sp === "A"), phase: 0, flip: hasEv && panel && poseFor(sp === "A") === "point", look: hasScr ? (panel ? 2.5 : -2.5) : 0 });
       if (panel && sB) layout.slots.push({ cx: cxB, ph, asset: sB, speaking: sp === "B", listening: sp !== "B" && playing, pose: poseFor(sp === "B"), phase: 1.7, look: hasEv ? -2.5 : 0 });
       const act = layout.slots.find((x) => x.speaking) || layout.slots[0];
       const headY = FRONT_Y + 18 - act.ph + (act.asset.meta.mouthC[1] - 60) * (act.ph / act.asset.meta.h);
@@ -343,8 +390,17 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       // opening hook: hold a slow wide establishing shot so the whole studio is on show
       const hk = hookSecsOf(d);
       if (hk && t < hk) shot = { s: 1 + 0.05 * Math.min(1, t / hk), fx: W / 2, fy: H * 0.4 };
+      // studio framing: wide pulls the camera back so the whole set (sign, desk emblem, cameras, lights) is in view
+      const fr = d.style.framing || "medium";
+      if (fr === "wide") shot = { s: shot.s * 0.8, fx: W / 2, fy: H * 0.4 };
+      else if (fr === "close") shot = { ...shot, s: shot.s * 1.2 };
+      if (shot.s < 1) {
+        const sf = imgs.current.bg ? soft(imgs.current.bg) : null;
+        if (sf) cover(ctx, sf as any, 0, 0, W, H, 1.1); else { ctx.fillStyle = "#06090f"; ctx.fillRect(0, 0, W, H); }
+        ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0, 0, W, H);
+      }
       ctx.save(); applyShot(ctx, W, H, shot, 0.55);
-      ctx.filter = "blur(1.5px)"; drawBackground(ctx, t, d); ctx.filter = "none";
+      ctx.filter = "blur(1.5px)"; drawBackground(ctx, t, d, false, !!scrB); ctx.filter = "none";
       ctx.restore();
       ctx.save(); applyShot(ctx, W, H, shot, 1);
       drawStudioPeople(ctx, W, t, voice, playing, layout, desk, LIGHTING[d.lighting || "studio"]?.color || null, accent, FONT);
@@ -448,18 +504,18 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     }
 
     // news chrome
-    let chromeRight = 0; // right edge of the NEWS / LIVE chips: the logo must not cover them
+    let chromeRight = 0; const st = safeTop(d); // right edge of the NEWS / LIVE chips: the logo must not cover them
     if (d.studio === "news") {
       const l1 = bi(d, "ዜና", "NEWS"), l2 = bi(d, "ቀጥታ ዘገባ", "LIVE");
       ctx.font = `700 30px ${FONT}`; const w1 = ctx.measureText(l1).width + 48;
-      ctx.fillStyle = "#b3261e"; roundRect(ctx, 36, 60, w1, 56, 8); ctx.fill();
-      ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(l1, 60, 89);
+      ctx.fillStyle = "#b3261e"; roundRect(ctx, 36, 60 + st, w1, 56, 8); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(l1, 60, 89 + st);
       ctx.font = `600 24px ${FONT}`; const w2 = ctx.measureText(l2).width + 40;
-      ctx.fillStyle = "rgba(0,0,0,0.55)"; roundRect(ctx, 36 + w1 + 10, 60, w2, 56, 8); ctx.fill();
-      ctx.fillStyle = "#fff"; ctx.fillText(l2, 36 + w1 + 30, 89);
+      ctx.fillStyle = "rgba(0,0,0,0.55)"; roundRect(ctx, 36 + w1 + 10, 60 + st, w2, 56, 8); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.fillText(l2, 36 + w1 + 30, 89 + st);
       chromeRight = 36 + w1 + 10 + w2;
       const cat = catOf(d.category);
-      if (cat && cat.id !== "news") { const cl = bi(d, cat.label, cat.en); ctx.font = `700 22px ${FONT}`; const cw = ctx.measureText(cl).width + 32; ctx.fillStyle = cat.color; roundRect(ctx, 36, 124, cw, 40, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(cl, 52, 145); }
+      if (cat && cat.id !== "news") { const cl = bi(d, cat.label, cat.en); ctx.font = `700 22px ${FONT}`; const cw = ctx.measureText(cl).width + 32; ctx.fillStyle = cat.color; roundRect(ctx, 36, 124 + st, cw, 40, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(cl, 52, 145 + st); }
     }
     if (d.studio === "news" && !ov.ticker) {
       const ty = H - 92 - stackGeom(d, ov, W, H).lift;
@@ -480,64 +536,72 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const pl = bi(d, "የውይይት መድረክ", "DISCUSSION");
       ctx.font = `700 28px ${FONT}`; const pw = ctx.measureText(pl).width + 36;
       chromeRight = 36 + pw;
-      ctx.fillStyle = accent; roundRect(ctx, 36, 60, pw, 56, 8); ctx.fill();
-      ctx.fillStyle = "#111"; ctx.textBaseline = "middle"; ctx.fillText(pl, 52, 89);
+      ctx.fillStyle = accent; roundRect(ctx, 36, 60 + st, pw, 56, 8); ctx.fill();
+      ctx.fillStyle = "#111"; ctx.textBaseline = "middle"; ctx.fillText(pl, 52, 89 + st);
     }
 
     // broadcast branding: TikTok Mizan logo (top-right), live clock, weather strip, scrolling breaking-news ticker
-    drawBroadcast(ctx, { W, H, t, d, ov, logo, weather: imgs.current.weather, accent, FONT, avoidLeft: chromeRight });
+    drawBroadcast(ctx, { W, H, t, d, ov, logo, weather: imgs.current.weather, accent, FONT, avoidLeft: chromeRight, liveHeads: liveHeads.current });
     drawIntro(ctx, { W, H, t, d, logo, accent, FONT });
 
-    // opening hook headline (default 10 s): big title card during the intro curtain, then a TV-style headline
-    // banner sitting above the ticker so the studio and presenter stay visible behind it
+    // opening hook headline (default 10 s): a broadcast lower-third (BREAKING NEWS tab + headline + photo) over the
+    // live studio — it is already on the very first frame, so the paused cover / thumbnail looks like a real newscast
     const hookDur = hookSecsOf(d);
     let hookH = 0;
     if (hookDur && t < hookDur) {
+      const g0 = stackGeom(d, ov, W, H);
       const hp = textPieces(d, d.script!.hook, d.i18n?.hook), two = hp.length > 1;
-      const introOn = introOf(d).on && t < INTRO_DUR;
-      // picture for the headline banner, like TV news: an evidence photo (unless it is already on the studio monitor) or the first B-roll image
+      // picture for the headline banner: an evidence photo (unless it is already on the studio screen) or the first B-roll image
       const brl = imgs.current.broll.filter(Boolean) as HTMLImageElement[];
       const evImgs = evList.map((e) => e.img).filter(Boolean) as HTMLImageElement[];
-      const pic = introOn ? null : (scene && evImgs.length ? brl[0] : evImgs[0] || brl[0]) || null;
-      const picW = pic ? 230 : 0, picGap = pic ? 18 : 0;
-      const maxW = W - 130 - picW - picGap;
+      const onScreen = scene && (evImgs.length > 0 || (d.studio !== "panel" && brl.length > 0));
+      const pic = onScreen ? null : evImgs[0] || brl[0] || null;
+      const x0 = 24, x1 = W - Math.max(24, g0.rightPad); // stay clear of TikTok's right-side buttons
+      const picW = pic ? 200 : 0, picGap = pic ? 16 : 0, padX = 22;
+      const maxW = x1 - x0 - padX * 2 - 8 - picW - picGap;
       // shrink the font until the WHOLE hook fits (never cut a sentence off)
       const fit = (txt: string, sizes: number[], maxL: number, weight: number) => {
         let ls: string[] = [], f = sizes[0];
         for (f of sizes) { ctx.font = `${weight} ${f}px ${FONT}`; ls = wrap(ctx, txt, maxW); if (ls.length <= maxL) break; }
         return { ls, f };
       };
-      const A = introOn ? fit(hp[0], [52, 48, 44, 40, 36, 32, 30], two ? 3 : 4, 800) : fit(hp[0], pic ? [38, 34, 31, 28, 26] : [42, 38, 34, 31, 28], pic ? 4 : 3, 800);
-      const B = two ? (introOn ? fit(hp[1], [34, 31, 28, 25, 22], 3, 700) : fit(hp[1], [28, 26, 24, 22, 20], pic ? 3 : 2, 600)) : { ls: [] as string[], f: 0 };
-      const lh = Math.round(A.f * 1.3), lh2 = Math.round(B.f * 1.35), pad = introOn ? 20 : 16;
-      const textH = A.ls.length * lh + B.ls.length * lh2;
-      const bh = Math.max(textH + pad * 2, pic ? 172 : 0);
-      const textTop = (bh - textH) / 2;
-      const geo = stackGeom(d, ov, W, H);
-      let hy: number, al = 1, dx = 0;
-      if (introOn) hy = scene ? Math.max(140, Math.min(FRONT_Y + 24, geo.top - 20 - bh)) : 150;
-      else {
-        const bottom = ov.ticker || ov.weather ? geo.top - 14 : H - (d.studio === "news" ? 120 : 90) - geo.lift;
-        hy = bottom - bh; hookH = bh + 14;
-        const t0 = introOf(d).on ? INTRO_DUR : 0;
-        const k = Math.min(1, Math.max(0, (t - t0) / 0.45));
-        dx = (1 - (1 - Math.pow(1 - k, 3))) * -W * 0.6;          // slides in from the left
-        al = Math.min(1, (hookDur - t) / 0.4);                    // fades out at the end
-      }
-      ctx.save(); ctx.globalAlpha = Math.max(0, al); ctx.translate(dx, 0);
-      ctx.fillStyle = accent; roundRect(ctx, 40, hy, W - 80, bh, introOn ? 18 : 12); ctx.fill();
-      if (!introOn) { ctx.fillStyle = "#b3261e"; ctx.fillRect(40, hy, 10, bh); }
+      const A = fit(hp[0], [40, 36, 33, 30, 27, 25], 3, 800);
+      const B = two ? fit(hp[1], [26, 24, 22, 20, 18], 2, 600) : { ls: [] as string[], f: 0 };
+      const lh = Math.round(A.f * 1.28), lh2 = Math.round(B.f * 1.32), pad = 16;
+      const textH = A.ls.length * lh + B.ls.length * lh2 + (B.ls.length ? 6 : 0);
+      const bh = Math.max(textH + pad * 2, pic ? 150 : 0);
+      const tabH = 36;
+      const bottom = ov.ticker || ov.weather ? g0.top - 12 : H - (d.studio === "news" ? 110 : 80) - g0.lift;
+      const hy = bottom - bh; hookH = bh + tabH + 12;
+      const tIn = introOf(d).on ? INTRO_DUR * 0.55 : 0;           // the tab wipes in after the network sting starts
+      const k = t <= 0.001 ? 1 : Math.min(1, Math.max(0, (t - tIn) / 0.5)), e = 1 - Math.pow(1 - k, 3);
+      const al = Math.max(0, Math.min(1, (hookDur - t) / 0.4));
+      ctx.save(); ctx.globalAlpha = al; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+      // red BREAKING NEWS tab
+      const label = bi(d, "ሰበር ዜና", "BREAKING NEWS");
+      ctx.font = `800 21px ${FONT}`; const lw = ctx.measureText(label).width + 52;
+      const tw = lw * e;
+      ctx.fillStyle = "#c4161c"; ctx.fillRect(x0, hy - tabH, tw, tabH);
+      ctx.beginPath(); ctx.moveTo(x0 + tw, hy - tabH); ctx.lineTo(x0 + tw + 14, hy - tabH); ctx.lineTo(x0 + tw, hy); ctx.closePath(); ctx.fill();
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, hy - tabH, tw, tabH); ctx.clip();
+      ctx.fillStyle = "#fff"; ctx.globalAlpha = al * (0.55 + 0.45 * Math.abs(Math.sin(t * 3))); ctx.beginPath(); ctx.arc(x0 + 18, hy - tabH / 2, 6, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = al;
+      ctx.fillText(label, x0 + 34, hy - tabH / 2 + 1); ctx.restore();
+      // headline panel (white, accent edge), wipes open left -> right
+      const pw = (x1 - x0) * e;
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, hy, pw, bh); ctx.clip();
+      ctx.shadowColor = "rgba(0,0,0,0.35)"; ctx.shadowBlur = 18; ctx.fillStyle = "#ffffff"; ctx.fillRect(x0, hy, x1 - x0, bh); ctx.shadowBlur = 0;
+      ctx.fillStyle = accent; ctx.fillRect(x0, hy, 8, bh);
+      ctx.fillStyle = "#0b0d12"; ctx.fillRect(x0, hy + bh - 4, x1 - x0, 4);
       if (pic) {
-        // framed photo on the left of the banner, slow push-in
-        const px = 58, py = hy + 10, ph = bh - 20;
-        ctx.save(); roundRect(ctx, px, py, picW, ph, 8); ctx.clip();
+        const px = x0 + padX, py = hy + 12, ph = bh - 24;
+        ctx.save(); roundRect(ctx, px, py, picW, ph, 6); ctx.clip();
         cover(ctx, pic, px, py, picW, ph, 1.04 + 0.06 * Math.min(1, t / hookDur)); ctx.restore();
-        ctx.save(); roundRect(ctx, px, py, picW, ph, 8); ctx.strokeStyle = "#111"; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
       }
-      const tx = pic ? 58 + picW + picGap + maxW / 2 : W / 2;
-      ctx.fillStyle = "#111"; ctx.textBaseline = "middle"; ctx.textAlign = "center";
-      ctx.font = `800 ${A.f}px ${FONT}`; A.ls.forEach((l, i) => ctx.fillText(l, tx, hy + textTop + lh / 2 + i * lh));
-      if (B.ls.length) { ctx.font = `${introOn ? 700 : 600} ${B.f}px "Inter", ${FONT}`; ctx.globalAlpha = Math.max(0, al) * 0.85; B.ls.forEach((l, i) => ctx.fillText(l, tx, hy + textTop + A.ls.length * lh + lh2 / 2 + i * lh2)); }
+      const tx = x0 + padX + 8 + picW + picGap, ty0 = hy + (bh - textH) / 2;
+      ctx.fillStyle = "#0b0d12"; ctx.font = `800 ${A.f}px ${FONT}`;
+      A.ls.forEach((l, i) => ctx.fillText(l, tx, ty0 + lh / 2 + i * lh));
+      if (B.ls.length) { ctx.fillStyle = "#3d4450"; ctx.font = `600 ${B.f}px "Inter", ${FONT}`; B.ls.forEach((l, i) => ctx.fillText(l, tx, ty0 + A.ls.length * lh + 6 + lh2 / 2 + i * lh2)); }
+      ctx.restore();
       ctx.restore(); ctx.textAlign = "left";
     }
 
@@ -575,8 +639,10 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       ctx.font = `700 ${fs}px ${FONT}`;
       // show at most 2 lines at a time (paged through the segment) so the studio and presenter stay visible
       const segI = d.segments.indexOf(seg);
+      // TikTok safe zone: keep captions clear of the right-side action buttons
+      const geoS = stackGeom(d, ov, W, H), sx0 = 36, sx1 = W - Math.max(36, geoS.rightPad), scx = (sx0 + sx1) / 2, avail = sx1 - sx0 - 28;
       const pieces = textPieces(d, seg.text, i18nOk(d) && segI >= 0 ? d.i18n!.segments[segI] : undefined);
-      const allLines = wrap(ctx, pieces[0], W - 100);
+      const allLines = wrap(ctx, pieces[0], avail);
       const pages = Math.max(1, Math.ceil(allLines.length / 2));
       const pg = Math.min(pages - 1, Math.floor((into / span) * pages));
       const lines = allLines.slice(pg * 2, pg * 2 + 2);
@@ -586,7 +652,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       let exLines: string[] = [];
       if (pieces[1]) {
         ctx.font = `600 ${fs2}px "Inter", ${FONT}`;
-        const all2 = wrap(ctx, pieces[1], W - 100), pages2 = Math.max(1, Math.ceil(all2.length / 2));
+        const all2 = wrap(ctx, pieces[1], avail), pages2 = Math.max(1, Math.ceil(all2.length / 2));
         const pg2 = Math.min(pages2 - 1, Math.floor((into / span) * pages2));
         exLines = all2.slice(pg2 * 2, pg2 * 2 + (lines.length > 1 ? 1 : 2)).slice(0, lines.length > 1 ? 1 : 2);
         ctx.font = `700 ${fs}px ${FONT}`;
@@ -600,7 +666,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         // broadcast caption box so the text stays readable over busy backdrops (e.g. the logo/slogan painted on the studio wall)
         let mw = 0; lines.forEach((l) => (mw = Math.max(mw, ctx.measureText(l).width)));
         if (exLines.length) { ctx.font = `600 ${fs2}px "Inter", ${FONT}`; exLines.forEach((l) => (mw = Math.max(mw, ctx.measureText(l).width))); ctx.font = `700 ${fs}px ${FONT}`; }
-        const bw = Math.min(W - 40, mw + 60), bx = W / 2 - bw / 2, by = baseY - lh / 2 - 12, bh = lines.length * lh + exH + 24;
+        const bw = Math.min(sx1 - sx0, mw + 50), bx = scx - bw / 2, by = baseY - lh / 2 - 12, bh = lines.length * lh + exH + 24;
         ctx.save(); ctx.fillStyle = scene ? "rgba(8,12,20,0.62)" : "rgba(8,12,20,0.72)"; roundRect(ctx, bx, by, bw, bh, 14); ctx.fill();
         ctx.fillStyle = accent; ctx.fillRect(bx, by + 10, 6, bh - 20); ctx.restore();
       }
@@ -613,7 +679,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         const y = baseY + i * lh;
         const words = l.split(/\s+/);
         const full = ctx.measureText(l).width;
-        let x = W / 2 - full / 2;
+        let x = scx - full / 2;
         ctx.textAlign = "left";
         words.forEach((w, j) => {
           const piece = j < words.length - 1 ? w + " " : w;
@@ -627,7 +693,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       });
       if (exLines.length) {
         ctx.font = `600 ${fs2}px "Inter", ${FONT}`; ctx.textAlign = "center"; ctx.lineWidth = Math.max(4, fs2 / 6); ctx.strokeStyle = "rgba(0,0,0,0.9)";
-        exLines.forEach((l, i) => { const y2 = baseY + lines.length * lh - lh / 2 + 8 + lh2 / 2 + i * lh2; ctx.strokeText(l, W / 2, y2); ctx.fillStyle = "#e8eefc"; ctx.fillText(l, W / 2, y2); });
+        exLines.forEach((l, i) => { const y2 = baseY + lines.length * lh - lh / 2 + 8 + lh2 / 2 + i * lh2; ctx.strokeText(l, scx, y2); ctx.fillStyle = "#e8eefc"; ctx.fillText(l, scx, y2); });
       }
       ctx.textAlign = "left";
     }

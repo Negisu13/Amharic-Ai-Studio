@@ -1,6 +1,6 @@
 // Broadcast overlay for TikTok Mizan: brand logo (top-right), live clock + Ethiopian date,
 // weather strip for major Ethiopian cities, and a red/yellow scrolling breaking-news ticker.
-import { type ProjectData, bi, langShow, introOf, INTRO_DUR, realOther } from "@/lib/studio";
+import { type ProjectData, bi, langShow, introOf, INTRO_DUR, realOther, hookSecsOf } from "@/lib/studio";
 
 export type Weather = { cities: { name: string; temp: number; text: string }[]; observed_at: string };
 type Ov = { logo: boolean; brandText: string; clock: boolean; weather: boolean; ticker: boolean };
@@ -52,6 +52,8 @@ function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
 
 /** Lift of the bottom stack so TikTok's caption / action buttons never cover it. */
 export const SAFE_LIFT = 214;
+/** Top margin that keeps badges and the logo below TikTok's top bar (Following / For You, search). */
+export const safeTop = (d: { safeArea?: boolean }) => ((d.safeArea ?? true) ? 40 : 0);
 export function stackGeom(d: ProjectData, ov: { ticker: boolean; weather: boolean }, W: number, H: number) {
   const safe = d.safeArea ?? true, lift = safe ? SAFE_LIFT : 0, tickH = 84, tabH = 34;
   const ty = H - 34 - lift - tickH;
@@ -59,6 +61,25 @@ export function stackGeom(d: ProjectData, ov: { ticker: boolean; weather: boolea
   const top = ov.weather ? wy : ov.ticker ? ty - tabH : H - 34 - lift;
   return { lift, tickH, tabH, ty, wy, top, rightPad: safe ? 104 : 0 };
 }
+const ETH_C = /[\u1200-\u139f\u2d80-\u2ddf\uab00-\uab2f]/g;
+const ethOf = (x: string) => { const l = x.replace(/[\s\d!-\/:-@[-`{-~\u1360-\u1368\u00ab\u00bb\u2013-\u201d\u2026]/g, ""); return l.length ? (l.match(ETH_C) || []).length / l.length : 0; };
+/** Bold Amharic headlines for the crawl: the project's own extra headlines plus the hourly
+ *  "የዓለምና የኢትዮጵያ ትኩስ ክስተቶች" feed. English lines, English sub-headlines in brackets and source tags are dropped. */
+export function crawlHeads(d: ProjectData, live: string[] = []): string[] {
+  const active = (d.script?.title || d.topic || "").trim();
+  const seen = new Set<string>([active]);
+  const out: string[] = [];
+  for (const raw of [...(d.tickerItems || []), ...live]) {
+    let h = String(raw || "").replace(/\s*[([][^)\]]*[A-Za-z][^)\]]*[)\]]\s*/g, " ")   // "(English …)" / "[BBC]"
+      .replace(/\s+[-–—|]\s+[A-Za-z][^\u1200-\u139f]*$/, "")                        // " — English sub-headline"
+      .replace(/\s+/g, " ").trim();
+    if (!h || ethOf(h) < 0.6 || seen.has(h)) continue;
+    seen.add(h); out.push(h);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
 /** Headline slides: one slide = 1 line (single language) or 2 lines (main + translation). */
 export function tickerSlides(d: ProjectData): string[][] {
   const am = [d.script?.title || d.topic || "", ...(d.tickerItems || [])].map((x) => x.trim());
@@ -99,11 +120,12 @@ function fitWrap(ctx: CanvasRenderingContext2D, text: string, maxW: number, size
   return { lines: ls, fs };
 }
 
-export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: number; t: number; d: ProjectData; ov: Ov; logo: HTMLImageElement | null; weather: Weather | null; accent: string; FONT: string; avoidLeft?: number }) {
+export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: number; t: number; d: ProjectData; ov: Ov; logo: HTMLImageElement | null; weather: Weather | null; accent: string; FONT: string; avoidLeft?: number; liveHeads?: string[] }) {
   const { W, H, t, d, ov, logo, weather, accent, FONT } = o;
   ctx.save(); ctx.textBaseline = "middle"; ctx.textAlign = "left";
   // ---- brand logo, top-right (uploaded logo, or the TikTok Mizan wordmark)
-  let logoBottom = 60;
+  const st = safeTop(d);
+  let logoBottom = 60 + st;
   if (ov.logo) {
     let sc = Math.max(0.3, Math.min(2.6, d.logoScale ?? 1.6));
     const xR = W - 24;
@@ -118,10 +140,10 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
       ctx.font = `700 15px "Inter", ${FONT}`; const tw = parts.length > 1 ? ctx.measureText(parts.slice(0, -1).join(" ").toUpperCase()).width : 0;
       base = Math.max(mw, tw) + 34;
     }
-    let yT = 52;
+    let yT = 52 + st;
     if (base * sc > room) {
       if (room / base >= 0.75) sc = room / base; // shrink a little so it sits beside the chips
-      else yT = 130;                              // no room on the top row: keep the size, move below the chips
+      else yT = 130 + st;                            // no room on the top row: keep the size, move below the chips
     }
     if (logo && logo.width) {
       const lw = Math.min(150 * sc, (logo.width / logo.height) * 74 * sc), lh = (logo.height / logo.width) * lw;
@@ -195,7 +217,8 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     ctx.fillStyle = accent; ctx.fillRect(0, ty, W, tickH);
     ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.fillRect(0, ty + tickH - 3, W, 3);
     // red label tab with pulsing live dot, sitting on the bar
-    const label = tickerLabelOf(d), tabY = ty - tabH;
+    // while the opening BREAKING NEWS lower-third is up, the crawl is labelled "latest" so the tag is not shown twice
+    const label = t < hookSecsOf(d) && !d.tickerLabel ? bi(d, "ትኩስ ዜናዎች", "LATEST") : tickerLabelOf(d), tabY = ty - tabH;
     ctx.font = `800 21px ${FONT}`;
     const lw = Math.ceil(ctx.measureText(label).width) + 56;
     ctx.fillStyle = "#c4161c"; ctx.fillRect(0, tabY, lw, tabH);
@@ -211,6 +234,28 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
       ctx.fillStyle = "#fff"; ctx.font = `800 21px "Inter", ${FONT}`; ctx.fillText(`${hh}${blink}${mi}`, cx + 12, tabY + tabH / 2 + 1);
       ctx.font = `600 12px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillText(clockSub(d), cx + 22 + tw, tabY + tabH / 2 + 1);
     }
+    // live headlines: one continuous right-to-left crawl of bold Amharic headlines for the whole video,
+    // clipped before TikTok's right-side buttons
+    const heads = crawlHeads(d, o.liveHeads);
+    if (heads.length) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(10, ty, right - 10, tickH - 3); ctx.clip();
+      ctx.font = `800 28px ${FONT}`; ctx.fillStyle = "#111"; ctx.textBaseline = "middle";
+      const sep = "   ◆   ", sepW = ctx.measureText(sep).width;
+      const widths = heads.map((h) => ctx.measureText(h).width), loop = widths.reduce((a, b) => a + b + sepW, 0);
+      const speed = 95, off = (t * speed) % loop;
+      let x = 22 - off; const y = ty + (tickH - 3) / 2 + 1;
+      // draw enough copies to cover the bar
+      for (let rep = 0; x < right && rep < 40; rep++) {
+        for (let k = 0; k < heads.length && x < right; k++) {
+          if (x + widths[k] > 10) ctx.fillText(heads[k], x, y);
+          x += widths[k];
+          if (x + sepW > 10) { ctx.fillStyle = "#b3261e"; ctx.fillText(sep, x, y); ctx.fillStyle = "#111"; }
+          x += sepW;
+        }
+      }
+      ctx.restore();
+    } else {
     // headlines: one at a time, shown in full (wrapped / shrunk to fit), crossfading
     const slides = tickerSlides(d);
     if (!slides.length) slides.push(["TikTok Mizan"]);
@@ -231,6 +276,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     ctx.restore();
     // progress dots for the headline carousel
     if (slides.length > 1) { for (let k = 0; k < slides.length && k < 8; k++) { ctx.fillStyle = k === i ? "#111" : "rgba(0,0,0,0.28)"; ctx.beginPath(); ctx.arc(right - 14 - (Math.min(slides.length, 8) - 1 - k) * 12, ty + tickH - 12, 3.5, 0, Math.PI * 2); ctx.fill(); } }
+    }
   }
   ctx.restore();
 }
@@ -268,43 +314,44 @@ const easeOut = (x: number) => 1 - Math.pow(1 - clamp01(x), 3);
 const easeIO = (x: number) => { x = clamp01(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
 const easeBack = (x: number) => { x = clamp01(x); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
 
-/** Studio opening animation (INTRO_DUR seconds): brand reveal on dark curtains that part to uncover the studio. */
+/** Studio opening sting (INTRO_DUR seconds), like a network ident on CNN / BBC / Al Jazeera: the live studio stays
+ *  visible the whole time; a glass band with the channel mark sweeps across mid-frame and folds away.
+ *  Frame 0 is left clean, so the paused cover / exported thumbnail shows the real studio with its lower-third. */
 export function drawIntro(ctx: CanvasRenderingContext2D, o: { W: number; H: number; t: number; d: ProjectData; logo: HTMLImageElement | null; accent: string; FONT: string }) {
   const { W, H, t, d, logo, accent, FONT } = o;
   const iv = introOf(d);
-  if (!iv.on || t < 0 || t >= INTRO_DUR) return;
-  const wipeStart = 1.45, wp = easeIO((t - wipeStart) / (INTRO_DUR - wipeStart)), half = H / 2;
-  const curtain = () => {
-    const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#05121b"); g.addColorStop(1, "#0b2c23");
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-    // slowly turning light rays
-    ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(t * 0.35); ctx.globalAlpha = 0.07; ctx.fillStyle = "#ffffff";
-    for (let i = 0; i < 6; i++) { ctx.rotate(Math.PI / 3); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-90, -H); ctx.lineTo(90, -H); ctx.closePath(); ctx.fill(); }
-    ctx.restore();
-    // brand bars sliding in (cyan / magenta / accent)
-    const bars = ["#25F4EE", "#FE2C55", accent];
-    bars.forEach((c, k) => { const p = easeOut((t - 0.05 - k * 0.09) / 0.55), bw = W * 0.62 * p; ctx.fillStyle = c; ctx.fillRect(W / 2 - bw / 2, H / 2 + 118 + k * 14, bw, 8); });
-    // wordmark / uploaded logo pops in
-    const pop = 0.55 + 0.45 * easeBack((t - 0.1) / 0.6), al = clamp01((t - 0.1) / 0.3);
-    ctx.save(); ctx.translate(W / 2, H / 2 - 20); ctx.scale(pop, pop); ctx.globalAlpha = al; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    if (logo && logo.width) {
-      const lw = Math.min(460, (logo.width / logo.height) * 220), lh = (logo.height / logo.width) * lw;
-      ctx.drawImage(logo, -lw / 2, -lh / 2, lw, lh);
-    } else {
-      const parts = iv.text.trim().split(/\s+/), top = parts.length > 1 ? parts.slice(0, -1).join(" ") : "", main = parts[parts.length - 1].toUpperCase();
-      ctx.shadowColor = accent; ctx.shadowBlur = 28;
-      if (top) { ctx.fillStyle = "rgba(255,255,255,0.88)"; ctx.font = `800 40px "Inter", ${FONT}`; ctx.fillText(top.toUpperCase(), 0, -78); }
-      let fs = 132; ctx.font = `900 ${fs}px "Inter", ${FONT}`;
-      while (fs > 56 && ctx.measureText(main).width > W - 90) { fs -= 6; ctx.font = `900 ${fs}px "Inter", ${FONT}`; }
-      ctx.fillStyle = "#ffffff"; ctx.fillText(main, 0, top ? 8 : 0);
-    }
-    ctx.restore();
-    // subtitle line
-    if (iv.sub) { ctx.save(); ctx.globalAlpha = clamp01((t - 0.55) / 0.35); ctx.fillStyle = accent; ctx.font = `700 38px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(iv.sub, W / 2, H / 2 + 80); ctx.restore(); }
-    // light sweep across the title
-    const sw = (t - 0.7) / 0.7;
-    if (sw > 0 && sw < 1) { const x = -200 + sw * (W + 400), gg = ctx.createLinearGradient(x - 80, 0, x + 80, 0); gg.addColorStop(0, "rgba(255,255,255,0)"); gg.addColorStop(0.5, "rgba(255,255,255,0.22)"); gg.addColorStop(1, "rgba(255,255,255,0)"); ctx.fillStyle = gg; ctx.fillRect(0, H / 2 - 150, W, 300); }
-  };
-  ctx.save(); ctx.translate(0, -wp * half); ctx.beginPath(); ctx.rect(0, 0, W, half); ctx.clip(); curtain(); ctx.restore();
-  ctx.save(); ctx.translate(0, wp * half); ctx.beginPath(); ctx.rect(0, half, W, half); ctx.clip(); curtain(); ctx.restore();
+  if (!iv.on || t <= 0.04 || t >= INTRO_DUR) return;
+  const open = easeOut((t - 0.04) / 0.35), close = easeIO((t - (INTRO_DUR - 0.45)) / 0.45);
+  const bandH = 300 * open * (1 - close), cy = H * 0.36;
+  if (bandH < 2) return;
+  ctx.save();
+  // glass band
+  ctx.beginPath(); ctx.rect(0, cy - bandH / 2, W, bandH); ctx.clip();
+  const g = ctx.createLinearGradient(0, cy - 150, 0, cy + 150); g.addColorStop(0, "rgba(4,14,24,0.88)"); g.addColorStop(0.5, "rgba(8,30,28,0.92)"); g.addColorStop(1, "rgba(4,14,24,0.88)");
+  ctx.fillStyle = g; ctx.fillRect(0, cy - 150, W, 300);
+  // brand rules top / bottom (cyan / magenta / accent)
+  ["#25F4EE", "#FE2C55", accent].forEach((c, k) => {
+    const p = easeOut((t - 0.12 - k * 0.08) / 0.5), bw = W * p;
+    ctx.fillStyle = c; ctx.fillRect(k % 2 ? W - bw : 0, cy - 150 + k * 5, bw, 4); ctx.fillRect(k % 2 ? 0 : W - bw, cy + 146 - k * 5, bw, 4);
+  });
+  // channel mark
+  const pop = 0.7 + 0.3 * easeBack((t - 0.2) / 0.55), al = clamp01((t - 0.2) / 0.3);
+  ctx.save(); ctx.translate(W / 2, cy - 14); ctx.scale(pop, pop); ctx.globalAlpha = al; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  if (logo && logo.width) {
+    const lh = 170, lw = Math.min(W - 120, (logo.width / logo.height) * lh), lh2 = (logo.height / logo.width) * lw;
+    ctx.drawImage(logo, -lw / 2, -lh2 / 2, lw, lh2);
+  } else {
+    const parts = iv.text.trim().split(/\s+/), top = parts.length > 1 ? parts.slice(0, -1).join(" ") : "", main = parts[parts.length - 1].toUpperCase();
+    ctx.shadowColor = accent; ctx.shadowBlur = 22;
+    if (top) { ctx.fillStyle = "rgba(255,255,255,0.9)"; ctx.font = `800 34px "Inter", ${FONT}`; ctx.fillText(top.toUpperCase(), 0, -62); }
+    let fs = 110; ctx.font = `900 ${fs}px "Inter", ${FONT}`;
+    while (fs > 50 && ctx.measureText(main).width > W - 100) { fs -= 6; ctx.font = `900 ${fs}px "Inter", ${FONT}`; }
+    ctx.fillStyle = "#ffffff"; ctx.fillText(main, 0, top ? 6 : 0);
+  }
+  ctx.restore();
+  if (iv.sub) { ctx.globalAlpha = clamp01((t - 0.5) / 0.3); ctx.fillStyle = accent; ctx.font = `700 32px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(iv.sub, W / 2, cy + 104); ctx.globalAlpha = 1; }
+  // light sweep
+  const sw = (t - 0.6) / 0.8;
+  if (sw > 0 && sw < 1) { const x = -200 + sw * (W + 400), gg = ctx.createLinearGradient(x - 90, 0, x + 90, 0); gg.addColorStop(0, "rgba(255,255,255,0)"); gg.addColorStop(0.5, "rgba(255,255,255,0.2)"); gg.addColorStop(1, "rgba(255,255,255,0)"); ctx.fillStyle = gg; ctx.fillRect(0, cy - 150, W, 300); }
+  ctx.restore();
 }

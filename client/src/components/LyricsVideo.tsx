@@ -229,6 +229,8 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
         const ext = x.mime.includes("mp4") ? "mp4" : "webm"; const blob = new Blob(x.chunks, { type: x.mime });
         const r = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1`, { method: "POST", headers: { "Content-Type": blob.type, ...authHeaders() }, body: blob });
         if (!r.ok) throw new Error((await r.text()).slice(0, 200)); const j = await r.json(); setFile(j.name); setPost(true);
+        // finished: hand the video with its title, producer credit, caption and hashtags to the "ready to post?" prompt
+        onExported({ name: j.name, title, caption: fullCaption(), hashtags: tagList() }); onOpenChange(false);
       } catch (e: any) { toast({ title: "ቪዲዮው አልወጣም", description: String(e?.message || e).slice(0, 200), variant: "destructive" }); }
       finally { setBusy(false); }
     };
@@ -269,7 +271,11 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
     i.click();
   };
   const tagList = () => { const t = tags.split(/[\s,]+/).map((x) => x.replace(/^#*/, "")).filter(Boolean); if (!t.some((x) => /^ai/i.test(x))) t.push("AIgenerated"); return t.map((x) => `#${x}`); };
-  const fullCaption = () => `${caption.trim() || title}\n\n🤖 በ AI የተሰራ / AI-generated`;
+  const fullCaption = () => {
+    const base = caption.trim() || title;
+    const credit = producer.trim() && !base.includes(producer.trim()) ? `\nፕሮዲውሰር / Producer: ${producer.trim()}` : "";
+    return `${base}${credit}\n\n🤖 በ AI የተሰራ / AI-generated`;
+  };
   const send = async (platforms: string[]) => {
     setSending(platforms.length > 1 ? "all" : platforms[0]);
     try {
