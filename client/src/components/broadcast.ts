@@ -292,3 +292,80 @@ export function drawIntro(ctx: CanvasRenderingContext2D, o: { W: number; H: numb
   ctx.save(); ctx.translate(0, -wp * half); ctx.beginPath(); ctx.rect(0, 0, W, half); ctx.clip(); curtain(); ctx.restore();
   ctx.save(); ctx.translate(0, wp * half); ctx.beginPath(); ctx.rect(0, half, W, half); ctx.clip(); curtain(); ctx.restore();
 }
+
+/** Break up a headline into at most `n` lines that fit `maxW` (canvas font must be set by the caller). */
+function fitLines(ctx: CanvasRenderingContext2D, text: string, maxW: number, n: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean), out: string[] = []; let cur = "";
+  for (const w of words) {
+    const tryLine = cur ? cur + " " + w : w;
+    if (ctx.measureText(tryLine).width > maxW && cur) { out.push(cur); cur = w; } else cur = tryLine;
+  }
+  if (cur) out.push(cur);
+  if (out.length > n) { const keep = out.slice(0, n); keep[n - 1] = keep[n - 1].replace(/\s*\S*$/, "") + "…"; return keep; }
+  return out;
+}
+
+/**
+ * Multi-story bulletin graphics, TV-newsroom style:
+ *  - a full-screen branded wipe ("NEXT STORY 2/4" + headline) when a new story starts (hides the camera / photo switch),
+ *  - a headline strip (chyron) with the story number that slides in under the wipe and stays a few seconds.
+ * `tt` = seconds since the story's first line started.
+ */
+export function drawStoryChrome(ctx: CanvasRenderingContext2D, o: { W: number; H: number; tt: number; n: number; total: number; title: string; logo: HTMLImageElement | null; accent: string; FONT: string; d: ProjectData; stripY: number }) {
+  const { W, H, tt, n, total, title, logo, accent, FONT, d, stripY } = o;
+  if (tt < 0 || !title) return;
+  const WIPE = 1.15;
+  const am = langShow(d).am || !langShow(d).en;
+  // ---- full-screen wipe: sweeps in (0..0.3), holds with the headline (0.3..0.72), sweeps out (0.72..1.15)
+  if (tt < WIPE) {
+    const inP = easeOut(tt / 0.3), outP = easeIO((tt - 0.72) / (WIPE - 0.72));
+    const x0 = tt < 0.72 ? 0 : W * outP, x1 = tt < 0.3 ? W * inP : W;
+    if (x1 > x0) {
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, 0, x1 - x0, H); ctx.clip();
+      const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#05121b"); g.addColorStop(1, "#0b2c23");
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      // diagonal light bands
+      ctx.globalAlpha = 0.08; ctx.fillStyle = "#fff";
+      for (let i = -2; i < 6; i++) { ctx.beginPath(); ctx.moveTo(i * 200 + tt * 160, 0); ctx.lineTo(i * 200 + 90 + tt * 160, 0); ctx.lineTo(i * 200 - 260 + tt * 160, H); ctx.lineTo(i * 200 - 350 + tt * 160, H); ctx.closePath(); ctx.fill(); }
+      ctx.globalAlpha = 1;
+      // leading edge bars (cyan / magenta / accent)
+      if (tt < 0.72) [["#25F4EE", 0], ["#FE2C55", 14], [accent, 28]].forEach(([c, off]) => { ctx.fillStyle = c as string; ctx.fillRect(x1 - 10 - (off as number), 0, 10, H); });
+      else [["#25F4EE", 0], ["#FE2C55", 14], [accent, 28]].forEach(([c, off]) => { ctx.fillStyle = c as string; ctx.fillRect(x0 + (off as number), 0, 10, H); });
+      // content (fades in as the wipe closes)
+      const a = clamp01((tt - 0.18) / 0.15) * (1 - clamp01((tt - 0.62) / 0.1));
+      ctx.globalAlpha = a; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const cy = H * 0.4;
+      if (logo && logo.width) { const r = 62; ctx.save(); ctx.beginPath(); ctx.arc(W / 2, cy - 250, r, 0, Math.PI * 2); ctx.clip(); const s = Math.max((2 * r) / logo.width, (2 * r) / logo.height); ctx.drawImage(logo, W / 2 - (logo.width * s) / 2, cy - 250 - (logo.height * s) / 2, logo.width * s, logo.height * s); ctx.restore(); ctx.strokeStyle = accent; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(W / 2, cy - 250, r + 3, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.fillStyle = accent; ctx.font = `800 34px "Inter", ${FONT}`;
+      const lab = (am ? "ቀጣይ ዜና" : "NEXT STORY") + `  ${n}/${total}`; const lw = ctx.measureText(lab).width + 56;
+      roundRectPath(ctx, W / 2 - lw / 2, cy - 150, lw, 58, 29); ctx.fill();
+      ctx.fillStyle = "#111"; ctx.fillText(lab, W / 2, cy - 120);
+      ctx.fillStyle = "#fff"; ctx.font = `800 58px ${FONT}`;
+      const ls = fitLines(ctx, title, W - 120, 4);
+      ls.forEach((l, i) => ctx.fillText(l, W / 2, cy - 20 + i * 76));
+      ctx.fillStyle = accent; ctx.fillRect(W / 2 - 70, cy - 20 + ls.length * 76 + 8, 140, 6);
+      ctx.restore();
+    }
+  }
+  // ---- headline strip (chyron): number tab + headline, slides in after the wipe, leaves after ~5 s
+  const t0 = 0.85, t1 = 5.6;
+  if (tt >= t0 && tt < t1) {
+    const inP = easeOut((tt - t0) / 0.4), outP = clamp01((tt - (t1 - 0.4)) / 0.4);
+    const x = -W * (1 - inP) - W * outP, h = 64, tabW = 78, left = 36;
+    ctx.save(); ctx.textBaseline = "middle"; ctx.textAlign = "left";
+    ctx.font = `800 31px ${FONT}`;
+    const ls = fitLines(ctx, title, W - 72 - tabW - 36, 1), txt = ls[0] || title;
+    const tw = Math.min(W - 72 - tabW, ctx.measureText(txt).width + 44);
+    ctx.shadowColor = "rgba(0,0,0,0.45)"; ctx.shadowBlur = 14;
+    ctx.fillStyle = accent; ctx.fillRect(left + x, stripY, tabW, h);
+    ctx.fillStyle = "rgba(8,16,26,0.92)"; ctx.fillRect(left + x + tabW, stripY, tw, h);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "#111"; ctx.font = `900 34px "Inter", ${FONT}`; ctx.textAlign = "center"; ctx.fillText(`${n}/${total}`, left + x + tabW / 2, stripY + h / 2 + 1);
+    ctx.fillStyle = "#fff"; ctx.font = `800 31px ${FONT}`; ctx.textAlign = "left"; ctx.fillText(txt, left + x + tabW + 22, stripY + h / 2 + 1);
+    ctx.fillStyle = "#FE2C55"; ctx.fillRect(left + x + tabW, stripY + h - 4, tw, 4);
+    ctx.restore();
+  }
+}
+function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}

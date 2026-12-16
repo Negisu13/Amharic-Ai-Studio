@@ -12,6 +12,7 @@ import {
 import { LIGHTING } from "@/components/studioScene";
 import { Preview, type PreviewHandle, renderThumbnail } from "@/components/Preview";
 import { ToolsSheet, type ToolsTab } from "@/components/ToolsSheet";
+import { BulletinPanel } from "@/components/BulletinPanel";
 import { CategoryTabs, NewsRadar, EvidencePanel, BroadcastPanel, checkCategory, type Guard, type RadarItem } from "@/components/MizanPanels";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -228,6 +229,19 @@ export default function Home() {
     setStatus("draft");
     return s;
   });
+  const genBulletin = (d = data) => run("script", async () => {
+    const b = d.bulletin;
+    if (!b) throw new Error("ቡለቲን አልበራም");
+    const keep = b.stories.filter((x) => x.title.trim());
+    const stories = keep.map((x) => ({ title: x.title.trim(), note: x.note, evidence: x.evidence.map((e) => ({ desc: e.desc, note: e.note })) }));
+    const each = b.secondsEach ?? 20;
+    const r0 = await postJSON<Script>("/api/bulletin", { stories, brand: d.brand, secondsEach: each, language: d.language || "am", category: d.category || "", studio: d.studio });
+    const s = normalizeSpeakers(r0, d.studio);
+    const segs = buildSegments(s, 0);
+    setData((x) => ({ ...x, topic: s.title, bulletin: { ...b, stories: keep }, seconds: Math.min(360, Math.max(30, each * keep.length + 10)), script: s, segments: segs, tickerItems: (s.stories || []).map((y) => y.title), audioUrl: "", duration: 0, ownVoice: false, prediction: null, ...invalidateApproval(x) }));
+    setStatus("draft");
+    return s;
+  });
   const genVoice = (d = data, s = d.script) => run("tts", async () => {
     if (!s) throw new Error("መጀመሪያ ስክሪፕት ፍጠር");
     if (d.studio === "panel") {
@@ -238,7 +252,7 @@ export default function Home() {
       setData((x) => ({ ...x, script: sp, audioUrl: r.url, duration: dur, ownVoice: false, segments: r.timings ? segmentsFromTimings(sp, r.timings) : buildSegments(sp, dur), ...invalidateApproval(x) }));
       return r.url;
     }
-    if (d.seconds > 60 || scriptText(s).length > 2400) {
+    if (d.seconds > 60 || d.bulletin || scriptText(s).length > 2400) {
       const parts = scriptParts(s);
       const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] }>("/api/tts-long", { lines: parts.map((p) => p.text), voice: d.voice });
       const dur = Number(r.duration) || 0;
@@ -938,7 +952,8 @@ export default function Home() {
             <p className="text-xs text-muted-foreground">አቅራቢዎቹ ዳራቸው ተቆርጦ ከጠረጴዛው ጀርባ ይቀመጣሉ፤ ሲናገሩ ከንፈራቸው በድምጹ ይንቀሳቀሳል፣ ዓይናቸውን ያርገበግባሉ፣ ራሳቸውን ያንቀሳቅሳሉ፣ በእጅ ያብራራሉ፤ የሚያዳምጠው ራሱን ይነቀንቃል።</p>
           </div>
         )}
-        {(data.presenterMode === "real" || ((data.presenterMode || "auto") === "auto" && data.studio !== "solo")) && !data.presenterUrl && (
+        {data.studio !== "solo" && <BulletinPanel data={data} up={up} uploadFile={uploadFile} busy={busy === "script"} onGenerate={() => { setStep(2); genBulletin(); }} />}
+        {(data.presenterMode === "real" || ((data.presenterMode || "auto") === "auto" && data.studio !== "solo")) && !data.presenterUrl && !data.bulletin && (
           <EvidencePanel data={data} up={up} uploadFile={uploadFile} busy={!!busy} onRewrite={() => { setStep(2); genScript(); }} />
         )}
         <BroadcastPanel data={data} up={up} onLogo={uploadLogo} onTranslate={translateAll} translating={busy === "translate"} radarHeads={() => radarItems().filter((x) => x.titleAm).map((x) => x.titleAm)} />

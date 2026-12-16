@@ -192,6 +192,37 @@ Return JSON: {"title":"...","hook":"...","body":["...","..."],"cta":"...","altHo
     } catch (e) { fail(res, e); }
   });
 
+  // Multi-story news bulletin: one opener, N stories (each with its own headline + photos), one sign-off.
+  app.post("/api/bulletin", async (req, res) => {
+    try {
+      const { stories = [], brand = {}, secondsEach = 20, language = "am", category = "", studio = "news" } = req.body || {};
+      const list = (Array.isArray(stories) ? stories : []).slice(0, 6).filter((s: any) => String(s?.title || "").trim());
+      if (list.length < 2) return res.status(400).json({ message: "ቢያንስ 2 ዜና ያስፈልጋል" });
+      const lang = LANGS[language] || LANGS.am;
+      const each = Math.min(45, Math.max(10, Number(secondsEach) || 20));
+      const lines = Math.max(2, Math.min(6, Math.round((each * 2.2) / 7)));
+      const desc = list.map((s: any, i: number) => {
+        const photos = (Array.isArray(s.evidence) ? s.evidence : []).slice(0, 3).map((e: any, k: number) => `  Photo ${k + 1}: ${String(e.desc || e.note || "").slice(0, 300)}`).join("\n");
+        const src = s.source && s.source.title ? `\n  Source: ${String(s.source.source || "news")} — ${String(s.source.title).slice(0, 250)}${s.source.summary ? ` — ${String(s.source.summary).slice(0, 300)}` : ""}` : "";
+        return `Story ${i + 1}: "${String(s.title).slice(0, 200)}"${s.note ? `\n  Notes from the editor: ${String(s.note).slice(0, 300)}` : ""}${src}${photos ? `\n${photos}` : ""}`;
+      }).join("\n");
+      const data: any = await llmJSON(SYS, `Write ONE vertical news bulletin video in ${lang}, presented like a TV newsroom (CNN / EBS style), containing ${list.length} separate stories, in this order:
+${desc}
+Brand voice: name=${brand.name || "-"}, tone=${brand.tone || "formal but warm"}, avoid words: ${brand.banned || "none"}.${categoryPrompt(category)}
+Rules: "hook" is a one-sentence opener teasing today's stories (max 14 words). For every story write "headline" (max 8 words, a TV chyron) and "lines": ${lines} short sentences, each one subtitle line (max 9 words). Report ONLY what the story title / notes / source / photo descriptions say; do not invent facts, numbers, names or quotes; attribute to the source by name when given; if details are unclear say they are still developing. If a story has photos, the anchor refers to them once ("በስክሪኑ ላይ እንደምታዩት..."), describing only what is visible. "cta" is one closing sentence (thank the viewers, invite them to follow the channel). Write every field in ${lang}. About ${Math.round(each * list.length)} seconds in total at 2.2 words per second.
+Return JSON: {"title":"bulletin title","hook":"...","stories":[{"headline":"...","lines":["...","..."]}],"cta":"..."}`);
+      const arr: any[] = Array.isArray(data?.stories) ? data.stories.slice(0, list.length) : [];
+      if (arr.length < list.length) return res.status(502).json({ message: "AI ዜናዎቹን ሙሉ አልጻፈም፤ እንደገና ሞክር" });
+      const body: string[] = [], marks: { title: string; at: number }[] = [];
+      arr.forEach((s, i) => {
+        const ls = (Array.isArray(s.lines) ? s.lines : []).map((x: any) => String(x || "").trim()).filter(Boolean);
+        marks.push({ title: String(s.headline || list[i].title).trim().slice(0, 120), at: body.length });
+        body.push(...ls);
+      });
+      res.json({ title: String(data.title || "").trim() || marks[0].title, hook: String(data.hook || "").trim(), body, cta: String(data.cta || "").trim(), altHooks: [], stories: marks });
+    } catch (e) { fail(res, e); }
+  });
+
   app.post("/api/check", async (req, res) => {
     try {
       const { script, platform: p0 = "TikTok", platforms } = req.body || {};

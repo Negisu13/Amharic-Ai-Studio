@@ -3,7 +3,7 @@ import type { Avatar, ProjectData, Clip } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose } from "./studioScene";
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
-import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, type Weather } from "./broadcast";
+import { drawBroadcast, drawNameBar, drawIntro, drawStoryChrome, tickerHeads, tickerLabelOf, stackGeom, type Weather } from "./broadcast";
 import { media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl } from "@/lib/studio";
 
 export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }> };
@@ -192,7 +192,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const desk = useDeskAssets(integ ? deskOf(data) : undefined);
   const logo = useImage(data.logoUrl);
   const broll = useImages(data.broll);
-  const evid = useImages((data.evidence || []).map((e) => e.url));
+  const evid = useImages((data.bulletin ? data.bulletin.stories.flatMap((st) => st.evidence) : data.evidence || []).map((e) => e.url));
   const dataRef = useRef(data);
   dataRef.current = data;
   const imgs = useRef({ bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather });
@@ -292,7 +292,12 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       if (rms < 0.004) voice = 0;
     }
     const { sA, sB, desk, integ, evid } = imgs.current;
-    const evList = (d.evidence || []).map((e, i) => ({ ...e, img: evid[i] || null })).filter((e) => e.url);
+    // bulletin: the studio monitor shows only the photos of the story that is being read
+    const bl = d.bulletin, curSeg = d.segments.find((s) => t >= s.start && t < s.end);
+    const storyNow = bl && typeof curSeg?.story === "number" ? curSeg.story : -1;
+    const storyEv = (k: number) => { let off = 0; for (let i = 0; i < k; i++) off += bl!.stories[i]?.evidence.length || 0; return (bl!.stories[k]?.evidence || []).map((e, i) => ({ ...e, img: evid[off + i] || null })); };
+    const evList = (bl ? (storyNow >= 0 ? storyEv(storyNow) : []) : (d.evidence || []).map((e, i) => ({ ...e, img: evid[i] || null }))).filter((e) => e.url);
+    const storyFirst = bl && storyNow >= 0 ? d.segments.findIndex((s) => s.story === storyNow) : 0;
     const ov = overlayOf(d);
     const pmode = d.presenterMode || "auto";
     const scene = integ && !!sA && (d.studio !== "panel" || !!sB) && pmode !== "avatar" && pmode !== "wave" && pmode !== "none";
@@ -309,7 +314,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const layout: SceneLayout = { shot: { s: 1, fx: W / 2, fy: H * 0.4 }, slots: [] };
       // evidence photo on the studio wall monitor (rotates per segment)
       if (hasEv) {
-        const ei = Math.max(0, segIdx) % evList.length;
+        const ei = Math.max(0, segIdx - storyFirst) % evList.length;
         const r = panel ? { x: 188, y: 118, w: 344, h: 250 } : { x: 26, y: 214, w: 372, h: 290 };
         layout.monitor = { ...r, img: evList[ei].img, label: "ማስረጃ", page: evList.length > 1 ? `${ei + 1}/${evList.length}` : "" };
       }
@@ -326,14 +331,23 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const headY = FRONT_Y + 18 - act.ph + (act.asset.meta.mouthC[1] - 60) * (act.ph / act.asset.meta.h);
       let shot = pickShot(W, H, d.studio, segIdx, sg ? t - sg.start : 0, sg ? sg.end - sg.start : 1, act.cx, headY, d.camera !== false);
       // every 4th segment the camera cuts to the evidence screen
-      if (layout.monitor && d.camera !== false && segIdx % 4 === 3) {
-        const m = layout.monitor, s2 = Math.min(1.75, (W * 0.94) / (m.w + 20));
-        shot = { s: s2 * (1 + 0.03 * Math.min(1, (sg ? t - sg.start : 0) / 4)), fx: m.x + m.w / 2, fy: m.y + m.h / 2 + 30 };
+      if (layout.monitor && d.camera !== false && (bl ? segIdx - storyFirst === 2 : segIdx % 4 === 3)) {
+        // fit the zoomed monitor in the free band between the top logo and the caption box, so the photo never covers the subtitles
+        const m = layout.monitor;
+        const g0 = stackGeom(d, ov, W, H), fs0 = d.style.fontSize || 44;
+        const bilingual = !!d.textLang && d.textLang !== "main" && i18nOk(d);
+        const boxH = fs0 * 2.7 + 24 + (bilingual ? 100 : 0);
+        const capBottom = ov.ticker || ov.weather ? g0.top - 16 : H - (d.studio === "news" ? 150 : 110) - g0.lift;
+        const bandTop = bl ? 260 : 170, bandBottom = Math.max(bandTop + 200, capBottom - boxH - 16);
+        const s2 = Math.min(1.75, (W * 0.94) / (m.w + 20), (bandBottom - bandTop) / m.h);
+        shot = { s: s2 * (1 + 0.02 * Math.min(1, (sg ? t - sg.start : 0) / 4)), fx: m.x + m.w / 2, fy: 0 };
         shot.fx = Math.min(W - W / (2 * shot.s), Math.max(W / (2 * shot.s), shot.fx));
+        // screen y of a world point = 0.4H + (y - fy) * s  -> put the monitor centre in the middle of the band
+        shot.fy = m.y + m.h / 2 - ((bandTop + bandBottom) / 2 - 0.4 * H) / shot.s;
         shot.fy = Math.max((0.4 * H) / shot.s, shot.fy);
       } else if (layout.monitor) {
         // keep the evidence screen fully in frame (below the logo) during presenter shots
-        const m = layout.monitor, top = 150, pad = 8;
+        const m = layout.monitor, top = bl ? 260 : 150, pad = 8;
         shot = { ...shot, s: Math.min(shot.s, 1.12, (W - 2 * pad) / m.w) };
         const sc = shot.s;
         const fxMin = m.x + m.w - (W - pad - W / 2) / sc, fxMax = m.x - (pad - W / 2) / sc;
@@ -479,7 +493,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     }
 
     // broadcast branding: TikTok Mizan logo (top-right), live clock, weather strip, scrolling breaking-news ticker
-    drawBroadcast(ctx, { W, H, t, d, ov, logo, weather: imgs.current.weather, accent, FONT });
+    const dTick = bl && storyNow >= 0 && d.script ? { ...d, script: { ...d.script, title: d.script.stories?.[storyNow]?.title || d.script.title }, tickerItems: (d.script.stories || []).filter((_, i) => i !== storyNow).map((x) => x.title) } : d;
+    drawBroadcast(ctx, { W, H, t, d: dTick, ov, logo, weather: imgs.current.weather, accent, FONT });
     drawIntro(ctx, { W, H, t, d, logo, accent, FONT });
 
     // hook title first 3s
@@ -586,6 +601,12 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         exLines.forEach((l, i) => { const y2 = baseY + lines.length * lh - lh / 2 + 8 + lh2 / 2 + i * lh2; ctx.strokeText(l, W / 2, y2); ctx.fillStyle = "#e8eefc"; ctx.fillText(l, W / 2, y2); });
       }
       ctx.textAlign = "left";
+    }
+
+    // bulletin: story wipe + headline strip (drawn last so it covers subtitles during the wipe)
+    if (bl && d.script?.stories?.length && storyNow >= 0) {
+      const first = d.segments.find((s) => s.story === storyNow);
+      if (first) drawStoryChrome(ctx, { W, H, tt: t - first.start, n: storyNow + 1, total: d.script.stories.length, title: d.script.stories[storyNow]?.title || "", logo, accent, FONT, d, stripY: 176 });
     }
 
     // progress
