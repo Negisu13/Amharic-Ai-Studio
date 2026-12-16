@@ -21,6 +21,13 @@ const TEXT_MODEL = process.env.GEMINI_TEXT_MODEL || "gemini-3.5-flash-lite";
 const TTS_MODEL = process.env.GEMINI_TTS_MODEL || "gemini-2.5-flash-preview-tts";
 const IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || "gemini-3.1-flash-image";
 
+/** The free-tier quota of a Gemini model ran out. The message is shown to the creator in Amharic. */
+export class QuotaError extends Error {
+  constructor(public model: string, public retryAfter: number, public raw: string) {
+    super(`የGemini ነጻ ኮታ ለጊዜው ሞልቷል (${model})። ከ${Math.max(1, Math.round(retryAfter / 60))} ደቂቃ ገደማ በኋላ እንደገና ሞክር — ምንም አልተከፈለም።`);
+  }
+}
+
 async function generate(model: string, body: any, timeoutMs = 180000): Promise<any> {
   const c = conn();
   if (!c) throw new Error("Gemini API key አልተዘጋጀም");
@@ -34,7 +41,14 @@ async function generate(model: string, body: any, timeoutMs = 180000): Promise<a
       signal: ctrl.signal,
     });
     const j: any = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j?.error?.message || `Gemini HTTP ${r.status}`);
+    if (!r.ok) {
+      const msg = String(j?.error?.message || `Gemini HTTP ${r.status}`);
+      if (r.status === 429 || /quota|RESOURCE_EXHAUSTED|rate limit/i.test(msg)) {
+        const m = msg.match(/retry in ([\d.]+)s/i) || JSON.stringify(j).match(/"retryDelay"\s*:\s*"(\d+)s"/);
+        throw new QuotaError(model, m ? Math.ceil(Number(m[1])) : 60, msg);
+      }
+      throw new Error(msg);
+    }
     return j;
   } finally {
     clearTimeout(t);
@@ -45,13 +59,54 @@ function parts(j: any): any[] {
   return j?.candidates?.[0]?.content?.parts || [];
 }
 
+// ---- free-tier friendly text calls: pacing, cache, and fallback to other Flash models when one model's quota is used up
+const TEXT_FALLBACKS = Array.from(new Set([TEXT_MODEL, ...(process.env.GEMINI_TEXT_FALLBACKS || "gemini-2.5-flash-lite,gemini-2.5-flash").split(",").map((x) => x.trim()).filter(Boolean)]));
+const RPM = Math.max(1, Number(process.env.GEMINI_RPM) || 10);  // stay under the free tier's requests-per-minute
+const calls: number[] = [];
+async function pace() {
+  for (;;) {
+    const now = Date.now();
+    while (calls.length && now - calls[0] > 60000) calls.shift();
+    if (calls.length < RPM) { calls.push(now); return; }
+    await new Promise((r) => setTimeout(r, 60000 - (now - calls[0]) + 50));
+  }
+}
+const coolUntil = new Map<string, number>(); // model -> time its quota should be back
+const textCache = new Map<string, { at: number; text: string }>();
+
 export async function geminiText(system: string, prompt: string): Promise<string> {
-  const j = await generate(TEXT_MODEL, {
-    systemInstruction: system ? { parts: [{ text: system }] } : undefined,
-    contents: [{ role: "user", parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.8 },
-  });
-  return parts(j).map((p: any) => p.text || "").join("");
+  const key = `${system.length}:${system.slice(0, 200)}|${prompt}`;
+  const hit = textCache.get(key);
+  if (hit && Date.now() - hit.at < 6 * 60 * 60 * 1000) return hit.text;
+  let lastQuota: QuotaError | null = null;
+  for (const model of TEXT_FALLBACKS) {
+    if ((coolUntil.get(model) || 0) > Date.now()) continue;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await pace();
+        const j = await generate(model, {
+          systemInstruction: system ? { parts: [{ text: system }] } : undefined,
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.8 },
+        });
+        const text = parts(j).map((p: any) => p.text || "").join("");
+        textCache.set(key, { at: Date.now(), text });
+        if (textCache.size > 300) textCache.delete(textCache.keys().next().value!);
+        return text;
+      } catch (e: any) {
+        if (e instanceof QuotaError) {
+          lastQuota = e;
+          // a short wait (per-minute limit) is worth one retry; a long one (daily limit) -> next model
+          if (attempt === 0 && e.retryAfter <= 20) { await new Promise((r) => setTimeout(r, e.retryAfter * 1000 + 300)); continue; }
+          coolUntil.set(model, Date.now() + Math.min(e.retryAfter, 3600) * 1000);
+          break;
+        }
+        if (/not found|is not supported|404/i.test(String(e?.message))) break; // unknown model id -> try the next one
+        throw e;
+      }
+    }
+  }
+  throw lastQuota || new Error("Gemini ምላሽ አልሰጠም");
 }
 
 function pcmToWav(pcm: Buffer, rate = 24000, channels = 1, bits = 16): Buffer {

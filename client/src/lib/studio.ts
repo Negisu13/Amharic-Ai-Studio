@@ -34,6 +34,8 @@ export type ProjectData = {
   // proposal features (all optional for backwards compatibility)
   language?: "am" | "ti" | "om" | "en";
   voiceB?: string; presenterBUrl?: string;
+  brollQueries?: string[];        // English stock-photo search words per line (from the one-click pack)
+  ttsEngine?: "edge" | "gemini"; // "edge" (default) = free Microsoft Edge neural voices, no quota; "gemini" = Gemini TTS preview
   presenterMode?: "auto" | "real" | "photo" | "avatar" | "wave" | "none";
   stockA?: string; stockB?: string;          // photorealistic AI presenter ids (see PRESENTERS)
   desk?: string;                              // studio desk: news | podcast | cultural | office | none
@@ -234,13 +236,37 @@ export function scoreHook(hook: string, seconds: number, hasSubs: boolean) {
 export async function postJSON<T = any>(url: string, body: any): Promise<T> {
   const r = await fetch(`${API_BASE}${url}`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(body) });
   if (!r.ok) {
-    let msg = r.statusText;
-    try { msg = (await r.json()).message; } catch {}
-    throw new Error(msg);
+    let msg = r.statusText, j: any = {};
+    try { j = await r.json(); msg = j.message || msg; } catch {}
+    const e: any = new Error(r.status === 429 && !j.quota ? "በጣም ብዙ ጥያቄ በአንድ ጊዜ ተልኳል፤ ትንሽ ቆይተህ እንደገና ሞክር።" : msg);
+    e.status = r.status; e.retryAfter = Number(j.retryAfter) || 0;
+    throw e;
   }
   return r.json();
 }
+/** postJSON with a small client cache and one automatic, friendly retry when the free quota is briefly busy. */
+export async function postCached<T = any>(url: string, body: any, opts: { ttlMs?: number; onWait?: (sec: number) => void } = {}): Promise<T> {
+  const key = `pc:${url}:${JSON.stringify(body)}`.slice(0, 2000);
+  try { const c = JSON.parse(localStorage.getItem(key) || "null"); if (c && Date.now() - c.at < (opts.ttlMs ?? 6 * 3600 * 1000)) return c.v as T; } catch { /* no storage */ }
+  let v: T;
+  try { v = await postJSON<T>(url, body); }
+  catch (e: any) {
+    if (e?.status !== 429 || !(e.retryAfter > 0 && e.retryAfter <= 40)) throw e;
+    opts.onWait?.(e.retryAfter);
+    await new Promise((r) => setTimeout(r, e.retryAfter * 1000 + 500));
+    v = await postJSON<T>(url, body);
+  }
+  try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), v })); } catch { /* full */ }
+  return v;
+}
 
+/** Free Edge neural voices. The value stays a Gemini voice id of the same gender, so switching engines keeps the choice. */
+export const EDGE_VOICES = [
+  { id: "kore", label: "መቅደስ — ሴት (am-ET-Mekdes, ነጻ)" },
+  { id: "charon", label: "አምሃ — ወንድ (am-ET-Ameha, ነጻ)" },
+];
+const FEMALE = new Set(["kore", "aoede", "leda", "zephyr", "callirrhoe", "autonoe", "despina", "erinome", "laomedeia", "achernar", "gacrux", "pulcherrima", "sulafat", "vindemiatrix"]);
+export const edgeVoiceId = (v?: string) => (!v || FEMALE.has(v) ? "kore" : "charon");
 export const VOICES = [
   { id: "kore", label: "ኮሬ — ሴት፣ ጠንካራ" },
   { id: "aoede", label: "አዮዴ — ሴት፣ ለስላሳ" },

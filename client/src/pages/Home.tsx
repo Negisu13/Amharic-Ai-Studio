@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { queryClient, apiRequest, API_BASE, authHeaders } from "@/lib/queryClient";
 import type { Project } from "@shared/schema";
 import {
-  type ProjectData, type Script, type Check, emptyProject, buildSegments, scoreHook, scriptText, postJSON, VOICES, media,
+  type ProjectData, type Script, type Check, emptyProject, postCached, buildSegments, scoreHook, scriptText, postJSON, VOICES, EDGE_VOICES, edgeVoiceId, media,
   sanitizeProject, scriptParts, segmentsFromTimings, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
   PRESENTERS, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
@@ -237,19 +237,19 @@ export default function Home() {
     if (d.studio === "panel") {
       const sp = normalizeSpeakers(s, "panel");
       const lines = scriptParts(sp).map((p) => ({ speaker: p.speaker || "A", text: p.text }));
-      const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] | null }>("/api/dialogue", { lines, voices: { A: d.voice, B: d.voiceB || "charon" } });
+      const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] | null }>("/api/dialogue", { lines, voices: { A: d.voice, B: d.voiceB || "charon" }, engine: d.ttsEngine || "edge" });
       const dur = Number(r.duration) || 0;
       setData((x) => ({ ...x, script: sp, audioUrl: r.url, duration: dur, ownVoice: false, segments: r.timings ? segmentsFromTimings(sp, r.timings) : buildSegments(sp, dur), ...invalidateApproval(x) }));
       return r.url;
     }
     if (d.seconds > 60 || scriptText(s).length > 2400) {
       const parts = scriptParts(s);
-      const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] }>("/api/tts-long", { lines: parts.map((p) => p.text), voice: d.voice });
+      const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] }>("/api/tts-long", { lines: parts.map((p) => p.text), voice: d.voice, engine: d.ttsEngine || "edge" });
       const dur = Number(r.duration) || 0;
       setData((x) => ({ ...x, audioUrl: r.url, duration: dur, ownVoice: false, segments: r.timings?.length === parts.length ? segmentsFromTimings(s, r.timings) : buildSegments(s, dur), ...invalidateApproval(x) }));
       return r.url;
     }
-    const r = await postJSON<{ url: string; duration?: number }>("/api/tts", { text: scriptText(s), voice: d.voice });
+    const r = await postJSON<{ url: string; duration?: number }>("/api/tts", { text: scriptText(s), voice: d.voice, engine: d.ttsEngine || "edge" });
     const measured = await new Promise<number>((res) => {
       const a = new Audio(); a.crossOrigin = "anonymous"; a.preload = "metadata";
       const t = setTimeout(() => res(0), 8000);
@@ -314,8 +314,9 @@ export default function Home() {
     const r = await postJSON<{ url: string }>("/api/video-clip", { prompt: clipPrompt || `B-roll for a short video about ${data.script?.title || data.topic}, Ethiopian context` });
     up({ bgVideoUrl: r.url });
   });
-  const genBroll = () => run("broll", async () => {
-    const r = await postJSON<{ images: string[] }>("/api/broll", { segments: data.segments.map((g) => g.text), topic: data.script?.title || data.topic });
+  const genBroll = (source: "stock" | "ai" = "stock") => run("broll", async () => {
+    const r = await postJSON<{ images: string[] }>("/api/broll", { segments: data.segments.map((g) => g.text), topic: data.script?.title || data.topic, source, queries: source === "stock" ? data.brollQueries : undefined });
+    if (!r.images.some(Boolean)) throw new Error("ለዚህ ርዕስ ነጻ ምስል አልተገኘም — የራስህን ፎቶ ጫን ወይም «AI ምስል» ሞክር።");
     up({ broll: r.images });
   });
   const presenterStudio = () => run("pstudio", async () => {
@@ -464,29 +465,42 @@ export default function Home() {
     });
   }
 
+  // One-Click Video, zero-cost mode: ONE batched Gemini Flash text call (topic + script + check + B-roll words, cached),
+  // free Edge neural voice, free stock B-roll and the built-in studio set. No Veo, no AI images, no Gemini TTS.
   async function runOneClick() {
     let d = data;
     const done: string[] = [];
-    const mark = (s: string) => { done.push(s); setOneClick({ step: "", done: [...done] }); };
+    const mark = (x: string) => { done.push(x); setOneClick({ step: "", done: [...done] }); };
     try {
-      let topic = d.topic;
-      if (!topic) {
-        setOneClick({ step: "ርዕስ እየተመረጠ ነው", done });
-        const t = await suggestTopics(d); if (!t?.length) throw new Error("topics");
-        topic = t[0].title; d = { ...d, topic, studio: (t[0].format === "news" ? "news" : "solo") as any }; up({ topic, studio: d.studio });
-      }
-      mark(`ርዕስ፦ ${topic}`);
-      setOneClick({ step: "ስክሪፕት እየተጻፈ ነው", done });
-      const s = await genScript(d, topic); if (!s) throw new Error("script"); mark("ስክሪፕት ተጽፏል");
-      setOneClick({ step: "የአማርኛ ድምጽ እና የስቱዲዮ ዳራ እየተፈጠሩ ነው", done });
-      const useStudioSet = (d.backdrop ?? defaultBackdrop(d.studio)) !== "" && (d.backdrop ?? defaultBackdrop(d.studio)) !== "ai";
-      const [a] = await Promise.all([genVoice(d, s), d.bgUrl || useStudioSet ? Promise.resolve(d.bgUrl) : genBg(d, false)]);
-      if (!a) throw new Error("tts"); mark("ድምጽና ዳራ ተዘጋጅተዋል፤ ንዑስ-ርዕስ ተቀናብሯል");
-      setOneClick({ step: "የደህንነት ፍተሻ እየተካሄደ ነው", done });
-      const c = await runCheck(d, s); if (!c) throw new Error("check"); mark("ፍተሻ ተጠናቋል");
+      setOneClick({ step: d.topic ? "ስክሪፕትና ፍተሻ በአንድ ጥያቄ እየተዘጋጁ ነው" : "ርዕስ፣ ስክሪፕትና ፍተሻ በአንድ ጥያቄ እየተዘጋጁ ነው", done });
+      const template = library.find((t) => t.name === d.template)?.text || "";
+      const pack = await postCached<{ topic: string; script: Script; check: Check | null; broll: string[] }>("/api/oneclick", {
+        topic: d.topic, niche: d.niche, brand: d.brand, seconds: d.seconds, studio: d.studio, language: d.language || "am", template, category: d.category || "",
+        source: d.newsSource || null, evidence: (d.evidence || []).map((e) => ({ desc: e.desc, note: e.note })), platforms: platformsOf(d), platform: d.schedule?.platform || "TikTok",
+      }, { onWait: (sec) => setOneClick({ step: `የነጻው ኮታ ለአፍታ ሞልቷል — ${sec} ሰከንድ ጠብቄ በራሴ እሞክራለሁ…`, done }) });
+      const topic = pack.topic || d.topic;
+      const s = normalizeSpeakers(pack.script, d.studio);
+      const check = pack.check ? { ...pack.check, hashtags: cleanTags(pack.check.hashtags || []) } : null;
+      // never generate an AI backdrop here: use the TikTok Mizan studio set
+      const bd = d.backdrop === "ai" && !d.bgUrl ? defaultBackdrop(d.studio) : d.backdrop;
+      d = { ...d, topic, script: s, segments: buildSegments(s, 0), check: check || d.check, checkedText: check ? scriptText(s) : d.checkedText, brollQueries: pack.broll, backdrop: bd, audioUrl: "", duration: 0, ownVoice: false, prediction: null };
+      setData((x) => ({ ...x, ...d, ...invalidateApproval(x) })); setStatus("draft");
+      mark(`ርዕስ፦ ${topic}`); mark("ስክሪፕትና ፍተሻ ተዘጋጅተዋል (1 የAI ጥያቄ ብቻ)");
+      setOneClick({ step: "ነጻ የአማርኛ ድምጽ እና ነጻ የስቶክ ምስሎች እየተዘጋጁ ነው", done });
+      const lines = [s.hook, ...s.body, s.cta];
+      const [a, br] = await Promise.all([
+        genVoice(d, s),
+        pack.broll?.length ? postJSON<{ images: string[] }>("/api/stock-broll", { queries: pack.broll.slice(0, lines.length) }).catch(() => null) : Promise.resolve(null),
+      ]);
+      if (!a) throw new Error("tts");
+      if (br?.images?.some(Boolean)) up({ broll: br.images });
+      mark(`ድምጽ ተዘጋጅቷል${br?.images?.some(Boolean) ? "፤ ነጻ B-roll ምስሎች ተጨምረዋል" : ""}`);
       setOneClick({ step: "", done: [...done, "ዝግጁ ነው — ተመልከትና አጽድቅ"] });
       setStatus("review"); setStep(6);
-    } catch { setOneClick((o) => (o ? { ...o, step: "" } : o)); }
+    } catch (e: any) {
+      if (e?.message && e.message !== "tts") toast({ title: e?.status === 429 ? "የነጻው ኮታ ሞልቷል" : "ስህተት ተከስቷል", description: String(e.message).slice(0, 220), variant: "destructive" });
+      setOneClick((o) => (o ? { ...o, step: "" } : o));
+    }
   }
 
   async function approve() {
@@ -804,6 +818,7 @@ export default function Home() {
     </div>
   );
 
+  const edgeOn = (data.ttsEngine || "edge") === "edge";
   const StepVoice = (
     <div className="space-y-5">
       <div className="rounded-xl border border-border bg-card p-4 space-y-3">
@@ -811,9 +826,9 @@ export default function Home() {
         <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
           <div className="space-y-1.5">
             <Label>ድምጽ ምረጥ</Label>
-            <Select value={data.voice} onValueChange={(v) => up({ voice: v })}>
+            <Select value={edgeOn ? edgeVoiceId(data.voice) : data.voice} onValueChange={(v) => up({ voice: v })}>
               <SelectTrigger data-testid="select-voice"><SelectValue /></SelectTrigger>
-              <SelectContent>{VOICES.map((v) => <SelectItem key={v.id} value={v.id}>{v.label}</SelectItem>)}</SelectContent>
+              <SelectContent>{(edgeOn ? EDGE_VOICES : VOICES).map((v) => <SelectItem key={v.id} value={v.id}>{v.label}</SelectItem>)}</SelectContent>
             </Select>
           </div>
           <Button onClick={() => genVoice()} disabled={!!busy || !s} data-testid="button-generate-voice">{spinner("tts") || <Mic className="h-4 w-4" />} {data.studio === "panel" ? "የውይይት ድምጽ ፍጠር" : "ድምጽ ፍጠር"}</Button>
@@ -821,9 +836,9 @@ export default function Home() {
         {data.studio === "panel" && (
           <div className="space-y-1.5">
             <Label>የተናጋሪ B ድምጽ</Label>
-            <Select value={data.voiceB || "charon"} onValueChange={(v) => up({ voiceB: v })}>
+            <Select value={edgeOn ? edgeVoiceId(data.voiceB || "charon") : data.voiceB || "charon"} onValueChange={(v) => up({ voiceB: v })}>
               <SelectTrigger data-testid="select-voice-b"><SelectValue /></SelectTrigger>
-              <SelectContent>{VOICES.map((v) => <SelectItem key={v.id} value={v.id}>{v.label}</SelectItem>)}</SelectContent>
+              <SelectContent>{(edgeOn ? EDGE_VOICES : VOICES).map((v) => <SelectItem key={v.id} value={v.id}>{v.label}</SelectItem>)}</SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">እያንዳንዱ መስመር በራሱ ድምጽ ይፈጠርና ይቀጣጠላል፤ ስለዚህ ንዑስ-ርዕሶቹ በትክክል ይገጥማሉ።</p>
           </div>
@@ -836,7 +851,13 @@ export default function Home() {
             <p className="text-xs text-muted-foreground font-num">ርዝመት፦ {(Number(data.duration) || 0).toFixed(1)} ሰከንድ · ንዑስ-ርዕሶች በዚህ ርዝመት ተቀናብረዋል</p>
           </div>
         )}
-        <p className="text-xs text-muted-foreground">ሞዴል፦ Gemini TTS — አማርኛ በPreview ደረጃ ነው፤ አጠራሩን አዳምጠህ አረጋግጥ።</p>
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border p-3" data-testid="row-tts-engine">
+          <div>
+            <div className="text-sm font-medium">{edgeOn ? "ነጻ ድምጽ — Microsoft Edge (Mekdes / Ameha)" : "Gemini TTS (Preview)"}</div>
+            <div className="text-xs text-muted-foreground">{edgeOn ? "ምንም ክፍያ ወይም የኮታ ገደብ የለውም።" : "የGemini ኮታን ይጠቀማል፤ ኮታ ሲያልቅ በራሱ ወደ ነጻው ድምጽ ይመለሳል።"}</div>
+          </div>
+          <label className="flex items-center gap-2 text-xs">Gemini <Switch checked={!edgeOn} onCheckedChange={(v) => up({ ttsEngine: v ? "gemini" : "edge" })} data-testid="switch-tts-gemini" /></label>
+        </div>
       </div>
 
       <div className="rounded-xl border border-border bg-card p-4 space-y-3">
@@ -1017,7 +1038,8 @@ export default function Home() {
       <div className="space-y-4 rounded-xl border border-border bg-card p-4" data-testid="panel-media-tools">
         <div className="font-semibold">B-roll፣ ቪዲዮ፣ ሙዚቃና ዲዛይን</div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={genBroll} disabled={!!busy || !data.segments.length} data-testid="button-broll">{spinner("broll") || <ImageIcon className="h-4 w-4" />} ለእያንዳንዱ መስመር ምስል (B-roll)</Button>
+          <Button variant="secondary" onClick={() => genBroll("stock")} disabled={!!busy || !data.segments.length} data-testid="button-broll">{spinner("broll") || <ImageIcon className="h-4 w-4" />} ነጻ የስቶክ ምስሎች (B-roll)</Button>
+          <Button variant="ghost" onClick={() => genBroll("ai")} disabled={!!busy || !data.segments.length} data-testid="button-broll-ai" title="የGemini ኮታ ይጠቀማል">AI ምስል (ኮታ ይጠቀማል)</Button>
           {!!data.broll?.length && <Button variant="ghost" onClick={() => up({ broll: [] })} data-testid="button-clear-broll">B-roll አስወግድ</Button>}
         </div>
         {busy === "broll" && <p className="text-xs text-muted-foreground">ምስሎቹ እየተሳሉ ነው፤ 1–2 ደቂቃ ሊወስድ ይችላል...</p>}
@@ -1478,6 +1500,7 @@ export default function Home() {
                 <div className="min-w-0">
                   <div className="font-semibold">አንድ-ጠቅታ ቪዲዮ</div>
                   <p className="text-sm text-muted-foreground">ርዕስ፣ ስክሪፕት፣ ድምጽ፣ ዳራ፣ ንዑስ-ርዕስና ፍተሻ በአንድ ጊዜ ይዘጋጃሉ። ማጽደቁ ግን ያንተ ነው።</p>
+                  <p className="text-xs text-primary" data-testid="text-free-mode">ነጻ ሁነታ፦ 1 የGemini Flash ጥያቄ ብቻ · ነጻ የEdge ድምጽ (መቅደስ/አምሃ) · ነጻ የስቶክ ምስሎች · Veo እና AI ምስል አይጠራም</p>
                 </div>
                 <Button onClick={runOneClick} disabled={!!busy} data-testid="button-one-click">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} ቪዲዮ አዘጋጅልኝ</Button>
               </div>

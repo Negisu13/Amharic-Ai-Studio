@@ -7,9 +7,9 @@ import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { storage, sqlite } from "./storage";
-import { geminiEnabled, geminiText, geminiTTS, geminiImage, geminiMusic, NO_AI_MESSAGE } from "./gemini";
+import { geminiEnabled, geminiText, geminiTTS, geminiImage, geminiMusic, NO_AI_MESSAGE, QuotaError } from "./gemini";
 import { insertProjectSchema } from "@shared/schema";
-import { registerFeatures, LANGS, scriptJSON, sysFor } from "./features";
+import { registerFeatures, LANGS, scriptJSON, sysFor, speak } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
 
 const ROOT = process.cwd();
@@ -144,6 +144,7 @@ async function fetchTrends() {
 
 function fail(res: Response, e: any) {
   console.error(e);
+  if (e instanceof QuotaError) return res.status(429).json({ message: e.message, quota: true, retryAfter: e.retryAfter });
   res.status(500).json({ message: String(e?.message || e) });
 }
 
@@ -178,37 +179,87 @@ Return JSON: {"topics":[{"title":"Amharic title (max 10 words)","angle":"one Amh
     } catch (e) { fail(res, e); }
   });
 
-  app.post("/api/script", async (req, res) => {
-    try {
-      const { topic, brand = {}, seconds = 45, studio = "solo", language = "am", template = "", category = "", source = null, evidence = [] } = req.body || {};
-      const lang = LANGS[language] || LANGS.am;
-      const secs = Math.min(360, Math.max(15, Number(seconds) || 45));
-      const lo = Math.max(3, Math.round((secs * 2.2) / 8) - 3), hi = Math.max(5, Math.round((secs * 2.2) / 6) - 2);
-      const bodyLines = secs <= 60 ? (studio === "panel" ? "4-6" : "3-5") : `${lo}-${hi}`;
-      const style = studio === "news" ? "TV news anchor, formal but warm" : studio === "panel" ? "a lively two-host panel/debate show: host A and host B take turns, B may challenge A, stay respectful" : "solo creator talking to camera, friendly";
-      const data = await scriptJSON(llmJSON, SYS, `Write a ${seconds}-second vertical video script in ${lang} about: "${topic}".
+  /** Shared script brief (used by /api/script and the batched one-click call). */
+  function scriptBrief(b: any) {
+    const { topic, brand = {}, seconds = 45, studio = "solo", language = "am", template = "", category = "", source = null, evidence = [] } = b || {};
+    const lang = LANGS[language] || LANGS.am;
+    const secs = Math.min(360, Math.max(15, Number(seconds) || 45));
+    const lo = Math.max(3, Math.round((secs * 2.2) / 8) - 3), hi = Math.max(5, Math.round((secs * 2.2) / 6) - 2);
+    const bodyLines = secs <= 60 ? (studio === "panel" ? "4-6" : "3-5") : `${lo}-${hi}`;
+    const style = studio === "news" ? "TV news anchor, formal but warm" : studio === "panel" ? "a lively two-host panel/debate show: host A and host B take turns, B may challenge A, stay respectful" : "solo creator talking to camera, friendly";
+    const text = `Write a ${seconds}-second vertical video script in ${lang} about: "${topic}".
 Studio style: ${style}.
 Brand voice: name=${brand.name || "-"}, tone=${brand.tone || "friendly"}, audience=${brand.audience || "Ethiopian youth"}, avoid words: ${brand.banned || "none"}.${brand.samples ? `\nMatch the style of these sample texts by the creator:\n"""${String(brand.samples).slice(0, 2000)}"""` : ""}${template ? `\nExtra instruction from the creator's prompt library: ${template}` : ""}${categoryPrompt(category)}${source && source.title ? `\nThis is based on a real news report (${source.source || "news"}, ${source.at || ""}): "${String(source.title).slice(0, 300)}"${source.summary ? ` — ${String(source.summary).slice(0, 400)}` : ""}. Report ONLY what this headline/summary says, attribute it to the source by name (e.g. "${source.source || "ምንጩ"} እንደዘገበው"), do not add facts, numbers or quotes that are not in it, and say details are still developing if unclear.` : ""}${Array.isArray(evidence) && evidence.length ? `\nEvidence photos shown on the studio screen while presenting:\n${evidence.slice(0, 4).map((e: any, i: number) => `Photo ${i + 1}: ${String(e.desc || e.note || "").slice(0, 400)}`).join("\n")}\nThe presenter${studio === "panel" ? "s look at and discuss" : " points at and explains"} the photo(s) on screen ("በስክሪኑ ላይ እንደምታዩት..."), describing only what is visible and noting what still needs verification.` : ""}
 Rules: hook must grab attention in the first 3 seconds (question, surprising fact framed generally, or bold promise). About 2.2 words per second total.
 Body is ${bodyLines} short sentences, each one subtitle line (max 9 words)${Number(seconds) > 60 ? ", organised as a clear story: intro, 3-6 key points with examples, recap" : ""}. CTA is one sentence. Write every field in ${lang}.
 Also give 2 alternative hooks.${studio === "panel" ? `\n"speakers" lists who says each line, in order: hook, every body line, cta (values "A" or "B", alternate).` : ""}
-Return JSON: {"title":"...","hook":"...","body":["...","..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B","A","B"]' : ""}}`, language, [topic, source?.title, source?.titleAm, source?.summary, ...(Array.isArray(evidence) ? evidence.map((e: any) => e?.desc || e?.note || "") : [])].filter(Boolean).join(" "));
+`;
+    const shape = `{"title":"...","hook":"...","body":["...","..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B","A","B"]' : ""}}`;
+    const grounding = [topic, source?.title, source?.titleAm, source?.summary, ...(Array.isArray(evidence) ? evidence.map((e: any) => e?.desc || e?.note || "") : [])].filter(Boolean).join(" ");
+    return { text, shape, grounding, language, lang };
+  }
+
+  app.post("/api/script", async (req, res) => {
+    try {
+      const sb = scriptBrief(req.body);
+      const data = await scriptJSON(llmJSON, SYS, `${sb.text}Return JSON: ${sb.shape}`, sb.language, sb.grounding);
       res.json(data);
     } catch (e) { fail(res, e); }
   });
 
+  /** Shared publish-check brief (used by /api/check and the batched one-click call). */
+  function checkBrief(b: any) {
+    const { platform: p0 = "TikTok", platforms, language = "am" } = b || {};
+    const ml = language === "am" || !LANGS[language] ? "Amharic" : LANGS[language];
+    const platform = Array.isArray(platforms) && platforms.length ? platforms.join(", ") : p0;
+    const rules = `Check against ${platform} Community Guidelines and Ethiopian context: hate speech or ethnic incitement, violence, harassment/defamation of real people, misinformation or unverified claims, dangerous health/financial advice, sexual content, minors, spam/misleading title, copyrighted material mentions, AI-generated content disclosure.
+Write summary, rule names and notes in Amharic (for the creator). Write the publish metadata (caption, hashtags, thumbnailText, replies) in ${ml}, the language of the video.`;
+    const shape = `{"status":"green|yellow|red","summary":"one Amharic sentence","items":[{"rule":"Amharic rule name","ok":true,"note":"short Amharic note"}],
+"caption":"${ml} caption max 150 chars","hashtags":["#... (6-8 complete hashtags, never cut a word, ${ml === "Amharic" ? "mix Amharic and English" : `in ${ml} and English`}, suitable for all target platforms)", "..."],"thumbnailText":"max 5 words in ${ml}","replies":["2 short comment reply drafts in ${ml}"]}`;
+    return { ml, platform, rules, shape, language };
+  }
+
   app.post("/api/check", async (req, res) => {
     try {
-      const { script, platform: p0 = "TikTok", platforms, language = "am" } = req.body || {};
-      const ml = language === "am" || !LANGS[language] ? "Amharic" : LANGS[language];
-      const platform = Array.isArray(platforms) && platforms.length ? platforms.join(", ") : p0;
-      const data = await llmJSON(sysFor(SYS, language), `Review this ${ml} short-video script before publishing on ${platform}. Script:
-"""${script}"""
-Check against ${platform} Community Guidelines and Ethiopian context: hate speech or ethnic incitement, violence, harassment/defamation of real people, misinformation or unverified claims, dangerous health/financial advice, sexual content, minors, spam/misleading title, copyrighted material mentions, AI-generated content disclosure.
-Write summary, rule names and notes in Amharic (for the creator). Write the publish metadata (caption, hashtags, thumbnailText, replies) in ${ml}, the language of the video.
-Return JSON: {"status":"green|yellow|red","summary":"one Amharic sentence","items":[{"rule":"Amharic rule name","ok":true,"note":"short Amharic note"}],
-"caption":"${ml} caption max 150 chars","hashtags":["#... (6-8 complete hashtags, never cut a word, ${ml === "Amharic" ? "mix Amharic and English" : `in ${ml} and English`}, suitable for all target platforms)", "..."],"thumbnailText":"max 5 words in ${ml}","replies":["2 short comment reply drafts in ${ml}"]}`);
+      const cb = checkBrief(req.body);
+      const data = await llmJSON(sysFor(SYS, cb.language), `Review this ${cb.ml} short-video script before publishing on ${cb.platform}. Script:
+"""${req.body?.script}"""
+${cb.rules}
+Return JSON: ${cb.shape}`);
       res.json(data);
+    } catch (e) { fail(res, e); }
+  });
+
+  // One-Click Video in ONE text request (topic if missing + script + publish check + free B-roll search words),
+  // instead of 4-5 separate Gemini calls. Cached, so pressing the button again for the same topic costs nothing.
+  const packCache = new Map<string, { at: number; data: any }>();
+  app.post("/api/oneclick", async (req, res) => {
+    try {
+      const b = req.body || {};
+      const key = JSON.stringify([b.topic || "", b.niche || "", b.seconds, b.studio, b.language, b.category, b.template || "", b.source?.title || "", (b.platforms || []).join(",")]);
+      const hit = packCache.get(key);
+      if (hit && Date.now() - hit.at < 6 * 60 * 60 * 1000 && b.topic) return res.json({ ...hit.data, cached: true });
+      let topic = String(b.topic || "").trim();
+      let pickTopic = "";
+      if (!topic) {
+        let trends: any = { items: [] };
+        try { trends = await fetchTrends(); } catch {}
+        const list = trends.items.slice(0, 12).map((t: any) => `- ${t.title} ${t.news.join(" / ")}`).join("\n");
+        pickTopic = `FIRST pick ONE short-video topic for creator niche "${b.niche || "general Ethiopian audience"}" (prefer one of these current Ethiopian Google Trends if it fits, else an evergreen idea):\n${list || "(unavailable)"}\nPut it in "topic" (Amharic, max 10 words) and write the script about exactly that topic.\n\n`;
+        topic = "(the topic you pick)";
+      }
+      const sb = scriptBrief({ ...b, topic });
+      const cb = checkBrief(b);
+      const prompt = `${pickTopic}TASK 1 — SCRIPT.\n${sb.text}
+TASK 2 — PUBLISH CHECK of the script you wrote. ${cb.rules}
+TASK 3 — B-ROLL: give one short English stock-photo search phrase (2-4 words, concrete and visual, no names of real people) for the hook, each body line and the cta, in order.
+Return ONE JSON object: {"topic":"...","script":${sb.shape},"check":${cb.shape},"broll":["...","..."]}`;
+      const data: any = await scriptJSON(llmJSON, SYS, prompt, sb.language, pickTopic ? "" : sb.grounding);
+      if (!data?.script?.hook || !Array.isArray(data.script.body)) throw new Error("የAI መልሱ ያልተሟላ ነው፤ እንደገና ሞክር።");
+      const out = { topic: pickTopic ? String(data.topic || data.script.title || "").trim() : String(b.topic), script: data.script, check: data.check || null, broll: Array.isArray(data.broll) ? data.broll.slice(0, 12).map(String) : [] };
+      packCache.set(key, { at: Date.now(), data: out });
+      if (packCache.size > 200) packCache.delete(packCache.keys().next().value!);
+      res.json(out);
     } catch (e) { fail(res, e); }
   });
 
@@ -277,19 +328,13 @@ Return JSON: {"status":"green|yellow|red","summary":"one Amharic sentence","item
 
   app.post("/api/tts", async (req, res) => {
     try {
-      const { text, voice = "kore" } = req.body || {};
+      const { text, voice = "kore", engine } = req.body || {};
       if (!text) return res.status(400).json({ message: "text required" });
       const id = crypto.randomBytes(6).toString("hex");
-      let name: string;
-      if (geminiEnabled()) {
-        name = `tts-${id}.wav`;
-        fs.writeFileSync(path.join(MEDIA, name), await geminiTTS(String(text).slice(0, 3000), voice));
-      } else {
-        name = `tts-${id}.mp3`;
-        await runAI({ mode: "tts", text: String(text).slice(0, 3000), voice, out: path.join(MEDIA, name) });
-      }
+      const r = await speak(String(text).slice(0, 3000), voice, engine, path.join(MEDIA, `tts-${id}`), runAI);
+      const name = path.basename(r.file);
       const duration = await audioDuration(path.join(MEDIA, name));
-      res.json({ url: `/api/media/${name}`, name, duration });
+      res.json({ url: `/api/media/${name}`, name, duration, engine: r.engine });
     } catch (e) { fail(res, e); }
   });
 

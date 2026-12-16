@@ -8,6 +8,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { sqlite } from "./storage";
 import { geminiEnabled, geminiTTS, geminiImage, geminiDialogue, geminiTranscribe, geminiImageEdit, geminiVideo } from "./gemini";
+import { edgeTTS } from "./edgeTts";
 
 type Deps = {
   MEDIA: string;
@@ -63,7 +64,7 @@ export function sysFor(SYS: string, language: string) {
 /** Ask for a script and make sure it really is in the chosen language (one strict retry). */
 // words that announce a death / arrest: such claims must come from the source, never from the model
 const GRAVE = /ሞተ|ሞቱ|ሞተች|ሞቷል|ሞታለች|አረፉ|አረፈ|አረፈች|ዐረፉ|ሕይወታቸው (?:አለፈ|አልፏል)|ህይወታቸው (?:አለፈ|አልፏል)|ሕይወቱ አለፈ|ህይወቱ አለፈ|ተገደሉ|ተገደለ|ተገደለች|ታሰሩ|ታሰረ|ታሰረች|በቁጥጥር ስር ዋሉ|\b(?:died|dies|dead|passed away|killed|was killed|assassinated|arrested|detained)\b/i;
-const allText = (d: any) => [d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta, ...(Array.isArray(d?.altHooks) ? d.altHooks : [])].join(" ");
+const allText = (d0: any) => { const d = d0?.script ?? d0; return [d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta, ...(Array.isArray(d?.altHooks) ? d.altHooks : [])].join(" "); };
 export async function scriptJSON(llmJSON: (s: string, p: string) => Promise<any>, SYS: string, prompt: string, language: string, grounding = "") {
   const sys = sysFor(SYS, language);
   let data = await llmJSON(sys, prompt);
@@ -73,7 +74,7 @@ export async function scriptJSON(llmJSON: (s: string, p: string) => Promise<any>
     if (GRAVE.test(allText(data)) && !GRAVE.test(grounding)) throw new Error("ስክሪፕቱ በምንጩ ያልተጠቀሰ የሞት/የእስር ዜና ይዟል፤ እንደገና ሞክር ወይም ርዕሱን በግልጽ ጻፍ።");
   }
   const latin = language === "en" || language === "om";
-  const wrong = (d: any) => latin && ethShare([d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta].join(" ")) > 0.15;
+  const wrong = (d0: any) => { const d = d0?.script ?? d0; return latin && ethShare([d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta].join(" ")) > 0.15; };
   if (wrong(data)) data = await llmJSON(sys, prompt + `\n\nIMPORTANT: your previous answer was in Amharic. Rewrite EVERYTHING (title, hook, body, cta, altHooks) in ${LANGS[language]} only, using Latin letters. No Ge'ez/Ethiopic script at all.`);
   return data;
 }
@@ -109,15 +110,32 @@ async function pool<T, R>(items: T[], n: number, fn: (x: T, i: number) => Promis
   return out;
 }
 
+/** Voice engine. Default "edge" = free Microsoft Edge neural voices (am-ET-Mekdes / am-ET-Ameha), no quota.
+ *  "gemini" = Gemini TTS preview (counts against the Gemini quota). Each falls back to the other on failure. */
+export type TtsEngine = "edge" | "gemini";
+export const defaultEngine = (): TtsEngine => (process.env.TTS_ENGINE === "gemini" ? "gemini" : "edge");
+export async function speak(text: string, voice: string, engine: TtsEngine | undefined, outBase: string, runAI: (req: any, timeoutMs?: number) => Promise<any>): Promise<{ file: string; engine: string }> {
+  const eng = engine === "gemini" || engine === "edge" ? engine : defaultEngine();
+  const viaEdge = async () => { const f = `${outBase}.mp3`; fs.writeFileSync(f, await edgeTTS(text, voice)); return { file: f, engine: "edge" }; };
+  const viaGemini = async () => { const f = `${outBase}.wav`; fs.writeFileSync(f, await geminiTTS(text, voice)); return { file: f, engine: "gemini" }; };
+  const viaPy = async () => { const f = `${outBase}.mp3`; await runAI({ mode: "tts", text, voice, out: f }); return { file: f, engine: "python" }; };
+  const order = eng === "gemini" ? [viaGemini, viaEdge] : [viaEdge, ...(geminiEnabled() ? [viaGemini] : [viaPy])];
+  let last: any;
+  for (const fn of order) {
+    if (fn === viaGemini && !geminiEnabled()) continue;
+    try { return await fn(); } catch (e) { last = e; console.error("tts", (e as any)?.message || e); }
+  }
+  throw last || new Error("ድምጽ መፍጠር አልተቻለም");
+}
+
 export function registerFeatures(app: Express, d: Deps) {
   const { MEDIA, runAI, llmJSON, SYS, audioDuration, fail } = d;
   const mp = (n: string) => path.join(MEDIA, n);
   const fromUrl = (u: string) => mp(path.basename(String(u || "")));
 
-  async function tts(text: string, voice: string): Promise<string> {
-    const id = rid();
-    if (geminiEnabled()) { const n = `tts-${id}.wav`; fs.writeFileSync(mp(n), await geminiTTS(text, voice)); return n; }
-    const n = `tts-${id}.mp3`; await runAI({ mode: "tts", text, voice, out: mp(n) }); return n;
+  async function tts(text: string, voice: string, engine?: TtsEngine): Promise<string> {
+    const r = await speak(text, voice, engine, mp(`tts-${rid()}`), runAI);
+    return path.basename(r.file);
   }
   async function image(prompt: string, src?: { file: string; mime: string }): Promise<string> {
     const n = `img-${rid()}.png`;
@@ -314,10 +332,10 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
   // Panel / debate: per-line TTS with two voices, concatenated => exact timings
   app.post("/api/dialogue", async (req, res) => {
     try {
-      const { lines = [], voices = { A: "kore", B: "charon" } } = req.body || {};
+      const { lines = [], voices = { A: "kore", B: "charon" }, engine } = req.body || {};
       const L = (lines as any[]).filter((l) => l?.text?.trim()).slice(0, 140);
       if (!L.length) return res.status(400).json({ message: "lines required" });
-      const files = await pool(L, 6, (l) => tts(String(l.text).slice(0, 600), voices[l.speaker] || voices.A));
+      const files = await pool(L, 4, (l) => tts(String(l.text).slice(0, 600), voices[l.speaker] || voices.A, engine));
       const out = `dialogue-${rid()}.mp3`;
       const list = mp(`list-${rid()}.txt`);
       // normalise each file then concat
@@ -326,8 +344,9 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
       const ok = await ff(["-f", "concat", "-safe", "0", "-i", list, "-c", "copy", mp(out)]);
       if (!ok) {
         // fallback: single multi-speaker call
-        const n = `dialogue-${rid()}.${geminiEnabled() ? "wav" : "mp3"}`;
-        if (geminiEnabled()) fs.writeFileSync(mp(n), await geminiDialogue(L, voices));
+        const useG = geminiEnabled() && engine === "gemini";
+        const n = `dialogue-${rid()}.${useG ? "wav" : "mp3"}`;
+        if (useG) fs.writeFileSync(mp(n), await geminiDialogue(L, voices));
         else await runAI({ mode: "dialogue", lines: L.map((l) => ({ speaker: voices[l.speaker] || voices.A, text: l.text })), out: mp(n) }, 300000);
         return res.json({ url: `/api/media/${n}`, duration: await audioDuration(mp(n)), timings: null });
       }
@@ -341,13 +360,13 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
   // Long-form solo narration (up to 6 minutes): chunk lines, TTS in parallel, concat, per-line timings
   app.post("/api/tts-long", async (req, res) => {
     try {
-      const { lines = [], voice = "kore" } = req.body || {};
+      const { lines = [], voice = "kore", engine } = req.body || {};
       const L: string[] = (lines as any[]).map((l) => String(typeof l === "string" ? l : l?.text || "").trim()).filter(Boolean).slice(0, 160);
       if (!L.length) return res.status(400).json({ message: "lines required" });
       const chunks: number[][] = []; let cur: number[] = [], len = 0;
       L.forEach((t, i) => { if (cur.length && len + t.length > 1100) { chunks.push(cur); cur = []; len = 0; } cur.push(i); len += t.length + 1; });
       if (cur.length) chunks.push(cur);
-      const files = await pool(chunks, 4, (c) => tts(c.map((i) => L[i]).join(" "), voice));
+      const files = await pool(chunks, 4, (c) => tts(c.map((i) => L[i]).join(" "), voice, engine));
       const norm = await pool(files, 4, async (n) => { const o = `n-${rid()}.mp3`; const ok = await ff(["-i", mp(n), "-ac", "1", "-ar", "44100", "-b:a", "128k", mp(o)]); return ok ? o : n; });
       const out = `tts-long-${rid()}.mp3`;
       const list = mp(`list-${rid()}.txt`);
@@ -364,11 +383,61 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
     } catch (e) { fail(res, e); }
   });
 
-  // B-roll images per segment
+  // ---- free stock photos (no AI cost): Pexels (PEXELS_API_KEY) -> Pixabay (PIXABAY_API_KEY) -> Openverse public domain (no key)
+  const stockSeen = new Set<string>();
+  async function stockPhoto(q: string): Promise<string> {
+    const query = String(q || "").replace(/[<>"#%{}|\\^`\[\]]/g, " ").trim().slice(0, 80);
+    if (!query) return "";
+    const cands: string[] = [];
+    const get = async (url: string, headers: Record<string, string> = {}) => { const r = await fetch(url, { headers: { "User-Agent": "TikTokMizanStudio/1.0", ...headers } }); if (!r.ok) throw new Error(`stock ${r.status}`); return r.json() as any; };
+    if (process.env.PEXELS_API_KEY) {
+      try { const j = await get(`https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&orientation=portrait&per_page=6`, { Authorization: process.env.PEXELS_API_KEY }); for (const p of j.photos || []) cands.push(p.src?.portrait || p.src?.large); } catch (e) { console.error("pexels", e); }
+    }
+    if (!cands.length && process.env.PIXABAY_API_KEY) {
+      try { const j = await get(`https://pixabay.com/api/?key=${process.env.PIXABAY_API_KEY}&q=${encodeURIComponent(query)}&orientation=vertical&image_type=photo&safesearch=true&per_page=6`); for (const h of j.hits || []) cands.push(h.largeImageURL || h.webformatURL); } catch (e) { console.error("pixabay", e); }
+    }
+    if (!cands.length) {
+      // public-domain / CC0 only, so no attribution is required
+      try { const j = await get(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&license=cc0,pdm&aspect_ratio=tall&mature=false&page_size=8`); for (const r of j.results || []) cands.push(r.url); } catch (e) { console.error("openverse", e); }
+      if (!cands.length) { try { const j = await get(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&license=cc0,pdm&mature=false&page_size=8`); for (const r of j.results || []) cands.push(r.url); } catch { /* ignore */ } }
+    }
+    for (const u of cands.filter(Boolean)) {
+      if (stockSeen.has(u)) continue;
+      try {
+        const r = await fetch(u, { headers: { "User-Agent": "TikTokMizanStudio/1.0" } });
+        const type = r.headers.get("content-type") || "";
+        if (!r.ok || !type.startsWith("image/")) continue;
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length < 8000 || buf.length > 12_000_000) continue;
+        const n = `stock-${rid()}.${type.includes("png") ? "png" : type.includes("webp") ? "webp" : "jpg"}`;
+        fs.writeFileSync(mp(n), buf); stockSeen.add(u); if (stockSeen.size > 500) stockSeen.clear();
+        return n;
+      } catch { /* try the next one */ }
+    }
+    return "";
+  }
+  app.post("/api/stock-broll", async (req, res) => {
+    try {
+      const qs: string[] = (Array.isArray(req.body?.queries) ? req.body.queries : []).slice(0, 12).map(String);
+      const names = await pool(qs, 3, (q) => stockPhoto(q).catch(() => ""));
+      res.json({ images: names.map((n) => (n ? `/api/media/${n}` : "")), source: process.env.PEXELS_API_KEY ? "pexels" : process.env.PIXABAY_API_KEY ? "pixabay" : "openverse" });
+    } catch (e) { fail(res, e); }
+  });
+
+  // B-roll images per segment: free stock photos by default; AI-generated images only when asked (source: "ai")
   app.post("/api/broll", async (req, res) => {
     try {
-      const { segments = [], topic = "" } = req.body || {};
-      const segs = (segments as string[]).slice(0, 6);
+      const { segments = [], topic = "", source = "stock", queries } = req.body || {};
+      const segs = (segments as string[]).slice(0, source === "ai" ? 6 : 12);
+      if (source !== "ai") {
+        let qs: string[] = Array.isArray(queries) && queries.length ? queries.map(String) : [];
+        if (!qs.length) {
+          const plan = await llmJSON(SYS, `For a vertical short video about "${topic}", give one short English stock-photo search phrase (2-4 words, concrete and visual, no names of real people) for each line:\n${segs.map((s, i) => `${i + 1}. ${s}`).join("\n")}\nReturn JSON: {"queries":["...", "..."]}`);
+          qs = (plan.queries || []).map(String);
+        }
+        const names = await pool(qs.slice(0, segs.length || qs.length), 3, (q) => stockPhoto(q).catch(() => ""));
+        return res.json({ images: names.map((n) => (n ? `/api/media/${n}` : "")), source: "stock" });
+      }
       const plan = await llmJSON(SYS, `For a vertical Amharic short video about "${topic}", write one English image prompt (photorealistic B-roll, Ethiopian context where relevant, no text, no logos, no real identifiable people) for each subtitle line:
 ${segs.map((s, i) => `${i + 1}. ${s}`).join("\n")}
 Return JSON: {"prompts":["...", "..."]}`);
