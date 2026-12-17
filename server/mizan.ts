@@ -41,11 +41,17 @@ const FEEDS = [
 type NewsItem = { id: string; title: string; titleAm: string; summary: string; link: string; source: string; scope: string; at: string; category: string };
 let radar: { at: number; data: any } | null = null;
 let radarBusy: Promise<any> | null = null;
+// Amharic headline + category per English title, so a refresh only sends NEW headlines to the LLM (saves free quota)
+const amCache = new Map<string, { am: string; c: string; t: number }>();
+const idOf = (t: string) => { let h = 0; for (const ch of t.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
+export const RADAR_TTL = 20 * 60 * 1000;   // rebuild the radar at most every 20 min
+const FRESH_H = 3;                          // older than 3 h → replaced by newer stories
+const MIN_PER_SCOPE = 8;                    // if a side has fewer fresh stories, top up with the next newest (max 12 h old)
 
 async function fetchFeed(f: (typeof FEEDS)[number]): Promise<NewsItem[]> {
   const r = await fetch(f.url, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(12000) });
   const xml = await r.text();
-  return Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 14).map((m, i) => {
+  return Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 30).map((m, i) => {
     const b = m[1];
     const get = (tag: string) => dec((b.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`)) || [])[1] || "");
     let title = get("title"); let source = f.name;
@@ -55,35 +61,42 @@ async function fetchFeed(f: (typeof FEEDS)[number]): Promise<NewsItem[]> {
     const at = pub ? new Date(pub).toISOString() : new Date().toISOString();
     const summary = f.id.startsWith("gn") ? "" : get("description").slice(0, 280);
     const guess = f.id === "gn-tech" ? "tech" : f.id === "gn-sport" ? "sport" : f.id === "gn-biz" ? "economic" : kwCategory(`${title} ${summary}`).id;
-    return { id: `${f.id}-${i}`, title, titleAm: f.id === "bbc-am" ? title : "", summary, link: get("link"), source, scope: f.scope, at, category: guess };
+    return { id: `${f.id}-${idOf(title || String(i))}`, title, titleAm: f.id === "bbc-am" ? title : "", summary, link: get("link"), source, scope: f.scope, at, category: guess };
   });
 }
 
 async function buildRadar(ctx: Ctx) {
   const results = await Promise.allSettled(FEEDS.map(fetchFeed));
   let items = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-  const dayAgo = Date.now() - 36 * 3600 * 1000;
+  const now = Date.now(), hrs = (x: NewsItem) => (now - new Date(x.at).getTime()) / 3600000;
   const seen = new Set<string>();
-  items = items.filter((x) => x.title && new Date(x.at).getTime() > dayAgo && !seen.has(x.title.toLowerCase().slice(0, 60)) && seen.add(x.title.toLowerCase().slice(0, 60)))
+  items = items.filter((x) => x.title && hrs(x) <= 12 && hrs(x) > -1 && !seen.has(x.title.toLowerCase().slice(0, 60)) && seen.add(x.title.toLowerCase().slice(0, 60)))
     .sort((a, b) => +new Date(b.at) - +new Date(a.at));
-  // balance: Ethiopian first, then world; at most 40
-  const et = items.filter((x) => x.scope === "et").slice(0, 20), world = items.filter((x) => x.scope === "world").slice(0, 20);
-  items = [...et, ...world];
-  // one LLM pass: Amharic headline + category for every item (falls back to keywords on failure)
-  try {
-    const list = items.map((x, i) => `${i}. ${x.title}${x.summary ? " — " + x.summary.slice(0, 120) : ""}`).join("\n");
+  // freshness: only the last 3 hours; top a side up with the next newest only when it is thin
+  const pick = (scope: string) => {
+    const all = items.filter((x) => x.scope === scope), fresh = all.filter((x) => hrs(x) <= FRESH_H);
+    return (fresh.length >= MIN_PER_SCOPE ? fresh : all.slice(0, Math.max(MIN_PER_SCOPE, fresh.length))).slice(0, 20);
+  };
+  items = [...pick("et"), ...pick("world")];
+  // Amharic headline + category: cached ones reuse the earlier answer, only new titles go to the LLM
+  for (const x of items) { const c = amCache.get(x.title); if (c) { if (!x.titleAm) x.titleAm = c.am; if (CAT_IDS.includes(c.c)) x.category = c.c; } }
+  const todo = items.filter((x) => !amCache.has(x.title));
+  if (todo.length) try {
+    const list = todo.map((x, i) => `${i}. ${x.title}${x.summary ? " — " + x.summary.slice(0, 120) : ""}`).join("\n");
     const out = await ctx.llmJSON(ctx.SYS, `Classify each news headline into exactly one Mizan Media category: news (general/disaster/crime/other), sport, economic, political, tech, social. Also write a short neutral Amharic headline (max 12 words, Ge'ez script, keep names accurate, no exaggeration).
 Headlines:
 ${list}
 Return JSON: {"items":[{"i":0,"c":"sport","am":"..."}]}`);
     for (const r of out.items || []) {
-      const it = items[Number(r.i)]; if (!it) continue;
+      const it = todo[Number(r.i)]; if (!it) continue;
       if (CAT_IDS.includes(r.c)) it.category = r.c;
       if (r.am && !it.titleAm) it.titleAm = String(r.am);
+      amCache.set(it.title, { am: it.titleAm, c: it.category, t: now });
     }
   } catch (e) { console.error("radar llm", e); }
+  amCache.forEach((v, k) => { if (now - v.t > 48 * 3600 * 1000) amCache.delete(k); });
   const ok = results.map((r, i) => ({ name: FEEDS[i].name, url: FEEDS[i].url, ok: r.status === "fulfilled" && r.value.length > 0 }));
-  return { observed_at: new Date().toISOString(), next_refresh_at: new Date(Date.now() + 3600 * 1000).toISOString(), sources: ok, items };
+  return { observed_at: new Date().toISOString(), next_refresh_at: new Date(Date.now() + RADAR_TTL).toISOString(), fresh_hours: FRESH_H, sources: ok, items };
 }
 
 const WCODE: Record<number, string> = { 0: "ፀሐያማ", 1: "ብዙም ደመና የሌለው", 2: "ከፊል ደመናማ", 3: "ደመናማ", 45: "ጭጋጋማ", 48: "ጭጋጋማ", 51: "ካፊያ", 53: "ካፊያ", 55: "ካፊያ", 61: "ቀላል ዝናብ", 63: "ዝናብ", 65: "ከባድ ዝናብ", 71: "በረዶ", 80: "ዝናብ", 81: "ዝናብ", 82: "ከባድ ዝናብ", 95: "ነጎድጓድ", 96: "ነጎድጓድ", 99: "ነጎድጓድ" };
@@ -133,7 +146,7 @@ export function registerMizan(app: Express, ctx: Ctx) {
   app.get("/api/news-radar", async (req, res) => {
     try {
       const force = req.query.refresh === "1";
-      if (!force && radar && Date.now() - radar.at < 60 * 60 * 1000) return res.json(radar.data);
+      if (!force && radar && Date.now() - radar.at < RADAR_TTL) return res.json(radar.data);
       if (!radarBusy) radarBusy = buildRadar(ctx).then((d) => { radar = { at: Date.now(), data: d }; return d; }).finally(() => { radarBusy = null; });
       res.json(await radarBusy);
     } catch (e) { ctx.fail(res, e); }

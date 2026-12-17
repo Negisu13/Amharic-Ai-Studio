@@ -84,18 +84,20 @@ export const defaultAvatarB: Avatar = { skin: "#6e4429", hair: "#120c08", shirt:
 
 export type StockPresenter = { id: string; url: string; gender: "m" | "f"; label: string };
 export const PRESENTERS: StockPresenter[] = [
-  { id: "f1", url: "./presenters/f1.jpg", gender: "f", label: "ሴት · የዜና አቅራቢ · ዘመናዊ" },
-  { id: "f2", url: "./presenters/f2.jpg", gender: "f", label: "ሴት · ፖድካስት · ባህላዊ ጥለት" },
-  { id: "f3", url: "./presenters/f3.jpg", gender: "f", label: "ሴት · ባለሙያ · ዘመናዊ" },
-  { id: "f4", url: "./presenters/f4.jpg", gender: "f", label: "ሴት · ወጣት · የሀበሻ ቀሚስ" },
-  { id: "f5", url: "./presenters/f5.jpg", gender: "f", label: "ሴት · ጎልማሳ (50ዎቹ) · ዘመናዊ" },
-  { id: "m1", url: "./presenters/m1.jpg", gender: "m", label: "ወንድ · የዜና አቅራቢ · ሱፍ" },
-  { id: "m2", url: "./presenters/m2.jpg", gender: "m", label: "ወንድ · ፖድካስት · ካዡዋል" },
-  { id: "m3", url: "./presenters/m3.jpg", gender: "m", label: "ወንድ · ተንታኝ · ጎልማሳ" },
-  { id: "m4", url: "./presenters/m4.jpg", gender: "m", label: "ወንድ · ወጣት · ዘመናዊ ካዡዋል" },
-  { id: "m5", url: "./presenters/m5.jpg", gender: "m", label: "ወንድ · አዛውንት · ባህላዊ ጋቢ" },
+  { id: "f1", url: "./presenters/f1.jpg", gender: "f", label: "ሴት · ሹሩባ · ጥቁር ኮት" },
+  { id: "f2", url: "./presenters/f2.jpg", gender: "f", label: "ሴት · ከርል ፀጉር · ቀይ ኮት" },
+  { id: "f3", url: "./presenters/f3.jpg", gender: "f", label: "ሴት · የተሰበሰበ ፀጉር · ሰማያዊ ኮት" },
+  { id: "f4", url: "./presenters/f4.jpg", gender: "f", label: "ሴት · ሹሩባ · ቢጫ ኮት ከጥለት ጋር" },
+  { id: "f5", url: "./presenters/f5.jpg", gender: "f", label: "ሴት · ከርል ፀጉር · አረንጓዴ ኮት" },
+  { id: "f6", url: "./presenters/f6.jpg", gender: "f", label: "ሴት · ረጅም ፀጉር · ጥቁር ኮት (ህንዳዊት)" },
+  { id: "m1", url: "./presenters/m1.jpg", gender: "m", label: "ወንድ · ሱፍና ክራቫት · ሰማያዊ" },
+  { id: "m2", url: "./presenters/m2.jpg", gender: "m", label: "ወንድ · ወጣት · ኮትና ሸሚዝ" },
+  { id: "m3", url: "./presenters/m3.jpg", gender: "m", label: "ወንድ · ግራጫ ሱፍ (ህንዳዊ)" },
 ];
-export const stockUrl = (id?: string) => PRESENTERS.find((p) => p.id === id)?.url || "";
+// presenters removed in v12 → nearest new one (old saved projects keep working)
+const RETIRED: Record<string, string> = { m4: "m2", m5: "m1" };
+export const presenterId = (id?: string) => (id && RETIRED[id]) || id;
+export const stockUrl = (id?: string) => PRESENTERS.find((p) => p.id === presenterId(id))?.url || "";
 export const isStock = (url?: string) => !!url && url.includes("presenters/");
 export type Backdrop = { id: string; url: string; label: string; swatch: string };
 export const BACKDROPS: Backdrop[] = [

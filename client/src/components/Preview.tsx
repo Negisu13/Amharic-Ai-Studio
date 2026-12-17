@@ -4,7 +4,7 @@ import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applySho
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, type ShotKind } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
-import { media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, LIVE_SEATS } from "@/lib/studio";
+import { presenterId, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, LIVE_SEATS } from "@/lib/studio";
 
 export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }> };
 
@@ -242,8 +242,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const presenter = useImage(data.presenterUrl || (wantsStock ? stockUrl(data.stockA || "f1") : ""));
   const presenterB = useImage(data.presenterBUrl || (wantsStock || pm === "photo" ? stockUrl(data.stockB || "m1") : ""));
   const integ = (pm === "real" || (pm === "auto" && data.studio !== "solo")) && !data.presenterUrl;
-  const sA = usePresenterAssets(integ ? data.stockA || "f1" : undefined);
-  const sB = usePresenterAssets(integ && data.studio === "panel" ? data.stockB || "m1" : undefined);
+  const sA = usePresenterAssets(integ ? presenterId(data.stockA) || "f1" : undefined);
+  const sB = usePresenterAssets(integ && data.studio === "panel" ? presenterId(data.stockB) || "m1" : undefined);
   const desk = useDeskAssets(integ ? deskOf(data) : undefined);
   const logo = useImage(data.logoUrl || MIZAN_LOGO_URL); // the ሚዛን ሚዲያ emblem unless the creator uploaded another logo
   const broll = useImages(data.broll);
@@ -255,9 +255,12 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   useEffect(() => {
     let dead = false;
     const load = () => fetch(`${API_BASE}/api/news-radar`).then((r) => (r.ok ? r.json() : null)).then((j) => {
-      if (!dead && j?.items) liveHeads.current = (j.items as any[]).map((x) => String(x.titleAm || "")).filter(Boolean);
+      if (!dead && j?.items) {
+        const its = j.items as any[], fr = its.filter((x) => Date.now() - new Date(x.at).getTime() <= 3 * 3600 * 1000);
+        liveHeads.current = (fr.length >= 6 ? fr : its).map((x) => String(x.titleAm || "")).filter(Boolean);
+      }
     }).catch(() => {});
-    load(); const id = setInterval(load, 60 * 60 * 1000);
+    load(); const id = setInterval(load, 20 * 60 * 1000);
     return () => { dead = true; clearInterval(id); };
   }, []);
   const spImg = useImage(data.sponsor?.on && data.sponsor.url && !data.sponsor.isVideo ? data.sponsor.url : "");
@@ -628,14 +631,14 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     if (d.studio === "news" || liveDesk) {
       const l1 = bi(d, "ዜና", "NEWS"), l2 = bi(d, "ቀጥታ ዘገባ", "LIVE");
       ctx.font = `700 30px ${FONT}`; const w1 = ctx.measureText(l1).width + 48;
-      ctx.fillStyle = "#b3261e"; roundRect(ctx, 36, 60 + st, w1, 56, 8); ctx.fill();
-      ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(l1, 60, 89 + st);
+      ctx.fillStyle = "#b3261e"; roundRect(ctx, 36, 24 + st, w1, 56, 8); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(l1, 60, 53 + st);
       ctx.font = `600 24px ${FONT}`; const w2 = ctx.measureText(l2).width + 40;
-      ctx.fillStyle = "rgba(0,0,0,0.55)"; roundRect(ctx, 36 + w1 + 10, 60 + st, w2, 56, 8); ctx.fill();
-      ctx.fillStyle = "#fff"; ctx.fillText(l2, 36 + w1 + 30, 89 + st);
+      ctx.fillStyle = "rgba(0,0,0,0.78)"; roundRect(ctx, 36 + w1 + 10, 24 + st, w2, 56, 8); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.fillText(l2, 36 + w1 + 30, 53 + st);
       chromeRight = 36 + w1 + 10 + w2;
       const cat = catOf(d.category);
-      if (cat && cat.id !== "news") { const cl = bi(d, cat.label, cat.en); ctx.font = `700 22px ${FONT}`; const cw = ctx.measureText(cl).width + 32; ctx.fillStyle = cat.color; roundRect(ctx, 36, 124 + st, cw, 40, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(cl, 52, 145 + st); }
+      if (cat && cat.id !== "news") { const cl = bi(d, cat.label, cat.en); ctx.font = `700 22px ${FONT}`; const cw = ctx.measureText(cl).width + 32; ctx.fillStyle = cat.color; roundRect(ctx, 36, 88 + st, cw, 40, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(cl, 52, 109 + st); }
     }
     if (d.studio === "news" && !ov.ticker) {
       const ty = H - 92 - stackGeom(d, ov, W, H).lift;
@@ -656,8 +659,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const pl = bi(d, "የውይይት መድረክ", "DISCUSSION");
       ctx.font = `700 28px ${FONT}`; const pw = ctx.measureText(pl).width + 36;
       chromeRight = 36 + pw;
-      ctx.fillStyle = accent; roundRect(ctx, 36, 60 + st, pw, 56, 8); ctx.fill();
-      ctx.fillStyle = "#111"; ctx.textBaseline = "middle"; ctx.fillText(pl, 52, 89 + st);
+      ctx.fillStyle = accent; roundRect(ctx, 36, 24 + st, pw, 56, 8); ctx.fill();
+      ctx.fillStyle = "#111"; ctx.textBaseline = "middle"; ctx.fillText(pl, 52, 53 + st);
     }
 
     // broadcast branding: TikTok Mizan logo (top-right), live clock, weather strip, scrolling breaking-news ticker
@@ -810,7 +813,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     // subtitles
     const hookShown = !!hookDur && t < hookDur;
-    if (seg && !(hookShown && seg.kind === "hook") && !outroOn) {
+    if (seg && !hookShown && !outroOn) { // the BREAKING lower-third already carries the text while it shows
       const anim = d.style.textAnim || "none";
       const into = t - seg.start, span = Math.max(0.1, seg.end - seg.start);
       const pop = anim === "pop" ? Math.min(1, 0.6 + into / 0.2 * 0.4) : 1;
@@ -924,12 +927,12 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const tag = "ማስታወቂያ • SPONSORED";
     ctx.font = `800 24px ${FONT}`; ctx.textBaseline = "middle"; ctx.textAlign = "left";
     const tw = ctx.measureText(tag).width + 40;
-    ctx.fillStyle = "#b7791f"; roundRect(ctx, 36, 60 + st, tw, 50, 8); ctx.fill();
-    ctx.fillStyle = "#fff"; ctx.fillText(tag, 56, 86 + st);
-    ctx.fillStyle = "rgba(0,0,0,0.55)"; roundRect(ctx, 36 + tw + 10, 60 + st, 50, 50, 25); ctx.fill();
-    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(String(Math.ceil(left)), 36 + tw + 35, 86 + st); ctx.textAlign = "left";
-    ctx.fillStyle = "rgba(255,255,255,0.25)"; ctx.fillRect(36, 118 + st, tw + 60, 5);
-    ctx.fillStyle = accent; ctx.fillRect(36, 118 + st, (tw + 60) * Math.min(1, el / ab.len), 5);
+    ctx.fillStyle = "#b7791f"; roundRect(ctx, 36, 24 + st, tw, 50, 8); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.fillText(tag, 56, 50 + st);
+    ctx.fillStyle = "rgba(0,0,0,0.55)"; roundRect(ctx, 36 + tw + 10, 24 + st, 50, 50, 25); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(String(Math.ceil(left)), 36 + tw + 35, 50 + st); ctx.textAlign = "left";
+    ctx.fillStyle = "rgba(255,255,255,0.25)"; ctx.fillRect(36, 82 + st, tw + 60, 5);
+    ctx.fillStyle = accent; ctx.fillRect(36, 82 + st, (tw + 60) * Math.min(1, el / ab.len), 5);
     // ad text card (bottom, clear of TikTok's buttons and caption)
     const main = (sp.text || "").trim(), sub = (sp.textEn || "").trim(), name = (sp.name || "").trim();
     if (main || sub || name) {
@@ -949,7 +952,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       if (name && main) { ctx.fillStyle = "#b7791f"; ctx.font = `700 24px ${FONT}`; ctx.fillText(name, x0 + 28, y - lh / 2 + 22); }
       ctx.restore();
     }
-    if (imgs.current.logo) { const lg = imgs.current.logo, lw = 110, lh2 = (lg.height / lg.width) * lw; ctx.globalAlpha = 0.9; ctx.drawImage(lg, W - 24 - lw, 56 + st, lw, lh2); ctx.globalAlpha = 1; }
+    if (imgs.current.logo) { const lg = imgs.current.logo, lw = 110, lh2 = (lg.height / lg.width) * lw; ctx.globalAlpha = 0.9; ctx.drawImage(lg, W - 24 - lw, 20 + st, lw, lh2); ctx.globalAlpha = 1; }
   }
   /** When the commercial starts: the first sentence boundary at/after ~15 s (or the set time), never in the last 4 s. */
   function adAt(): number {

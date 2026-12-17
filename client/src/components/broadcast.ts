@@ -125,7 +125,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
   ctx.save(); ctx.textBaseline = "middle"; ctx.textAlign = "left";
   // ---- brand logo, top-right (uploaded logo, or the TikTok Mizan wordmark)
   const st = safeTop(d);
-  let logoBottom = 60 + st;
+  let logoBottom = 24 + st;
   if (ov.logo) {
     let sc = Math.max(0.3, Math.min(2.6, d.logoScale ?? 1.6));
     const xR = W - 24;
@@ -140,10 +140,10 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
       ctx.font = `700 15px "Inter", ${FONT}`; const tw = parts.length > 1 ? ctx.measureText(parts.slice(0, -1).join(" ").toUpperCase()).width : 0;
       base = Math.max(mw, tw) + 34;
     }
-    let yT = 52 + st;
+    let yT = 16 + st;
     if (base * sc > room) {
       if (room / base >= 0.75) sc = room / base; // shrink a little so it sits beside the chips
-      else yT = 130 + st;                            // no room on the top row: keep the size, move below the chips
+      else yT = 94 + st;                            // no room on the top row: keep the size, move below the chips
     }
     if (logo && logo.width) {
       const lw = Math.min(150 * sc, (logo.width / logo.height) * 74 * sc), lh = (logo.height / logo.width) * lw;

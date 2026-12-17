@@ -273,7 +273,11 @@ export function registerFeatures(app: Express, d: Deps) {
       let audioName = "", duration = 0;
       if (isVideo || isAudio) {
         audioName = `voice-${rid()}.mp3`;
-        const ok = await ff(["-i", mp(name), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k", mp(audioName)]);
+        // ?clean=1 (recorded journalist voice): rumble/hiss filter, gentle compressor, broadcast loudness (-16 LUFS)
+        const clean = req.query.clean === "1" && isAudio;
+        const af = ["-af", "highpass=f=80,lowpass=f=12000,afftdn=nf=-25,acompressor=threshold=-20dB:ratio=3:attack=10:release=200,loudnorm=I=-16:TP=-1.5:LRA=11"];
+        let ok = await ff(["-i", mp(name), "-vn", "-ac", "1", "-ar", "44100", ...(clean ? af : []), "-b:a", "128k", mp(audioName)]);
+        if (!ok && clean) ok = await ff(["-i", mp(name), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k", mp(audioName)]);
         if (!ok) audioName = isAudio ? name : "";
         duration = audioName ? await audioDuration(mp(audioName)) : 0;
       }

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { queryClient, apiRequest, API_BASE, authHeaders } from "@/lib/queryClient";
 import type { Project } from "@shared/schema";
 import {
-  type ProjectData, type Script, type Check, emptyProject, postCached, buildSegments, scoreHook, scriptText, postJSON, VOICES, EDGE_VOICES, edgeVoiceId, media,
+  presenterId, type ProjectData, type Script, type Check, emptyProject, postCached, buildSegments, scoreHook, scriptText, postJSON, VOICES, EDGE_VOICES, edgeVoiceId, media,
   sanitizeProject, scriptParts, segmentsFromTimings, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
   PRESENTERS, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
@@ -33,6 +33,7 @@ import { ViralKit } from "@/components/ViralKit";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { shareVideoFile } from "@/lib/share";
 import { ClipsPanel } from "@/components/ClipsPanel";
+import { VoiceRecorder } from "@/components/VoiceRecorder";
 import {
   Sparkles, TrendingUp, FileText, Mic, Film, ShieldCheck, CheckCircle2, FolderOpen, UserCog, Loader2, Wand2,
   RefreshCw, Upload, Download, ExternalLink, Copy, AlertTriangle, XCircle, Circle, Plus, Trash2, Lock,
@@ -77,9 +78,9 @@ function scriptFromLines(lines: { start?: number; end?: number; text: string }[]
   return { title, hook: L[0], body: L.slice(1, -1), cta: L[L.length - 1] };
 }
 
-async function uploadFile(file: File): Promise<any> {
+async function uploadFile(file: File, opts: { clean?: boolean } = {}): Promise<any> {
   const ext = (file.name.split(".").pop() || file.type.split("/")[1] || "bin").toLowerCase();
-  const r = await fetch(`${API_BASE}/api/upload?ext=${encodeURIComponent(ext)}`, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
+  const r = await fetch(`${API_BASE}/api/upload?ext=${encodeURIComponent(ext)}${opts.clean ? "&clean=1" : ""}`, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).message; } catch {} throw new Error(m); }
   return r.json();
 }
@@ -339,6 +340,14 @@ export default function Home() {
     if (r.audioUrl) setData((x) => ({ ...x, audioUrl: r.audioUrl, duration: Number(r.duration) || 0, ownVoice: true, segments: x.script ? buildSegments(x.script, Number(r.duration) || 0) : x.segments, ...invalidateApproval(x) }));
     toast({ title: r.isVideo ? "ቪዲዮው ተጭኗል" : "ድምጹ ተጭኗል", description: "ድምጹ የቪዲዮው ድምጽ ሆኗል። አሁን ጽሑፉን ማውጣት ትችላለህ።" });
   });
+  // "የራስህ ድምፅ": recorded / uploaded journalist voice → cleaned on the server → the video's voice track
+  const applyOwnVoice = (file: File) => run("own-voice", async () => {
+    const r = await uploadFile(file, { clean: true });
+    if (!r.audioUrl) throw new Error("ድምፁን ማንበብ አልተቻለም፤ mp3 ወይም m4a ፋይል ሞክር።");
+    const dur = Number(r.duration) || 0;
+    setData((x) => ({ ...x, audioUrl: r.audioUrl, duration: dur, ownVoice: true, segments: x.script ? buildSegments(x.script, dur) : x.segments, ...invalidateApproval(x) }));
+    toast({ title: "ድምፅህ ገብቷል ✅", description: `${dur.toFixed(1)} ሰከንድ · ንዑስ-ርዕሶቹ በድምፅህ ርዝመት ተቀናብረዋል።` });
+  });
   const transcribe = () => run("stt", async () => {
     if (!data.audioUrl) throw new Error("መጀመሪያ ድምጽ ወይም ቪዲዮ ጫን");
     const r = await postJSON<{ text: string; lines: { start: number; end: number; text: string }[] }>("/api/transcribe", { audioUrl: data.audioUrl, language: data.language || "am" });
@@ -484,7 +493,7 @@ export default function Home() {
   });
   const markManual = (p: string) => up({ posted: { ...(data.posted || {}), [p]: { at: new Date().toISOString(), manual: true } } });
   const presenterGallery = (key: "stockA" | "stockB", label: string) => {
-    const cur = (data as any)[key] || (key === "stockA" ? "f1" : "m1");
+    const cur = presenterId((data as any)[key]) || (key === "stockA" ? "f1" : "m1");
     const g = PRESENTERS.find((p) => p.id === cur)?.gender || "f";
     return (
       <div className="space-y-2 rounded-lg border border-border p-3" data-testid={`gallery-${key}`}>
@@ -910,6 +919,8 @@ export default function Home() {
           <label className="flex items-center gap-2 text-xs">Gemini <Switch checked={!edgeOn} onCheckedChange={(v) => up({ ttsEngine: v ? "gemini" : "edge" })} data-testid="switch-tts-gemini" /></label>
         </div>
       </div>
+
+      <VoiceRecorder script={s ? scriptText(s) : ""} busy={!!busy} onUse={applyOwnVoice} onAutocut={autocut} canAutocut={!!data.ownVoice && !!data.audioUrl && !data.bgVideoUrl} />
 
       <div className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex items-center gap-2 font-semibold"><Film className="h-4 w-4 text-primary" /> ስቱዲዮና አቅራቢ</div>

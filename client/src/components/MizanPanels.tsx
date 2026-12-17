@@ -71,12 +71,16 @@ export function NewsRadar({ data, onMake, busy }: { data: ProjectData; onMake: (
   const [onlyCat, setOnlyCat] = useState(false);
   const [ask, setAsk] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const q = useQuery<any>({ queryKey: ["/api/news-radar"], staleTime: 30 * 60 * 1000, refetchInterval: 60 * 60 * 1000 });
+  // refresh every time the app is opened / brought back, and every 20 min while open
+  const q = useQuery<any>({ queryKey: ["/api/news-radar"], staleTime: 10 * 60 * 1000, refetchOnMount: "always", refetchOnWindowFocus: true, refetchInterval: 20 * 60 * 1000 });
   const refresh = async () => {
     setRefreshing(true);
     try { const r = await fetch(`${(await import("@/lib/queryClient")).API_BASE}/api/news-radar?refresh=1`).then((x) => x.json()); queryClient.setQueryData(["/api/news-radar"], r); } finally { setRefreshing(false); }
   };
-  const all: RadarItem[] = q.data?.items || [];
+  // drop stories older than 3 h whenever enough newer ones exist (a phone may show an old cached list)
+  const raw: RadarItem[] = q.data?.items || [];
+  const fresh = raw.filter((x) => Date.now() - new Date(x.at).getTime() <= 3 * 3600 * 1000);
+  const all: RadarItem[] = fresh.length >= 6 ? fresh : raw;
   const cat = data.category || "news";
   const list = all.filter((x) => (scope === "all" || x.scope === scope) && (!onlyCat || cat === "news" || x.category === cat)).slice(0, 24);
   return (
@@ -120,7 +124,7 @@ export function NewsRadar({ data, onMake, busy }: { data: ProjectData; onMake: (
             })}
           </ul>
         )}
-      {q.data?.observed_at && <p className="mt-2 text-xs text-muted-foreground">የተሰበሰበበት፦ {new Date(q.data.observed_at).toLocaleString()} · በየሰዓቱ ይታደሳል · ምንጮች፦ {(q.data.sources || []).filter((s: any) => s.ok).map((s: any) => s.name).join("፣ ")}</p>}
+      {q.data?.observed_at && <p className="mt-2 text-xs text-muted-foreground">የተሰበሰበበት፦ {new Date(q.data.observed_at).toLocaleString()} · መተግበሪያው ሲከፈት እና በየ20 ደቂቃው ይታደሳል · ከ3 ሰዓት በላይ የቆዩ በአዳዲሶች ይተካሉ · ምንጮች፦ {(q.data.sources || []).filter((s: any) => s.ok).map((s: any) => s.name).join("፣ ")}</p>}
       <p className="mt-1 text-xs text-muted-foreground">ከመለጠፍህ በፊት ዜናውን ከዋናው ምንጭ አረጋግጥ፤ ስክሪፕቱ ምንጩን በስም ይጠቅሳል።</p>
     </div>
   );
