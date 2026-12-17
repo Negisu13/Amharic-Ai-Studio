@@ -216,7 +216,7 @@ Also give 2 alternative hooks.${studio === "panel" ? `\n"speakers" lists who say
     const rules = `Check against ${platform} Community Guidelines and Ethiopian context: hate speech or ethnic incitement, violence, harassment/defamation of real people, misinformation or unverified claims, dangerous health/financial advice, sexual content, minors, spam/misleading title, copyrighted material mentions, AI-generated content disclosure.
 Write summary, rule names and notes in Amharic (for the creator). Write the publish metadata (caption, hashtags, thumbnailText, replies) in ${ml}, the language of the video.`;
     const shape = `{"status":"green|yellow|red","summary":"one Amharic sentence","items":[{"rule":"Amharic rule name","ok":true,"note":"short Amharic note"}],
-"caption":"${ml} caption max 150 chars","hashtags":["#... (6-8 complete hashtags, never cut a word, ${ml === "Amharic" ? "mix Amharic and English" : `in ${ml} and English`}, suitable for all target platforms)", "..."],"thumbnailText":"max 5 words in ${ml}","replies":["2 short comment reply drafts in ${ml}"]}`;
+"caption":"${ml} caption max 150 chars","hashtags":["#... (6-8 complete hashtags, never cut a word, ${ml === "Amharic" ? "mix Amharic and English" : `in ${ml} and English`}, suitable for all target platforms, always including #MizanMedia)", "..."],"thumbnailText":"max 5 words in ${ml}","replies":["2 short comment reply drafts in ${ml}"]}`;
     return { ml, platform, rules, shape, language };
   }
 

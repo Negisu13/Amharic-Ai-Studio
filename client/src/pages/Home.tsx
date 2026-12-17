@@ -464,7 +464,7 @@ export default function Home() {
     }
     const title = sc?.title || data.topic || "";
     const caption = [sc?.hook || title, sc?.cta].filter(Boolean).join("\n").trim() || title;
-    const hashtags = cleanTags([catOf(data.category)?.label, "TikTokMizan", "ኢትዮጵያ", ...String(data.topic || "").split(/\s+/).slice(0, 2)]).slice(0, 8);
+    const hashtags = cleanTags([catOf(data.category)?.label, "MizanMedia", "ኢትዮጵያ", ...String(data.topic || "").split(/\s+/).slice(0, 2)]).slice(0, 8);
     up({ check: { ...(cur || {}), caption, hashtags } as any });
     return { caption, hashtags };
   };

@@ -391,7 +391,7 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
     const query = String(q || "").replace(/[<>"#%{}|\\^`\[\]]/g, " ").trim().slice(0, 80);
     if (!query) return "";
     const cands: string[] = [];
-    const get = async (url: string, headers: Record<string, string> = {}) => { const r = await fetch(url, { headers: { "User-Agent": "TikTokMizanStudio/1.0", ...headers } }); if (!r.ok) throw new Error(`stock ${r.status}`); return r.json() as any; };
+    const get = async (url: string, headers: Record<string, string> = {}) => { const r = await fetch(url, { headers: { "User-Agent": "MizanMediaStudio/1.0", ...headers } }); if (!r.ok) throw new Error(`stock ${r.status}`); return r.json() as any; };
     if (process.env.PEXELS_API_KEY) {
       try { const j = await get(`https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&orientation=portrait&per_page=6`, { Authorization: process.env.PEXELS_API_KEY }); for (const p of j.photos || []) cands.push(p.src?.portrait || p.src?.large); } catch (e) { console.error("pexels", e); }
     }
@@ -406,7 +406,7 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
     for (const u of cands.filter(Boolean)) {
       if (stockSeen.has(u)) continue;
       try {
-        const r = await fetch(u, { headers: { "User-Agent": "TikTokMizanStudio/1.0" } });
+        const r = await fetch(u, { headers: { "User-Agent": "MizanMediaStudio/1.0" } });
         const type = r.headers.get("content-type") || "";
         if (!r.ok || !type.startsWith("image/")) continue;
         const buf = Buffer.from(await r.arrayBuffer());

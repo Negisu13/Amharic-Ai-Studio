@@ -1,4 +1,4 @@
-// TikTok Mizan features: hourly news radar, weather, category guardrail, evidence-photo analysis.
+// Mizan Media features: hourly news radar, weather, category guardrail, evidence-photo analysis.
 import type { Express, Response } from "express";
 import path from "node:path";
 import fs from "node:fs";
@@ -72,7 +72,7 @@ async function buildRadar(ctx: Ctx) {
   // one LLM pass: Amharic headline + category for every item (falls back to keywords on failure)
   try {
     const list = items.map((x, i) => `${i}. ${x.title}${x.summary ? " — " + x.summary.slice(0, 120) : ""}`).join("\n");
-    const out = await ctx.llmJSON(ctx.SYS, `Classify each news headline into exactly one TikTok Mizan category: news (general/disaster/crime/other), sport, economic, political, tech, social. Also write a short neutral Amharic headline (max 12 words, Ge'ez script, keep names accurate, no exaggeration).
+    const out = await ctx.llmJSON(ctx.SYS, `Classify each news headline into exactly one Mizan Media category: news (general/disaster/crime/other), sport, economic, political, tech, social. Also write a short neutral Amharic headline (max 12 words, Ge'ez script, keep names accurate, no exaggeration).
 Headlines:
 ${list}
 Return JSON: {"items":[{"i":0,"c":"sport","am":"..."}]}`);
@@ -107,7 +107,7 @@ async function fromOpenMeteo() {
 async function fromMetNo() {
   const out = await Promise.all(CITIES.map(async (c) => {
     try {
-      const r = await fetch(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${c.lat}&lon=${c.lon}`, { headers: { "User-Agent": "TikTokMizanStudio/1.0 negisubsisay@gmail.com" }, signal: AbortSignal.timeout(10000) });
+      const r = await fetch(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${c.lat}&lon=${c.lon}`, { headers: { "User-Agent": "MizanMediaStudio/1.0 negisubsisay@gmail.com" }, signal: AbortSignal.timeout(10000) });
       const j: any = await r.json();
       const ts = j?.properties?.timeseries?.[0]?.data;
       const temp = ts?.instant?.details?.air_temperature;
@@ -143,14 +143,14 @@ export function registerMizan(app: Express, ctx: Ctx) {
     try { res.json(await fetchWeather()); } catch (e) { ctx.fail(res, e); }
   });
 
-  // Smart category guardrail: does the topic fit the selected TikTok Mizan category?
+  // Smart category guardrail: does the topic fit the selected Mizan Media category?
   app.post("/api/category-check", async (req, res) => {
     try {
       const { topic = "", category = "news", script = "" } = req.body || {};
       const text = `${topic} ${script}`.slice(0, 1500);
       let out: any = null;
       try {
-        out = await ctx.llmJSON(ctx.SYS, `A TikTok Mizan creator selected the category "${category}" for this topic. Categories: news (general news, disasters, crime, anything not fitting the others), sport, economic, political, tech, social.
+        out = await ctx.llmJSON(ctx.SYS, `A Mizan Media creator selected the category "${category}" for this topic. Categories: news (general news, disasters, crime, anything not fitting the others), sport, economic, political, tech, social.
 Topic/script: """${text}"""
 Decide the single best category. "match" is true if the selected category is acceptable (for "news" accept anything newsworthy unless it is clearly one of the specific categories).
 Return JSON: {"best":"sport","match":false,"confidence":0.0-1.0,"reason":"one short Amharic sentence"}`);
@@ -188,5 +188,5 @@ Return ONLY JSON: {"desc":"2-3 neutral Amharic sentences of what is visible (tex
 
 export function categoryPrompt(category?: string) {
   const c = category && CATEGORIES[category];
-  return c ? `\nTikTok Mizan category: ${c.en} (${c.am}). Keep the script strictly within this category.` : "";
+  return c ? `\nMizan Media category: ${c.en} (${c.am}). Keep the script strictly within this category.` : "";
 }

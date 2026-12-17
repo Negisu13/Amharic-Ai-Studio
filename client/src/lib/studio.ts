@@ -101,7 +101,7 @@ export type Backdrop = { id: string; url: string; label: string; swatch: string 
 export const BACKDROPS: Backdrop[] = [
   { id: "mizan-live", url: "./backdrops/mizan-live.jpg", label: "ሚዛን ሚዲያ — ሁለት አቅራቢዎች (ቀጥታ)", swatch: "#d4a72c" },
   { id: "mizan-media", url: "./backdrops/mizan-media.jpg", label: "ሚዛን ሚዲያ ስቱዲዮ", swatch: "#e0b53a" },
-  { id: "mizan-studio", url: "./backdrops/mizan-studio.jpg", label: "የቲክቶክ ሚዛን ስቱዲዮ", swatch: "#c9a23a" },
+  { id: "mizan-studio", url: "./backdrops/mizan-studio.jpg", label: "የቲክቶክ ሚዛን ስቱዲዮ (የቀድሞ)", swatch: "#c9a23a" },
   { id: "talk-green", url: "./backdrops/talk-green.jpg", label: "ኤመራልድ ቶክ-ሾው", swatch: "#14513f" },
   { id: "news-blue", url: "./backdrops/news-blue.jpg", label: "ሰማያዊ የዜና ስቱዲዮ", swatch: "#1b4f9c" },
   { id: "podcast-warm", url: "./backdrops/podcast-warm.jpg", label: "ሞቃት ፖድካስት", swatch: "#8a5a2b" },
@@ -112,7 +112,7 @@ export const BACKDROPS: Backdrop[] = [
   { id: "office", url: "./backdrops/office.jpg", label: "ሚኒማሊስት ቢሮ", swatch: "#c9ccd0" },
 ];
 export const BG_COLORS = ["#0f3d30", "#123a6b", "#5b1f1f", "#3d1f5b", "#6b4a12", "#111111", "#e8ece9", "#b3261e"];
-export const defaultBackdrop = (studio: string) => (studio === "news" ? "mizan-studio" : studio === "panel" ? "mizan-live" : "");
+export const defaultBackdrop = (studio: string) => (studio === "news" ? "mizan-media" : studio === "panel" ? "mizan-live" : "");
 /** The live Mizan Media studio with both anchors seated at the desk (used for two-anchor news and the intro/outro). */
 export const LIVE_STUDIO_URL = "./backdrops/mizan-live.jpg";
 export const MIZAN_LOGO_URL = "./brand/mizan-media-logo.png";
@@ -145,7 +145,7 @@ export const catOf = (id?: string) => MIZAN_CATEGORIES.find((c) => c.id === id);
 /** Broadcast overlay defaults: on for news and panel shows. */
 export const overlayOf = (d: { overlay?: ProjectData["overlay"]; studio: string }) => {
   const on = d.studio !== "solo";
-  return { logo: d.overlay?.logo ?? true, brandText: d.overlay?.brandText ?? "TikTok Mizan", clock: d.overlay?.clock ?? on, weather: d.overlay?.weather ?? d.studio === "news", ticker: d.overlay?.ticker ?? d.studio === "news" };
+  return { logo: d.overlay?.logo ?? true, brandText: !d.overlay?.brandText || /^tiktok mizan$/i.test(d.overlay.brandText.trim()) ? "Mizan Media" : d.overlay.brandText, clock: d.overlay?.clock ?? on, weather: d.overlay?.weather ?? d.studio === "news", ticker: d.overlay?.ticker ?? d.studio === "news" };
 };
 /** Which languages are shown on screen: "main" = the video's own language, "other" = its translation, "both". */
 export const langShow = (d: { language?: string; textLang?: string }) => {

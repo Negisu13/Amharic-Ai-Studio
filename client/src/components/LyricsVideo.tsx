@@ -75,7 +75,7 @@ function useImg(url?: string) {
 export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: { open: boolean; onOpenChange: (v: boolean) => void; track: LyricTrack | null; logoUrl?: string; onExported: (r: VideoExport) => void }) {
   const { toast } = useToast();
   const [title, setTitle] = useState("");
-  const [producer, setProducer] = useState("Negisu Sisay • የቲክቶክ ሚዛን");
+  const [producer, setProducer] = useState("Negisu Sisay • ሚዛን ሚዲያ");
   const [lead, setLead] = useState(6);
   const [tail, setTail] = useState(4);
   const [logoSc, setLogoSc] = useState(1);
@@ -88,7 +88,7 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
   const [busy, setBusy] = useState(false);
   const [file, setFile] = useState("");
   const [caption, setCaption] = useState("");
-  const [tags, setTags] = useState("#ሙዚቃ #ኢትዮጵያ #TikTokMizan #AIMusic");
+  const [tags, setTags] = useState("#ሙዚቃ #ኢትዮጵያ #MizanMedia #AIMusic");
   const [post, setPost] = useState(false);
   const [res, setRes] = useState<Record<string, { ok: boolean; message: string }>>({});
   const [sending, setSending] = useState("");
@@ -96,7 +96,7 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
 
   const [logoOv, setLogoOv] = useState<string>(() => { try { return localStorage.getItem("lyricsLogo") || ""; } catch { return ""; } });
   const [logoBusy, setLogoBusy] = useState(false);
-  const logo = useImg(logoOv || logoUrl || "/tiktok-mizan-logo.jpg");
+  const logo = useImg(logoOv || logoUrl || "./brand/mizan-media-logo.png");
   const bgImg = useImg(bgUrl);
   const theme = THEMES.find((x) => x.id === themeId) || THEMES[THEMES.length - 1];
   const cv = useRef<HTMLCanvasElement>(null);
@@ -114,7 +114,7 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
   useEffect(() => {
     if (!open || !track) return;
     setTitle(track.title); setLyrics(track.lyrics || ""); setBgUrl(""); setThemeId((THEMES.find((x) => x.kw.test(track.lyrics || "")) || THEMES[THEMES.length - 1]).id); setFile(""); setPost(false); setRes({}); setPlaying(false);
-    setCaption(`${track.title} 🎵\nፕሮዲውሰር / Producer: Negisu Sisay • የቲክቶክ ሚዛን`);
+    setCaption(`${track.title} 🎵\nፕሮዲውሰር / Producer: Negisu Sisay • ሚዛን ሚዲያ`);
     const a = new Audio(); a.crossOrigin = "anonymous"; a.preload = "auto"; a.src = media(track.url);
     a.onloadedmetadata = () => setDur(a.duration || 0);
     a.onended = () => { if (rec.current) stopRec(); setPlaying(false); };
@@ -163,7 +163,7 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
       ctx.save(); ctx.globalAlpha = alpha;
       if (lg && lg.width && Math.abs(lg.width / lg.height - 1) < 0.12) { const s = 150 * ls0, cx = W - 110 - s / 2, cy = 150 + s / 2, cw = lg.width * 0.84, ch = lg.height * 0.84; ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, s / 2, 0, Math.PI * 2); ctx.clip(); ctx.drawImage(lg, (lg.width - cw) / 2, (lg.height - ch) / 2, cw, ch, cx - s / 2, cy - s / 2, s, s); ctx.restore(); ctx.beginPath(); ctx.arc(cx, cy, s / 2, 0, Math.PI * 2); ctx.strokeStyle = "#E0B53A"; ctx.lineWidth = 3; ctx.stroke(); }
       else if (lg && lg.width) { const lw = Math.min(150 * ls0, (lg.width / lg.height) * 120 * ls0), lh = (lg.height / lg.width) * lw; ctx.drawImage(lg, W - 110 - lw, 150, lw, lh); }
-      else { ctx.fillStyle = "rgba(6,8,14,0.78)"; rr(ctx, W - 110 - 180 * ls0, 150, 180 * ls0, 56 * ls0, 10 * ls0); ctx.fill(); ctx.strokeStyle = "#E0B53A"; ctx.lineWidth = 2.5; ctx.stroke(); ctx.fillStyle = "#fff"; ctx.font = `900 ${Math.round(26 * ls0)}px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("TIKTOK MIZAN", W - 110 - 90 * ls0, 150 + 28 * ls0); }
+      else { ctx.fillStyle = "rgba(6,8,14,0.78)"; rr(ctx, W - 110 - 180 * ls0, 150, 180 * ls0, 56 * ls0, 10 * ls0); ctx.fill(); ctx.strokeStyle = "#E0B53A"; ctx.lineWidth = 2.5; ctx.stroke(); ctx.fillStyle = "#fff"; ctx.font = `900 ${Math.round(26 * ls0)}px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("MIZAN MEDIA", W - 110 - 90 * ls0, 150 + 28 * ls0); }
       ctx.restore();
     };
     const cover = t < COVER ? 1 : Math.max(0, 1 - (t - COVER) / 0.5);

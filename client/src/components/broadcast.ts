@@ -135,7 +135,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     let base = 150;
     if (logo && logo.width) base = Math.abs(logo.width / logo.height - 1) < 0.12 ? 104 : Math.min(150, (logo.width / logo.height) * 74);
     else {
-      const parts = (ov.brandText || "TikTok Mizan").trim().split(/\s+/);
+      const parts = (ov.brandText || "Mizan Media").trim().split(/\s+/);
       ctx.font = `900 34px "Inter", ${FONT}`; const mw = ctx.measureText(parts[parts.length - 1].toUpperCase()).width;
       ctx.font = `700 15px "Inter", ${FONT}`; const tw = parts.length > 1 ? ctx.measureText(parts.slice(0, -1).join(" ").toUpperCase()).width : 0;
       base = Math.max(mw, tw) + 34;
@@ -156,7 +156,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
       } else { ctx.drawImage(logo, xR - lw, yT, lw, lh); logoBottom = yT + lh; }
       ctx.globalAlpha = 1;
     } else {
-      const parts = (ov.brandText || "TikTok Mizan").trim().split(/\s+/);
+      const parts = (ov.brandText || "Mizan Media").trim().split(/\s+/);
       const top = parts.length > 1 ? parts.slice(0, -1).join(" ") : "";
       const main = parts[parts.length - 1].toUpperCase();
       ctx.save(); ctx.translate(xR, yT); ctx.scale(sc, sc);
@@ -258,7 +258,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     } else {
     // headlines: one at a time, shown in full (wrapped / shrunk to fit), crossfading
     const slides = tickerSlides(d);
-    if (!slides.length) slides.push(["TikTok Mizan"]);
+    if (!slides.length) slides.push(["ሚዛን ሚዲያ"]);
     const per = 3.6, i = Math.floor(t / per) % slides.length, ph = t % per;
     const fin = Math.min(1, ph / 0.3), fout = Math.min(1, (per - ph) / 0.25), al = Math.min(fin, fout);
     const maxW = right - 24 - 14;

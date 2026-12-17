@@ -199,7 +199,7 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
   const [msg, setMsg] = useState("");
   const [recording, setRecording] = useState(false);
   const [caption, setCaption] = useState("");
-  const [tags, setTags] = useState("#ፕራንክ #Prank #TikTokMizan");
+  const [tags, setTags] = useState("#ፕራንክ #Prank #MizanMedia");
 
   const cv = useRef<HTMLCanvasElement>(null);
   const R = useRef<any>({});

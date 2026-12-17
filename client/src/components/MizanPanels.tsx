@@ -40,7 +40,7 @@ export function CategoryTabs({ data, up, guard, setGuard, onProceed }: { data: P
   return (
     <div className="space-y-2 rounded-xl border border-border bg-card p-4" data-testid="panel-mizan-category">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-sm font-semibold">TikTok Mizan — የዜና ዘርፍ</div>
+        <div className="text-sm font-semibold">ሚዛን ሚዲያ — የዜና ዘርፍ</div>
         {checking ? <span className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> AI እየፈተሸ ነው...</span> : <span className="flex items-center gap-1 text-xs text-muted-foreground"><ShieldCheck className="h-3 w-3" /> AI አራሚ በርቷል</span>}
       </div>
       <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6" role="tablist">
@@ -185,7 +185,7 @@ export function BroadcastPanel({ data, up, onLogo, radarHeads, onTranslate, tran
     <div className="space-y-3 rounded-lg border border-border p-3" data-testid="panel-broadcast">
       <div className="flex items-center gap-2 text-sm font-medium"><Tv className="h-4 w-4 text-primary" /> የቴሌቪዥን ብራንዲንግ (Broadcast Overlay)</div>
       <div className="flex items-center justify-between gap-3">
-        <div><div className="text-sm">የTikTok Mizan ሎጎ (ከላይ በቀኝ)</div><div className="text-xs text-muted-foreground">{data.logoUrl ? "የጫንከው ሎጎ ይታያል" : "የጽሑፍ ሎጎ ይታያል፤ የራስህን ሎጎ መጫን ትችላለህ"}</div></div>
+        <div><div className="text-sm">የሚዛን ሚዲያ ሎጎ (ከላይ በቀኝ)</div><div className="text-xs text-muted-foreground">{data.logoUrl ? "የጫንከው ሎጎ ይታያል" : "የሚዛን ሚዲያ አርማ በራሱ ይታያል — መጫን አያስፈልግም"}</div></div>
         <Switch checked={ov.logo} onCheckedChange={(v) => set({ logo: v })} data-testid="switch-overlay-logo" />
       </div>
       {ov.logo && (
@@ -193,7 +193,7 @@ export function BroadcastPanel({ data, up, onLogo, radarHeads, onTranslate, tran
           <Input value={ov.brandText} maxLength={24} onChange={(e) => set({ brandText: e.target.value })} className="h-8 max-w-[200px]" aria-label="የሎጎ ጽሑፍ" data-testid="input-brand-text" />
           <input ref={inp} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLogo(f); e.target.value = ""; }} data-testid="input-brand-logo" />
           <Button size="sm" variant="secondary" onClick={() => inp.current?.click()} data-testid="button-upload-brand-logo"><Upload className="h-4 w-4" /> ሎጎ ጫን</Button>
-          {data.logoUrl && <Button size="sm" variant="ghost" onClick={() => up({ logoUrl: "" })} data-testid="button-remove-brand-logo">የጽሑፍ ሎጎ ተጠቀም</Button>}
+          {data.logoUrl && <Button size="sm" variant="ghost" onClick={() => up({ logoUrl: "" })} data-testid="button-remove-brand-logo">የሚዛን ሚዲያ ሎጎ ተጠቀም</Button>}
         </div>
       )}
       <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">

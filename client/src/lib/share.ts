@@ -11,7 +11,7 @@ export async function shareVideoFile(name: string, caption: string): Promise<{ o
     const file = new File([blob], name.endsWith(".mp4") ? name : `${name}.mp4`, { type: blob.type || "video/mp4" });
     const nav: any = navigator;
     if (!nav.share || (nav.canShare && !nav.canShare({ files: [file] }))) return { ok: false, message: "ይህ አሳሽ ፋይል ማጋራት አይደግፍም — «አውርድ»ን ተጠቀም። መግለጫው ተቀድቷል።" };
-    await nav.share({ files: [file], title: "TikTok Mizan", text: caption });
+    await nav.share({ files: [file], title: "ሚዛን ሚዲያ Mizan Media", text: caption });
     return { ok: true, message: "የማጋሪያ ዝርዝሩ ተከፍቷል — TikTok ምረጥ፤ መግለጫው ተቀድቷል፣ ለጥፈው።" };
   } catch (e: any) {
     if (e?.name === "AbortError") return { ok: false, message: "ማጋራት ተሰርዟል።" };

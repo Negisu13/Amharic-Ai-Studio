@@ -245,7 +245,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const sA = usePresenterAssets(integ ? data.stockA || "f1" : undefined);
   const sB = usePresenterAssets(integ && data.studio === "panel" ? data.stockB || "m1" : undefined);
   const desk = useDeskAssets(integ ? deskOf(data) : undefined);
-  const logo = useImage(data.logoUrl);
+  const logo = useImage(data.logoUrl || MIZAN_LOGO_URL); // the ሚዛን ሚዲያ emblem unless the creator uploaded another logo
   const broll = useImages(data.broll);
   const evid = useImages((data.evidence || []).map((e) => e.url));
   const dataRef = useRef(data);
