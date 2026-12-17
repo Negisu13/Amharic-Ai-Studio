@@ -38,6 +38,9 @@ export type ProjectData = {
   brollQueries?: string[];        // English stock-photo search words per line (from the one-click pack)
   ttsEngine?: "edge" | "gemini"; // "edge" (default) = free Microsoft Edge neural voices, no quota; "gemini" = Gemini TTS preview
   presenterMode?: "auto" | "real" | "photo" | "avatar" | "wave" | "none";
+  anchorView?: AnchorView;        // "wave" photo cards · "scene" seated in the studio · "ai" Hedra talking-avatar video
+  showBroll?: boolean;            // AI/stock B-roll pictures during playback (off = studio + anchors only)
+  avatarVideos?: { A?: string; B?: string; key?: string }; // lip-synced talking-head MP4s for the current voice
   stockA?: string; stockB?: string;          // photorealistic AI presenter ids (see PRESENTERS)
   desk?: string;                              // studio desk: news | podcast | cultural | office | none
   lighting?: string;                          // studio lighting preset (see LIGHTING)
@@ -82,22 +85,35 @@ export const FONTS = [
 export const defaultAvatar: Avatar = { skin: "#8d5a3b", hair: "#1b1410", shirt: "#1F5C4A", style: "short" };
 export const defaultAvatarB: Avatar = { skin: "#6e4429", hair: "#120c08", shirt: "#7a2f2a", style: "wrap" };
 
-export type StockPresenter = { id: string; url: string; gender: "m" | "f"; label: string };
+export type StockPresenter = { id: string; url: string; gender: "m" | "f"; label: string; name: string };
 export const PRESENTERS: StockPresenter[] = [
-  { id: "f1", url: "./presenters/f1.jpg", gender: "f", label: "ሴት · ሹሩባ · ጥቁር ኮት" },
-  { id: "f2", url: "./presenters/f2.jpg", gender: "f", label: "ሴት · ከርል ፀጉር · ቀይ ኮት" },
-  { id: "f3", url: "./presenters/f3.jpg", gender: "f", label: "ሴት · የተሰበሰበ ፀጉር · ሰማያዊ ኮት" },
-  { id: "f4", url: "./presenters/f4.jpg", gender: "f", label: "ሴት · ሹሩባ · ቢጫ ኮት ከጥለት ጋር" },
-  { id: "f5", url: "./presenters/f5.jpg", gender: "f", label: "ሴት · ከርል ፀጉር · አረንጓዴ ኮት" },
-  { id: "f6", url: "./presenters/f6.jpg", gender: "f", label: "ሴት · ረጅም ፀጉር · ጥቁር ኮት (ህንዳዊት)" },
-  { id: "m1", url: "./presenters/m1.jpg", gender: "m", label: "ወንድ · ሱፍና ክራቫት · ሰማያዊ" },
-  { id: "m2", url: "./presenters/m2.jpg", gender: "m", label: "ወንድ · ወጣት · ኮትና ሸሚዝ" },
-  { id: "m3", url: "./presenters/m3.jpg", gender: "m", label: "ወንድ · ግራጫ ሱፍ (ህንዳዊ)" },
+  { id: "selam", url: "./presenters/selam.jpg", gender: "f", name: "ሰላም", label: "ሹሩባ · ጥቁር ኮት" },
+  { id: "betelhem", url: "./presenters/betelhem.jpg", gender: "f", name: "ቤተልሔም", label: "ከርል ፀጉር · ቀይ ኮት" },
+  { id: "rahel", url: "./presenters/rahel.jpg", gender: "f", name: "ራሔል", label: "የተሰበሰበ ፀጉር · ሰማያዊ ኮት" },
+  { id: "marta", url: "./presenters/marta.jpg", gender: "f", name: "ማርታ", label: "ሹሩባ · ቢጫ ኮት ከጥለት ጋር" },
+  { id: "nardos", url: "./presenters/nardos.jpg", gender: "f", name: "ናርዶስ", label: "ከርል ፀጉር · አረንጓዴ ኮት" },
+  { id: "priya", url: "./presenters/priya.jpg", gender: "f", name: "ፕሪያ", label: "ረጅም ፀጉር · ጥቁር ኮት" },
+  { id: "dawit", url: "./presenters/dawit.jpg", gender: "m", name: "ዳዊት", label: "ሰማያዊ ሱፍና ክራቫት" },
+  { id: "samuel", url: "./presenters/samuel.jpg", gender: "m", name: "ሳሙኤል", label: "ኮትና ሰማያዊ ሸሚዝ" },
+  { id: "arjun", url: "./presenters/arjun.jpg", gender: "m", name: "አርጁን", label: "ግራጫ ሱፍና ክራቫት" },
 ];
-// presenters removed in v12 → nearest new one (old saved projects keep working)
-const RETIRED: Record<string, string> = { m4: "m2", m5: "m1" };
+// older presenter ids → the current anchors (saved projects keep working)
+const RETIRED: Record<string, string> = { f1: "selam", f2: "betelhem", f3: "rahel", f4: "marta", f5: "nardos", f6: "priya", m1: "dawit", m2: "samuel", m3: "arjun", m4: "samuel", m5: "dawit" };
 export const presenterId = (id?: string) => (id && RETIRED[id]) || id;
-export const stockUrl = (id?: string) => PRESENTERS.find((p) => p.id === presenterId(id))?.url || "";
+export const DEFAULT_A = "selam", DEFAULT_B = "dawit";
+export const stockOf = (id?: string) => PRESENTERS.find((p) => p.id === presenterId(id));
+/** How the anchors appear: fast photo cards with a voice wave, seated in the 3-D studio, or a real talking-avatar video. */
+export type AnchorView = "wave" | "scene" | "ai";
+export const anchorViewOf = (d: { anchorView?: AnchorView; studio?: string }): AnchorView => d.anchorView || (d.studio === "panel" ? "wave" : "scene");
+/** On-screen name of anchor A/B: a typed name wins, else the chosen stock anchor's own name. */
+export function anchorName(d: any, k: "A" | "B") {
+  const typed = k === "A" ? d.style?.lowerName : d.style?.nameB ?? d.style?.lowerRole;
+  if (typed) return String(typed);
+  const own = k === "A" ? d.presenterUrl : d.presenterBUrl;
+  if (!own) return stockOf((k === "A" ? d.stockA : d.stockB) || (k === "A" ? DEFAULT_A : DEFAULT_B))?.name || "";
+  return k === "A" ? "አቅራቢ A" : "አቅራቢ B";
+}
+export const stockUrl = (id?: string) => stockOf(id)?.url || "";
 export const isStock = (url?: string) => !!url && url.includes("presenters/");
 export type Backdrop = { id: string; url: string; label: string; swatch: string };
 export const BACKDROPS: Backdrop[] = [
@@ -120,8 +136,10 @@ export const LIVE_STUDIO_URL = "./backdrops/mizan-live.jpg";
 export const MIZAN_LOGO_URL = "./brand/mizan-media-logo.png";
 /** Where the two seated anchors are in the live studio photo (fractions of width/height). */
 export const LIVE_SEATS = { A: { x: 0.388, y: 0.36 }, B: { x: 0.6, y: 0.37 } };
-export const backdropUrl = (d: { backdrop?: string; bgUrl: string; studio: string }) => {
-  const id = d.backdrop ?? defaultBackdrop(d.studio);
+export const backdropUrl = (d: { backdrop?: string; bgUrl: string; studio: string; anchorView?: AnchorView }) => {
+  let id = d.backdrop ?? defaultBackdrop(d.studio);
+  // the live two-anchor photo already has people in it: behind our own anchor cards use the empty studio instead
+  if (id === "mizan-live" && anchorViewOf(d) !== "scene") id = "mizan-media";
   if (!id || id === "ai") return d.bgUrl;
   if (id === "color") return "";
   return BACKDROPS.find((b) => b.id === id)?.url || d.bgUrl;

@@ -4,7 +4,7 @@ import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applySho
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, type ShotKind } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
-import { presenterId, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, LIVE_SEATS } from "@/lib/studio";
+import { presenterId, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, LIVE_SEATS } from "@/lib/studio";
 
 export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }> };
 
@@ -31,6 +31,28 @@ function useImage(src: string | undefined) {
   }, [src]);
   return img;
 }
+function useSilentVideo(src: string | undefined) {
+  const [v, setV] = useState<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (!src) { setV(null); return; }
+    const el = document.createElement("video");
+    el.crossOrigin = "anonymous"; el.muted = true; el.playsInline = true; el.preload = "auto";
+    el.src = media(src);
+    const ok = () => setV(el);
+    el.addEventListener("loadeddata", ok, { once: true });
+    el.load();
+    return () => { el.pause(); el.removeAttribute("src"); el.load(); setV(null); };
+  }, [src]);
+  return v;
+}
+/** Keep a talking-head clip on the narration clock (t seconds). */
+function syncVideo(v: HTMLVideoElement, t: number, playing: boolean) {
+  const target = Math.max(0, Math.min((v.duration || 0) - 0.05, t));
+  if (!playing) { if (!v.paused) v.pause(); if (Math.abs(v.currentTime - target) > 0.04) v.currentTime = target; return; }
+  if (Math.abs(v.currentTime - target) > 0.25) v.currentTime = target;
+  if (v.paused && t < (v.duration || 0)) v.play().catch(() => {});
+}
+
 function useImages(srcs: string[] | undefined) {
   const [imgs, setImgs] = useState<(HTMLImageElement | null)[]>([]);
   const key = (srcs || []).join("|");
@@ -239,14 +261,20 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const bg = useImage(backdropUrl(data));
   const pm = data.presenterMode || "auto";
   const wantsStock = pm === "real" || (pm === "auto" && data.studio !== "solo");
-  const presenter = useImage(data.presenterUrl || (wantsStock ? stockUrl(data.stockA || "f1") : ""));
-  const presenterB = useImage(data.presenterBUrl || (wantsStock || pm === "photo" ? stockUrl(data.stockB || "m1") : ""));
-  const integ = (pm === "real" || (pm === "auto" && data.studio !== "solo")) && !data.presenterUrl;
-  const sA = usePresenterAssets(integ ? presenterId(data.stockA) || "f1" : undefined);
-  const sB = usePresenterAssets(integ && data.studio === "panel" ? presenterId(data.stockB) || "m1" : undefined);
+  const presenter = useImage(data.presenterUrl || (wantsStock ? stockUrl(data.stockA || DEFAULT_A) : ""));
+  const presenterB = useImage(data.presenterBUrl || (wantsStock || pm === "photo" ? stockUrl(data.stockB || DEFAULT_B) : ""));
+  const view = anchorViewOf(data);
+  // seated in the 3-D studio only in "scene" view; "wave" (photo cards + voice wave) and "ai" (talking video) use the cards
+  const integ = (pm === "real" || (pm === "auto" && data.studio !== "solo")) && !data.presenterUrl && view === "scene";
+  const sA = usePresenterAssets(integ ? presenterId(data.stockA) || DEFAULT_A : undefined);
+  const sB = usePresenterAssets(integ && data.studio === "panel" ? presenterId(data.stockB) || DEFAULT_B : undefined);
+  // "እውነተኛ AI ቪዲዮ": lip-synced talking-head clips (Hedra) for the current voice track, drawn inside the anchor cards
+  const avOk = view === "ai" && !!data.avatarVideos && data.avatarVideos.key === data.audioUrl;
+  const vidA = useSilentVideo(avOk ? data.avatarVideos!.A : undefined);
+  const vidB = useSilentVideo(avOk && data.studio === "panel" ? data.avatarVideos!.B : undefined);
   const desk = useDeskAssets(integ ? deskOf(data) : undefined);
   const logo = useImage(data.logoUrl || MIZAN_LOGO_URL); // the ሚዛን ሚዲያ emblem unless the creator uploaded another logo
-  const broll = useImages(data.broll);
+  const broll = useImages(data.showBroll ? data.broll : undefined); // B-roll is off unless the creator turns it on
   const evid = useImages((data.evidence || []).map((e) => e.url));
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -266,8 +294,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const spImg = useImage(data.sponsor?.on && data.sponsor.url && !data.sponsor.isVideo ? data.sponsor.url : "");
   const live = useImage(LIVE_STUDIO_URL);   // Mizan Media live studio, both anchors seated (two-anchor desk + intro/outro)
   const mlogo = useImage(MIZAN_LOGO_URL);   // ሚዛን ሚዲያ emblem for the outro banner
-  const imgs = useRef({ bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg, live, mlogo });
-  imgs.current = { bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg, live, mlogo };
+  const imgs = useRef({ bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg, live, mlogo, vidA, vidB });
+  imgs.current = { bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg, live, mlogo, vidA, vidB };
 
   const duration = () => {
     const d = dataRef.current;
@@ -376,7 +404,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const bdId = d.backdrop ?? defaultBackdrop(d.studio);
     const liveImg = imgs.current.live;
     // two-anchor desk: the live Mizan Media studio photo (both anchors seated) replaces the composited presenters
-    const liveDesk = bdId === "mizan-live" && !!liveImg && !d.bgVideoUrl;
+    const liveDesk = bdId === "mizan-live" && !!liveImg && !d.bgVideoUrl && anchorViewOf(d) === "scene";
     // intro / outro: slow camera move over the live studio instead of a static empty frame
     const liveHold = hold && !!liveImg;
     const scene = integ && !!sA && (d.studio !== "panel" || !!sB) && pmode !== "avatar" && pmode !== "wave" && pmode !== "none" && !liveDesk && !liveHold;
@@ -539,7 +567,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     const cy = 610, r = 190;
     // Photorealistic presenter card (rounded portrait, active speaker glows and breathes with the voice)
-    const drawCard = (img: HTMLImageElement | null, cx: number, top: number, w: number, h: number, active: boolean, phase: number) => {
+    const drawCard = (img: HTMLImageElement | null, cx: number, top: number, w: number, h: number, active: boolean, phase: number, vid?: HTMLVideoElement | null) => {
       const lv = active ? level : 0;
       const k = active ? 1.035 + lv * 0.05 : 0.97;
       const cw = w * k, ch = h * k, x = cx - cw / 2, y = top + (h - ch) / 2;
@@ -548,7 +576,12 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       ctx.fillStyle = "rgba(0,0,0,0.35)"; roundRect(ctx, x, y, cw, ch, 28); ctx.fill();
       ctx.restore();
       ctx.save(); roundRect(ctx, x, y, cw, ch, 28); ctx.clip();
-      if (img) {
+      if (vid && vid.readyState >= 2) {
+        // real talking-head clip (lip-sync, blinking, head movement) on the narration clock
+        syncVideo(vid, t, clock.current.running);
+        cover(ctx, vid, x, y, cw, ch, 1.02);
+        if (!active) { ctx.fillStyle = "rgba(0,0,0,0.18)"; ctx.fillRect(x, y, cw, ch); }
+      } else if (img) {
         // gentle idle motion so the still portrait feels alive
         const bob = Math.sin(t * 1.3 + phase) * 3 + (active ? Math.sin(t * 9) * lv * 6 : 0);
         cover(ctx, img, x, y + bob - 6, cw, ch + 12, 1.04 + (active ? lv * 0.02 : 0));
@@ -592,8 +625,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const cardW = 312, cardH = 420, top = 420 - Math.round(stackGeom(d, ov, W, H).lift * 0.8);
       ([["A", 186, presenter], ["B", W - 186, presenterB]] as const).forEach(([k, x, img]) => {
         let tagY = cy + 140 + 49 - Math.round(stackGeom(d, ov, W, H).lift * 0.8);
-        if (!avatarMode) { const r2 = drawCard(img, x, top, cardW, cardH, sp === k, k === "A" ? 0 : 1.9); tagY = r2.y + r2.ch + 36; }
-        const name = k === "A" ? d.style.lowerName || "አቅራቢ A" : d.style.nameB ?? (d.style.lowerRole || "አቅራቢ B");
+        if (!avatarMode) { const r2 = drawCard(img, x, top, cardW, cardH, sp === k, k === "A" ? 0 : 1.9, k === "A" ? imgs.current.vidA : imgs.current.vidB); tagY = r2.y + r2.ch + 36; }
+        const name = anchorName(d, k) || (k === "A" ? "አቅራቢ A" : "አቅራቢ B");
         const ptitle = k === "A" ? d.style.titleA : d.style.titleB;
         const tw = ctx.measureText(name).width + 30;
         ctx.fillStyle = sp === k ? accent : "rgba(0,0,0,0.6)"; roundRect(ctx, x - tw / 2, tagY - 23, tw, 44, 8); ctx.fill();
@@ -602,7 +635,16 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       });
       ctx.textAlign = "left";
     } else if (!hideCenter) {
-      if (presenter && (mode === "real" || (mode === "auto" && d.studio === "news"))) drawCard(presenter, W / 2, 470, 340, 410, true, 0) /* smaller + lower: the studio sign, screens and emblem stay visible */;
+      if (presenter && (mode === "real" || (mode === "auto" && d.studio === "news"))) {
+        const r1 = drawCard(presenter, W / 2, 470, 340, 410, true, 0, imgs.current.vidA); /* smaller + lower: the studio sign, screens and emblem stay visible */
+        const nm = anchorName(d, "A");
+        if (nm) { // anchor's name on the card's lower edge
+          ctx.font = `700 26px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          const tw = ctx.measureText(nm).width + 30, ty = r1.y; // top edge: the caption box sits over the lower part
+          ctx.fillStyle = accent; roundRect(ctx, W / 2 - tw / 2, ty - 22, tw, 44, 8); ctx.fill();
+          ctx.fillStyle = "#111"; ctx.fillText(nm, W / 2, ty); ctx.textAlign = "left";
+        }
+      }
       else drawCircle(presenter, d.avatar || defaultAvatar, W / 2, cy, r, true);
     }
 
@@ -806,8 +848,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     // panel: name + title lower-third for both presenters (the one who is speaking is highlighted)
     if (d.studio === "panel" && !hideCenter && scene) {
       const spk = seg?.speaker || "A";
-      const nameB = d.style.nameB ?? d.style.lowerRole ?? "";
-      drawNameBar(ctx, { W, y: FRONT_Y - 150 - Math.round(stackGeom(d, ov, W, H).lift * 0.98), side: "left", name: d.style.lowerName || "", title: d.style.titleA, accent, FONT, active: spk === "A" });
+      const nameB = anchorName(d, "B");
+      drawNameBar(ctx, { W, y: FRONT_Y - 150 - Math.round(stackGeom(d, ov, W, H).lift * 0.98), side: "left", name: anchorName(d, "A"), title: d.style.titleA, accent, FONT, active: spk === "A" });
       drawNameBar(ctx, { W, y: FRONT_Y - 150 - Math.round(stackGeom(d, ov, W, H).lift * 0.98), side: "right", name: nameB, title: d.style.titleB, accent, FONT, active: spk === "B" });
     }
 

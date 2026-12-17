@@ -14,7 +14,7 @@ export type DeskAssets = { id: string; meta: DeskMeta; img: HTMLImageElement };
 
 let metaPromise: Promise<StudioMeta> | null = null;
 function loadMeta() {
-  if (!metaPromise) metaPromise = fetch(canvasUrl("./studio/meta.json")).then((r) => r.json()).catch(() => { metaPromise = null; return {} as StudioMeta; });
+  if (!metaPromise) metaPromise = fetch(canvasUrl("./studio/meta.json") + "?v=13", { cache: "no-cache" }).then((r) => r.json()).catch(() => { metaPromise = null; return {} as StudioMeta; });
   return metaPromise;
 }
 const imgCache = new Map<string, Promise<HTMLImageElement>>();

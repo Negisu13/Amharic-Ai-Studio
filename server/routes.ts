@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import { storage, sqlite } from "./storage";
 import { geminiEnabled, geminiText, geminiTTS, geminiImage, geminiMusic, NO_AI_MESSAGE, QuotaError } from "./gemini";
 import { insertProjectSchema } from "@shared/schema";
+import { registerAvatar } from "./avatar";
 import { registerFeatures, LANGS, scriptJSON, sysFor, speak } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
 
@@ -154,10 +155,11 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.use("/api/media", (_req, res, next) => { res.setHeader("Access-Control-Allow-Origin", "*"); next(); }, express.static(MEDIA));
   // stock presenters/backdrops served with CORS so the canvas recorder can use them (not tainted)
   const PUB = [path.resolve(process.cwd(), "dist/public"), path.resolve(process.cwd(), "client/public")].find((d) => fs.existsSync(path.join(d, "presenters"))) || path.resolve(process.cwd(), "client/public");
-  for (const sub of ["presenters", "backdrops", "studio"]) app.use(`/api/assets/${sub}`, (_req, res, next) => { res.setHeader("Access-Control-Allow-Origin", "*"); res.setHeader("Cache-Control", "public, max-age=86400"); next(); }, express.static(path.join(PUB, sub)));
+  for (const sub of ["presenters", "backdrops", "studio"]) app.use(`/api/assets/${sub}`, (_req, res, next) => { res.setHeader("Access-Control-Allow-Origin", "*"); res.setHeader("Cache-Control", _req.path.endsWith(".json") ? "no-cache" : "public, max-age=86400"); next(); }, express.static(path.join(PUB, sub)));
 
   registerFeatures(app, { MEDIA, runAI, llmJSON, SYS, audioDuration, fail });
   registerMizan(app, { MEDIA, runAI, llmJSON, SYS, fail });
+  registerAvatar(app, { MEDIA, fail, PUB });
 
   app.get("/api/trends", async (_req, res) => {
     try { res.json(await fetchTrends()); } catch (e) { fail(res, e); }

@@ -6,7 +6,7 @@ import {
   presenterId, type ProjectData, type Script, type Check, emptyProject, postCached, buildSegments, scoreHook, scriptText, postJSON, VOICES, EDGE_VOICES, edgeVoiceId, media,
   sanitizeProject, scriptParts, segmentsFromTimings, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
-  PRESENTERS, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
+  PRESENTERS, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, type AnchorView, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
   catOf,
 } from "@/lib/studio";
 import { LIGHTING } from "@/components/studioScene";
@@ -492,8 +492,70 @@ export default function Home() {
     toast({ title: `${okN}/${targets.length} መድረኮች በAPI ተልከዋል`, description: okN < targets.length ? "ላልተገናኙት መድረኮች መግለጫው ተቀድቷል፤ \"ክፈት\" ብለህ በእጅ ጫን።" : "ሁሉም ተልከዋል።" });
   });
   const markManual = (p: string) => up({ posted: { ...(data.posted || {}), [p]: { at: new Date().toISOString(), manual: true } } });
+  // "እውነተኛ AI ቪዲዮ": talking-head clips from the Hedra API (optional, paid by Hedra per second)
+  const avStatus = useQuery<{ enabled: boolean; resolution: string }>({ queryKey: ["/api/avatar/status"], staleTime: 10 * 60 * 1000 });
+  const [av, setAv] = useState<{ busy: boolean; p: number; err: string }>({ busy: false, p: 0, err: "" });
+  const genAvatar = async () => {
+    const d = data;
+    if (!d.audioUrl) { toast({ title: "መጀመሪያ ድምፅ ፍጠር", description: "የAI ቪዲዮው ከንፈር ከድምፁ ጋር ይመሳሰላል፤ በደረጃ 3 ድምፅ ፍጠር ወይም ቅዳ።", variant: "destructive" }); return; }
+    const panel = d.studio === "panel";
+    const ks: ("A" | "B")[] = panel ? ["A", "B"] : ["A"];
+    const img = (k: "A" | "B") => (k === "A" ? d.presenterUrl || presenterId(d.stockA) || DEFAULT_A : d.presenterBUrl || presenterId(d.stockB) || DEFAULT_B);
+    const win = (k: "A" | "B") => (panel ? d.segments.filter((g) => (g.speaker || "A") === k).map((g) => [g.start, g.end]) : null);
+    setAv({ busy: true, p: 0, err: "" });
+    try {
+      const started = await Promise.all(ks.map((k) => postJSON<{ job: string; status: string; url?: string }>("/api/avatar-video", { image: img(k), audioUrl: d.audioUrl, windows: win(k) })));
+      const urls: Record<string, string> = {};
+      for (;;) {
+        const st = await Promise.all(started.map(async (j) => j.url ? { status: "done", progress: 1, url: j.url } : fetch(`${API_BASE}/api/avatar-video/${j.job}`, { headers: authHeaders() }).then((r) => r.json())));
+        st.forEach((x: any, i) => { if (x.status === "error") throw new Error(x.error || x.message || "AI ቪዲዮው አልተሳካም"); if (x.url) urls[ks[i]] = x.url; });
+        setAv((a) => ({ ...a, p: st.reduce((s0: number, x: any) => s0 + (Number(x.progress) || 0), 0) / st.length }));
+        if (st.every((x: any) => x.status === "done")) break;
+        await new Promise((r) => setTimeout(r, 6000));
+      }
+      setData((x) => (x.audioUrl === d.audioUrl ? { ...x, avatarVideos: { A: urls.A, B: urls.B, key: d.audioUrl } } : x));
+      toast({ title: "AI ቪዲዮው ተዘጋጅቷል ✅", description: "አቅራቢዎቹ አሁን በድምፁ ይናገራሉ። ቅድመ-እይታውን አጫውት።" });
+      setAv({ busy: false, p: 1, err: "" });
+    } catch (e: any) { setAv({ busy: false, p: 0, err: String(e?.message || e) }); }
+  };
+  const avReady = !!data.avatarVideos && data.avatarVideos.key === data.audioUrl && !!data.audioUrl;
+  const anchorPanel = (
+    <div className="space-y-3 rounded-lg border border-border p-3" data-testid="panel-anchor-view">
+      <div className="text-sm font-medium">አቅራቢዎቹ እንዴት ይታዩ?</div>
+      <div className="grid gap-2 sm:grid-cols-3">
+        {([["wave", "ፈጣን ቅድመ-እይታ", "Photo + Wave Mode"], ["scene", "በስቱዲዮ ውስጥ", "ከጠረጴዛ ጀርባ"], ["ai", "እውነተኛ AI ቪዲዮ", "Talking Avatar Mode"]] as [AnchorView, string, string][]).map(([v, t1, t2]) => (
+          <button key={v} type="button" onClick={() => up({ anchorView: v })} className={`rounded-lg border px-3 py-2 text-left ${anchorViewOf(data) === v ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`button-anchor-view-${v}`}>
+            <div className="text-sm font-semibold">{t1}</div><div className="text-[11px] opacity-80">{t2}</div>
+          </button>
+        ))}
+      </div>
+      {anchorViewOf(data) === "ai" && (
+        <div className="space-y-2 rounded-lg bg-secondary/50 p-3 text-sm" data-testid="panel-ai-avatar">
+          <p>የመረጥካቸው አቅራቢዎች ፎቶ እና የአማርኛው ድምፅ ወደ <b>Hedra</b> ይላካሉ፤ ከንፈራቸው ከድምፁ ጋር የሚመሳሰል፣ ዓይናቸውን የሚያርገበግቡ እና ራሳቸውን የሚያንቀሳቅሱ እውነተኛ ቪዲዮ ይመለሳል።</p>
+          {avStatus.data && !avStatus.data.enabled ? (
+            <p className="text-xs text-amber-700">ይህ ሁነታ የHedra API ቁልፍ ይፈልጋል፤ በRailway → Variables ውስጥ <code>HEDRA_API_KEY</code> ጨምር። Hedra በቪዲዮ ሰከንድ ያስከፍላል (540p ≈ 2.5 ሳንቲም/ሰከንድ፤ የ45 ሰከንድ ውይይት ለሁለት አቅራቢዎች ≈ $2.25)። ቁልፍ እስኪጨመር ድረስ ፎቶዎቹ እንደ ፈጣን ቅድመ-እይታ ይታያሉ።</p>
+          ) : (
+            <p className="text-xs text-muted-foreground">ክፍያ፦ Hedra በቪዲዮ ሰከንድ ያስከፍላል (540p ≈ 2.5 ሳንቲም/ሰከንድ{data.studio === "panel" ? "፤ ለሁለቱም አቅራቢዎች ይሰራል" : ""})። ድምፁን ከቀየርክ ቪዲዮው እንደገና መሰራት አለበት።</p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={genAvatar} disabled={av.busy || !data.audioUrl || avStatus.data?.enabled === false} data-testid="button-gen-avatar">
+              {av.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} {avReady ? "እንደገና ፍጠር" : "AI ቪዲዮ ፍጠር"}
+            </Button>
+            {av.busy && <span className="text-xs text-muted-foreground font-num">እየተሰራ ነው… {Math.round(av.p * 100)}% (ጥቂት ደቂቃዎች ይወስዳል)</span>}
+            {avReady && !av.busy && <span className="text-xs font-medium text-primary">✅ ዝግጁ — ቅድመ-እይታውን አጫውት</span>}
+            {!data.audioUrl && <span className="text-xs text-muted-foreground">መጀመሪያ በደረጃ 3 ድምፅ ፍጠር</span>}
+          </div>
+          {av.err && <p className="text-xs text-red-600">{av.err}</p>}
+        </div>
+      )}
+      <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+        <div><div className="text-sm">AI ዳራ ምስሎችን አሳይ / Show AI B-roll</div><div className="text-xs text-muted-foreground">ሲጠፋ ቪዲዮው በሚዛን ሚዲያ ስቱዲዮ እና በአቅራቢዎቹ ላይ ብቻ ያተኩራል</div></div>
+        <Switch checked={!!data.showBroll} onCheckedChange={(v) => up({ showBroll: v })} data-testid="switch-show-broll" />
+      </div>
+    </div>
+  );
   const presenterGallery = (key: "stockA" | "stockB", label: string) => {
-    const cur = presenterId((data as any)[key]) || (key === "stockA" ? "f1" : "m1");
+    const cur = presenterId((data as any)[key]) || (key === "stockA" ? DEFAULT_A : DEFAULT_B);
     const g = PRESENTERS.find((p) => p.id === cur)?.gender || "f";
     return (
       <div className="space-y-2 rounded-lg border border-border p-3" data-testid={`gallery-${key}`}>
@@ -508,11 +570,12 @@ export default function Home() {
         <div className="grid grid-cols-3 gap-2">
           {PRESENTERS.filter((p) => p.gender === g).map((p) => (
             <button key={p.id} type="button" onClick={() => up({ [key]: p.id } as any)} className={`overflow-hidden rounded-lg border-2 ${cur === p.id ? "border-primary" : "border-transparent"}`} title={p.label} data-testid={`button-${key}-${p.id}`}>
-              <img src={p.url} alt={p.label} className="aspect-square w-full object-cover" />
+              <img src={p.url} alt={p.name} className="aspect-square w-full object-cover" />
+              <div className={`py-1 text-center text-xs font-semibold ${cur === p.id ? "bg-primary text-primary-foreground" : "bg-secondary"}`}>{p.name}</div>
             </button>
           ))}
         </div>
-        <div className="text-xs text-muted-foreground">{PRESENTERS.find((p) => p.id === cur)?.label}</div>
+        <div className="text-xs text-muted-foreground"><b className="text-foreground">{PRESENTERS.find((p) => p.id === cur)?.name}</b> · {PRESENTERS.find((p) => p.id === cur)?.label}</div>
       </div>
     );
   };
@@ -970,13 +1033,14 @@ export default function Home() {
         </div>
         {(data.presenterMode === "real" || ((data.presenterMode || "auto") === "auto" && data.studio !== "solo")) && (
           <div className="space-y-2" data-testid="panel-real-presenters">
+            {anchorPanel}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-sm font-medium">እውነተኛ የሚመስሉ ኢትዮጵያውያን አቅራቢዎች</div>
-              {data.studio === "panel" && <Button size="sm" variant="secondary" onClick={() => up({ stockA: data.stockB || "m1", stockB: data.stockA || "f1" })} data-testid="button-swap-presenters"><RefreshCw className="h-4 w-4" /> A ↔ B ቀያይር</Button>}
+              <div className="text-sm font-medium">የሚዛን ሚዲያ አቅራቢዎች</div>
+              {data.studio === "panel" && <Button size="sm" variant="secondary" onClick={() => up({ stockA: data.stockB || DEFAULT_B, stockB: data.stockA || DEFAULT_A })} data-testid="button-swap-presenters"><RefreshCw className="h-4 w-4" /> A ↔ B ቀያይር</Button>}
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              {!data.presenterUrl ? presenterGallery("stockA", "አቅራቢ A") : <div className="rounded-lg border border-border p-3 text-sm text-muted-foreground">አቅራቢ A፦ የጫንከው ፎቶ ጥቅም ላይ ነው</div>}
-              {data.studio === "panel" && (!data.presenterBUrl ? presenterGallery("stockB", "አቅራቢ B") : <div className="rounded-lg border border-border p-3 text-sm text-muted-foreground">አቅራቢ B፦ የጫንከው ፎቶ ጥቅም ላይ ነው</div>)}
+              {!data.presenterUrl ? presenterGallery("stockA", `አቅራቢ A · ${anchorName(data, "A")}`) : <div className="rounded-lg border border-border p-3 text-sm text-muted-foreground">አቅራቢ A፦ የጫንከው ፎቶ ጥቅም ላይ ነው</div>}
+              {data.studio === "panel" && (!data.presenterBUrl ? presenterGallery("stockB", `አቅራቢ B · ${anchorName(data, "B")}`) : <div className="rounded-lg border border-border p-3 text-sm text-muted-foreground">አቅራቢ B፦ የጫንከው ፎቶ ጥቅም ላይ ነው</div>)}
             </div>
             <p className="text-xs text-muted-foreground">እነዚህ በAI የተፈጠሩ ሰዎች ናቸው (እውነተኛ ሰው አይደሉም)፤ ስለዚህ የፈቃድ መዝገብ አያስፈልጋቸውም። ከስቱዲዮው ጋር ተዋህደው ከጠረጴዛ ጀርባ ተቀምጠው ይታያሉ።</p>
           </div>
@@ -1057,7 +1121,7 @@ export default function Home() {
         )}
         {busy === "image" && <p className="text-sm text-muted-foreground">ዳራው እየተሳለ ነው፤ እስከ 1 ደቂቃ ሊወስድ ይችላል...</p>}
         <div className="rounded-lg bg-accent/60 p-3 text-sm text-accent-foreground">
-          <b>የግላዊነት ሁነታ፦</b> በዜና እና በውይይት ስቱዲዮ፣ ፎቶ ካልጫንክ እውነተኛ የሚመስሉ የAI አቅራቢዎች ይታያሉ። በብቸኛ ሁነታ ፊትህ ሳይታይ በድምጽ የሚንቀሳቀስ ሞገድ ይታያል። የካርቱን አቫተሩ አፉ በድምጹ ጥንካሬ ይንቀሳቀሳል፤ ብልጭ ይላል። ይህ እውነተኛ የከንፈር ማመሳሰል (Lip-Sync) አይደለም፤ እውነተኛ Lip-Sync እና ፊት መቀየር ለንግድ ፈቃድ ያለው API ይጠይቃሉ።
+          <b>የግላዊነት ሁነታ፦</b> በዜና እና በውይይት ስቱዲዮ፣ ፎቶ ካልጫንክ እውነተኛ የሚመስሉ የAI አቅራቢዎች ይታያሉ። በብቸኛ ሁነታ ፊትህ ሳይታይ በድምጽ የሚንቀሳቀስ ሞገድ ይታያል። የካርቱን አቫተሩ አፉ በድምጹ ጥንካሬ ይንቀሳቀሳል፤ ብልጭ ይላል። እውነተኛ የከንፈር ማመሳሰል (Lip-Sync) ለማግኘት “እውነተኛ AI ቪዲዮ” ሁነታን ምረጥ (Hedra API ቁልፍ ያስፈልጋል)።
         </div>
       </div>
       <div className="flex justify-end"><Button onClick={() => setStep(4)} data-testid="button-to-edit">ወደ አርትዖት</Button></div>
