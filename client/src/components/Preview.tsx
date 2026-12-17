@@ -4,7 +4,7 @@ import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applySho
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, type ShotKind } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
-import { media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl } from "@/lib/studio";
+import { media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, LIVE_SEATS } from "@/lib/studio";
 
 export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }> };
 
@@ -94,6 +94,28 @@ function frameBg(ctx: CanvasRenderingContext2D, img: Drawable, framing: string, 
     ctx.save(); ctx.strokeStyle = "rgba(0,0,0,0.35)"; ctx.lineWidth = 6; ctx.strokeRect((W - iw) / 2, y, iw, ih); ctx.restore();
   }
 }
+
+/** Camera on the 16:9 live studio photo: z=1 is the "medium" fit (both anchors, emblem and desk in frame);
+ *  (fx, fy) is the point of the photo (0..1) the camera looks at. Gaps above/below get a soft fill. */
+type LiveView = { z: number; fx: number; fy: number };
+function liveView(ctx: CanvasRenderingContext2D, img: Drawable, v: LiveView, W: number, H: number) {
+  const [mw, mh] = dims(img); if (!mw || !mh) return { x: 0, y: 0, k: 1 };
+  const cs = Math.max(W / mw, H / mh), ct = Math.min(W / mw, H / mh);
+  const k = Math.min(cs * 1.6, Math.sqrt(ct * cs) * v.z);
+  const iw = mw * k, ih = mh * k;
+  let x = W / 2 - v.fx * iw, y = H * 0.42 - v.fy * ih;
+  x = iw >= W ? Math.min(0, Math.max(W - iw, x)) : (W - iw) / 2;
+  y = ih >= H ? Math.min(0, Math.max(H - ih, y)) : Math.max(0, Math.min(H - ih, y));
+  if (ih < H || iw < W) {
+    const sf = soft(img);
+    if (sf) cover(ctx, sf as any, 0, 0, W, H, 1.1); else { ctx.fillStyle = "#06090f"; ctx.fillRect(0, 0, W, H); }
+    ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(0, 0, W, H);
+  }
+  ctx.drawImage(img, x, y, iw, ih);
+  return { x, y, k };
+}
+const lerpV = (a: LiveView, b: LiveView, e: number): LiveView => ({ z: a.z + (b.z - a.z) * e, fx: a.fx + (b.fx - a.fx) * e, fy: a.fy + (b.fy - a.fy) * e });
+const ease = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
 
 function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
   const words = text.split(/\s+/);
@@ -239,8 +261,10 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     return () => { dead = true; clearInterval(id); };
   }, []);
   const spImg = useImage(data.sponsor?.on && data.sponsor.url && !data.sponsor.isVideo ? data.sponsor.url : "");
-  const imgs = useRef({ bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg });
-  imgs.current = { bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg };
+  const live = useImage(LIVE_STUDIO_URL);   // Mizan Media live studio, both anchors seated (two-anchor desk + intro/outro)
+  const mlogo = useImage(MIZAN_LOGO_URL);   // ሚዛን ሚዲያ emblem for the outro banner
+  const imgs = useRef({ bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg, live, mlogo });
+  imgs.current = { bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg, live, mlogo };
 
   const duration = () => {
     const d = dataRef.current;
@@ -346,8 +370,46 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const evList = (d.evidence || []).map((e, i) => ({ ...e, img: evid[i] || null })).filter((e) => e.url);
     const ov = overlayOf(d);
     const pmode = d.presenterMode || "auto";
-    const scene = integ && !!sA && (d.studio !== "panel" || !!sB) && pmode !== "avatar" && pmode !== "wave" && pmode !== "none";
-    if (scene) {
+    const bdId = d.backdrop ?? defaultBackdrop(d.studio);
+    const liveImg = imgs.current.live;
+    // two-anchor desk: the live Mizan Media studio photo (both anchors seated) replaces the composited presenters
+    const liveDesk = bdId === "mizan-live" && !!liveImg && !d.bgVideoUrl;
+    // intro / outro: slow camera move over the live studio instead of a static empty frame
+    const liveHold = hold && !!liveImg;
+    const scene = integ && !!sA && (d.studio !== "panel" || !!sB) && pmode !== "avatar" && pmode !== "wave" && pmode !== "none" && !liveDesk && !liveHold;
+    let liveMap: { x: number; y: number; k: number } | null = null;
+    if (liveHold || liveDesk) {
+      const SEAT = LIVE_SEATS;
+      const segI = d.segments.findIndex((g) => t >= g.start && t < g.end);
+      const spk = d.studio === "panel" ? d.segments[segI]?.speaker || "A" : "A";
+      const seat = SEAT[spk === "B" ? "B" : "A"];
+      const wideV: LiveView = { z: 1, fx: 0.5, fy: 0.45 };
+      let v: LiveView;
+      if (hold && t < STUDIO_HOLD) {
+        // opening: slow push-in with a gentle pan onto the desk
+        const k = ease(t / STUDIO_HOLD);
+        v = { z: 1.0 + 0.16 * k, fx: 0.45 + 0.05 * k, fy: 0.47 - 0.03 * k };
+      } else if (hold) {
+        // closing: smooth pull-back to the wide studio
+        const k = ease((t - (tot - STUDIO_HOLD)) / STUDIO_HOLD);
+        v = { z: 1.35 - 0.38 * k, fx: 0.5, fy: 0.42 + 0.03 * k };
+      } else {
+        // main part: wide two-shot -> speaker with the studio screens -> close on the speaker (never so close that the set disappears)
+        const viewOf = (kind: string, u: number): LiveView =>
+          kind === "wide" ? { z: 1 + 0.04 * Math.min(1, u / 6), fx: 0.5, fy: 0.45 }
+          : kind === "ots" ? { z: 1.28, fx: 0.5 + (seat.x - 0.5) * 0.55, fy: 0.43 }
+          : { z: 1.5, fx: seat.x, fy: seat.y + 0.08 };
+        if (cyc) {
+          const u = t - STUDIO_HOLD, cur = viewOf(cyc.kind, u - cyc.start);
+          const prev = cyc.i === 0 ? { z: 1.16, fx: 0.5, fy: 0.44 } : viewOf((["wide", "ots", "full", "anchor"] as const)[(cyc.i - 1) % 4], 6);
+          v = lerpV(prev, cur, ease((u - cyc.start) / 0.7));
+        } else v = d.studio === "panel" ? { z: 1.25, fx: 0.5 + (seat.x - 0.5) * 0.5, fy: 0.43 } : wideV;
+      }
+      liveMap = liveView(ctx, liveImg!, v, W, H);
+      const shade = ctx.createLinearGradient(0, H * 0.6, 0, H);
+      shade.addColorStop(0, "rgba(0,0,0,0)"); shade.addColorStop(1, "rgba(0,0,0,0.55)");
+      ctx.fillStyle = shade; ctx.fillRect(0, 0, W, H);
+    } else if (scene) {
       // seamless virtual studio: backdrop (parallax, soft focus) -> desk -> seated presenters -> tabletop props
       const segIdx = d.segments.findIndex((s) => t >= s.start && t < s.end);
       const sg = segIdx >= 0 ? d.segments[segIdx] : undefined;
@@ -416,6 +478,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const fr = d.style.framing || "medium";
       if (!hold && fr === "wide") shot = { s: shot.s * 0.8, fx: W / 2, fy: H * 0.4 };
       else if (!hold && fr === "close") shot = { ...shot, s: shot.s * 1.2 };
+      // single anchor: never zoom in so far that the anchor blocks the studio (logo, screens, desk emblem stay visible)
+      if (!panel && !hold) shot = { ...shot, s: Math.min(shot.s, fr === "close" ? 1.18 : 1.1) };
       if (shot.s < 1) {
         const sf = imgs.current.bg ? soft(imgs.current.bg) : null;
         if (sf) cover(ctx, sf as any, 0, 0, W, H, 1.1); else { ctx.fillStyle = "#06090f"; ctx.fillRect(0, 0, W, H); }
@@ -444,7 +508,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     const seg = d.segments.find((s) => t >= s.start && t < s.end) || (t === 0 ? d.segments[0] : undefined);
     const mode = d.presenterMode || "auto";
-    const hideCenter = mode === "none" || (!!d.bgVideoUrl && mode === "auto" && !presenter) || (hold && !scene); // the card would cover the studio
+    const hideCenter = mode === "none" || (!!d.bgVideoUrl && mode === "auto" && !presenter) || (hold && !scene) || liveDesk || liveHold; // the card would cover the studio
 
     const drawCircle = (img: HTMLImageElement | null, av: Avatar, cx: number, cy: number, r: number, active: boolean) => {
       const lv = active ? level : 0;
@@ -499,7 +563,21 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     if (scene) {
       // presenters already drawn inside the studio scene
-    } else if (d.studio === "panel") {
+    } else if (liveDesk && !liveHold && liveMap && d.studio === "panel" && seg) {
+      // name tag under the anchor who is speaking (two-anchor live desk)
+      const k = seg.speaker === "B" ? "B" : "A", seat = LIVE_SEATS[k];
+      const [mw, mh] = dims(liveImg!);
+      const sx = liveMap.x + seat.x * mw * liveMap.k, sy = liveMap.y + (seat.y + 0.2) * mh * liveMap.k;
+      const name = k === "A" ? d.style.lowerName || "አቅራቢ" : d.style.nameB || d.style.lowerRole || "ተንታኝ";
+      const ptitle = k === "A" ? d.style.titleA : d.style.titleB;
+      ctx.font = `700 26px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const tw = ctx.measureText(name).width + 30, cx2 = Math.max(tw / 2 + 24, Math.min(W - 110 - tw / 2, sx));
+      const ty2 = Math.min(H - 420, Math.max(330, sy));
+      ctx.fillStyle = accent; roundRect(ctx, cx2 - tw / 2, ty2 - 22, tw, 44, 8); ctx.fill();
+      ctx.fillStyle = "#111"; ctx.fillText(name, cx2, ty2);
+      if (ptitle) { ctx.font = `600 22px ${FONT}`; const pw2 = ctx.measureText(ptitle).width + 26; ctx.fillStyle = "rgba(15,61,48,0.9)"; roundRect(ctx, cx2 - pw2 / 2, ty2 + 28, pw2, 36, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(ptitle, cx2, ty2 + 46); }
+      ctx.textAlign = "left";
+    } else if (d.studio === "panel" && !hideCenter) {
       const sp = seg?.speaker || "A";
       const avatarMode = mode === "avatar" || mode === "wave";
       ctx.font = `700 26px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -521,7 +599,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       });
       ctx.textAlign = "left";
     } else if (!hideCenter) {
-      if (presenter && (mode === "real" || (mode === "auto" && d.studio === "news"))) drawCard(presenter, W / 2, 410, 400, 480, true, 0);
+      if (presenter && (mode === "real" || (mode === "auto" && d.studio === "news"))) drawCard(presenter, W / 2, 470, 340, 410, true, 0) /* smaller + lower: the studio sign, screens and emblem stay visible */;
       else drawCircle(presenter, d.avatar || defaultAvatar, W / 2, cy, r, true);
     }
 
@@ -547,7 +625,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     // news chrome
     let chromeRight = 0; const st = safeTop(d); // right edge of the NEWS / LIVE chips: the logo must not cover them
-    if (d.studio === "news") {
+    if (d.studio === "news" || liveDesk) {
       const l1 = bi(d, "ዜና", "NEWS"), l2 = bi(d, "ቀጥታ ዘገባ", "LIVE");
       ctx.font = `700 30px ${FONT}`; const w1 = ctx.measureText(l1).width + 48;
       ctx.fillStyle = "#b3261e"; roundRect(ctx, 36, 60 + st, w1, 56, 8); ctx.fill();
@@ -574,7 +652,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const off = (t * 90) % tw;
       ctx.fillText(tick, lw0 + 20 - off, ty + 31); ctx.fillText(tick, lw0 + 20 - off + tw, ty + 31);
       ctx.restore();
-    } else if (d.studio === "panel") {
+    } else if (d.studio === "panel" && !liveDesk) {
       const pl = bi(d, "የውይይት መድረክ", "DISCUSSION");
       ctx.font = `700 28px ${FONT}`; const pw = ctx.measureText(pl).width + 36;
       chromeRight = 36 + pw;
@@ -646,7 +724,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const evImgs = evList.map((e) => e.img).filter(Boolean) as HTMLImageElement[];
       const onScreen = scene && (evImgs.length > 0 || (d.studio !== "panel" && brl.length > 0));
       const pic = fullOn || onScreen ? null : evImgs[0] || brl[0] || null;
-      const e = 1; // on screen from the first frame
+      // on the paused cover (t = 0) it is fully shown; when playing it slides in with the opening sting
+      const e = t <= 0.001 ? 1 : 1 - Math.pow(1 - Math.min(1, Math.max(0, (t - 0.35) / 0.55)), 3);
       const al = Math.max(0, Math.min(1, (hookDur - t) / 0.4));
       hookH += lowerThird({ main: hp[0], sub: hp[1], pic, label: bi(d, "ሰበር ዜና", "BREAKING NEWS"), al, e, zoom: 1.04 + 0.06 * Math.min(1, t / hookDur) });
     }
@@ -672,8 +751,41 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       }
     }
 
+    // opening sting (first STUDIO_HOLD s): brand light rules + a light sweep over the live studio — no dark box
+    if (liveHold && t < STUDIO_HOLD && t > 0.02) {
+      ctx.save();
+      ["#25F4EE", "#FE2C55", accent].forEach((c, k) => {
+        const p = ease((t - 0.05 - k * 0.08) / 0.6), bw = W * p, al = 1 - ease((t - 1.3) / 0.6);
+        ctx.globalAlpha = 0.9 * al; ctx.fillStyle = c;
+        ctx.fillRect(k % 2 ? W - bw : 0, 150 + safeTop(d) + k * 6, bw, 3);
+      });
+      const sw = (t - 0.3) / 1.1;
+      if (sw > 0 && sw < 1) { const x = -220 + sw * (W + 440), gg = ctx.createLinearGradient(x - 110, 0, x + 110, 0); gg.addColorStop(0, "rgba(255,255,255,0)"); gg.addColorStop(0.5, "rgba(255,255,255,0.16)"); gg.addColorStop(1, "rgba(255,255,255,0)"); ctx.globalAlpha = 1; ctx.fillStyle = gg; ctx.fillRect(0, 0, W, H); }
+      ctx.restore();
+    }
+    // closing banner (last STUDIO_HOLD s): ሚዛን ሚዲያ / MIZAN MEDIA over the pull-back to the wide studio
+    const outroOn = liveHold && t > tot - STUDIO_HOLD;
+    if (outroOn) {
+      const k = ease((t - (tot - STUDIO_HOLD)) / 0.6), mlogo = imgs.current.mlogo;
+      const bw = Math.min(W - 72, 560), bh = 250, bx = (W - bw) / 2, by = stackBottom - hookH - bh - 20 + (1 - k) * 40;
+      ctx.save(); ctx.globalAlpha = k;
+      ctx.shadowColor = "rgba(0,0,0,0.5)"; ctx.shadowBlur = 24;
+      const g = ctx.createLinearGradient(bx, by, bx, by + bh); g.addColorStop(0, "rgba(10,14,22,0.92)"); g.addColorStop(1, "rgba(18,24,36,0.92)");
+      ctx.fillStyle = g; roundRect(ctx, bx, by, bw, bh, 18); ctx.fill(); ctx.shadowBlur = 0;
+      ctx.strokeStyle = accent; ctx.lineWidth = 3; roundRect(ctx, bx, by, bw, bh, 18); ctx.stroke();
+      const ls = 170;
+      if (mlogo) ctx.drawImage(mlogo, bx + 24, by + (bh - ls * (mlogo.height / mlogo.width)) / 2, ls, ls * (mlogo.height / mlogo.width));
+      const tx = bx + (mlogo ? 24 + ls + 20 : bw / 2), al = mlogo ? "left" : "center";
+      ctx.textAlign = al as CanvasTextAlign; ctx.textBaseline = "middle";
+      ctx.fillStyle = accent; ctx.font = `900 50px ${FONT}`; ctx.fillText("ሚዛን ሚዲያ", tx, by + 70);
+      ctx.fillStyle = "#ffffff"; ctx.font = `900 38px "Inter", ${FONT}`; ctx.fillText("MIZAN MEDIA", tx, by + 122);
+      ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.font = `600 22px ${FONT}`; ctx.fillText("እውነት • ፍትህ • ሚዛናዊ መረጃ", tx, by + 170);
+      ctx.fillStyle = "rgba(255,255,255,0.65)"; ctx.font = `600 20px "Inter", ${FONT}`; ctx.fillText("GLOBAL NEWS & COMMENTARY", tx, by + 204);
+      ctx.restore(); ctx.textAlign = "left";
+    }
+
     // lower third (solo/news)
-    if (d.style.lowerName && d.studio !== "panel" && !hideCenter) {
+    if (d.style.lowerName && d.studio !== "panel" && !hideCenter && !fullOn) {
       const y = (scene ? FRONT_Y - 150 : cy + r + 50) - Math.round(stackGeom(d, ov, W, H).lift * 0.98);
       ctx.font = `700 34px ${FONT}`;
       const nw = Math.max(ctx.measureText(d.style.lowerName).width, 200) + 50;
@@ -698,7 +810,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     // subtitles
     const hookShown = !!hookDur && t < hookDur;
-    if (seg && !(hookShown && seg.kind === "hook")) {
+    if (seg && !(hookShown && seg.kind === "hook") && !outroOn) {
       const anim = d.style.textAnim || "none";
       const into = t - seg.start, span = Math.max(0.1, seg.end - seg.start);
       const pop = anim === "pop" ? Math.min(1, 0.6 + into / 0.2 * 0.4) : 1;

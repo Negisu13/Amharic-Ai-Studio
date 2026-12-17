@@ -37,11 +37,21 @@ function chunks(text: string, max = 1200): string[] {
 
 const xmlEscape = (s: string) => s.replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" }[c]!));
 
-async function once(text: string, voice: string, timeoutMs = 45000): Promise<Buffer> {
+/** Newsroom pacing: a real pause after every sentence (።?!) and a short breath at ፣ ፤ — not a rushed, run-on read. */
+function withPauses(text: string): string {
+  return xmlEscape(text)
+    .replace(/([።?!፧])\s*/g, '$1<break time="420ms"/> ')
+    .replace(/([፤;])\s*/g, '$1<break time="280ms"/> ')
+    .replace(/([፣,])\s*/g, '$1<break time="170ms"/> ')
+    .replace(/\n+/g, '<break time="420ms"/> ');
+}
+
+async function once(text: string, voice: string, timeoutMs = 45000, pauses = true): Promise<Buffer> {
   const tts = new MsEdgeTTS();
   try {
     await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-    const { audioStream } = tts.toStream(xmlEscape(text));
+    // calm, authoritative anchor delivery: a touch slower than default, steady pitch
+    const { audioStream } = tts.toStream(pauses ? withPauses(text) : xmlEscape(text), { rate: "-6%", pitch: "-2Hz" });
     return await new Promise<Buffer>((resolve, reject) => {
       const bufs: Buffer[] = [];
       const timer = setTimeout(() => reject(new Error("Edge TTS timeout")), timeoutMs);
@@ -58,7 +68,7 @@ export async function edgeTTS(text: string, voice: string): Promise<Buffer> {
   const out: Buffer[] = [];
   for (const c of chunks(String(text || "").trim())) {
     try { out.push(await once(c, v)); }
-    catch { await new Promise((r) => setTimeout(r, 800)); out.push(await once(c, v)); }
+    catch { await new Promise((r) => setTimeout(r, 800)); out.push(await once(c, v, 45000, false)); } // retry without SSML pauses
   }
   if (!out.length) throw new Error("ድምጽ የሚነበብ ጽሑፍ የለም");
   return Buffer.concat(out); // MP3 frames concatenate cleanly

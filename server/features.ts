@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import { sqlite } from "./storage";
 import { geminiEnabled, geminiTTS, geminiImage, geminiDialogue, geminiTranscribe, geminiImageEdit, geminiVideo } from "./gemini";
 import { edgeTTS } from "./edgeTts";
+import { speakableAmharic } from "./amNumbers";
 
 type Deps = {
   MEDIA: string;
@@ -116,6 +117,7 @@ export type TtsEngine = "edge" | "gemini";
 export const defaultEngine = (): TtsEngine => (process.env.TTS_ENGINE === "gemini" ? "gemini" : "edge");
 export async function speak(text: string, voice: string, engine: TtsEngine | undefined, outBase: string, runAI: (req: any, timeoutMs?: number) => Promise<any>): Promise<{ file: string; engine: string }> {
   const eng = engine === "gemini" || engine === "edge" ? engine : defaultEngine();
+  text = speakableAmharic(text); // numbers, %, currency, ordinals, abbreviations -> spoken Amharic words
   const viaEdge = async () => { const f = `${outBase}.mp3`; fs.writeFileSync(f, await edgeTTS(text, voice)); return { file: f, engine: "edge" }; };
   const viaGemini = async () => { const f = `${outBase}.wav`; fs.writeFileSync(f, await geminiTTS(text, voice)); return { file: f, engine: "gemini" }; };
   const viaPy = async () => { const f = `${outBase}.mp3`; await runAI({ mode: "tts", text, voice, out: f }); return { file: f, engine: "python" }; };
@@ -346,7 +348,7 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
         // fallback: single multi-speaker call
         const useG = geminiEnabled() && engine === "gemini";
         const n = `dialogue-${rid()}.${useG ? "wav" : "mp3"}`;
-        if (useG) fs.writeFileSync(mp(n), await geminiDialogue(L, voices));
+        if (useG) fs.writeFileSync(mp(n), await geminiDialogue(L.map((l: any) => ({ ...l, text: speakableAmharic(String(l.text)) })), voices));
         else await runAI({ mode: "dialogue", lines: L.map((l) => ({ speaker: voices[l.speaker] || voices.A, text: l.text })), out: mp(n) }, 300000);
         return res.json({ url: `/api/media/${n}`, duration: await audioDuration(mp(n)), timings: null });
       }

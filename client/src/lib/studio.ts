@@ -99,6 +99,8 @@ export const stockUrl = (id?: string) => PRESENTERS.find((p) => p.id === id)?.ur
 export const isStock = (url?: string) => !!url && url.includes("presenters/");
 export type Backdrop = { id: string; url: string; label: string; swatch: string };
 export const BACKDROPS: Backdrop[] = [
+  { id: "mizan-live", url: "./backdrops/mizan-live.jpg", label: "ሚዛን ሚዲያ — ሁለት አቅራቢዎች (ቀጥታ)", swatch: "#d4a72c" },
+  { id: "mizan-media", url: "./backdrops/mizan-media.jpg", label: "ሚዛን ሚዲያ ስቱዲዮ", swatch: "#e0b53a" },
   { id: "mizan-studio", url: "./backdrops/mizan-studio.jpg", label: "የቲክቶክ ሚዛን ስቱዲዮ", swatch: "#c9a23a" },
   { id: "talk-green", url: "./backdrops/talk-green.jpg", label: "ኤመራልድ ቶክ-ሾው", swatch: "#14513f" },
   { id: "news-blue", url: "./backdrops/news-blue.jpg", label: "ሰማያዊ የዜና ስቱዲዮ", swatch: "#1b4f9c" },
@@ -110,7 +112,12 @@ export const BACKDROPS: Backdrop[] = [
   { id: "office", url: "./backdrops/office.jpg", label: "ሚኒማሊስት ቢሮ", swatch: "#c9ccd0" },
 ];
 export const BG_COLORS = ["#0f3d30", "#123a6b", "#5b1f1f", "#3d1f5b", "#6b4a12", "#111111", "#e8ece9", "#b3261e"];
-export const defaultBackdrop = (studio: string) => (studio === "news" ? "mizan-studio" : studio === "panel" ? "talk-green" : "");
+export const defaultBackdrop = (studio: string) => (studio === "news" ? "mizan-studio" : studio === "panel" ? "mizan-live" : "");
+/** The live Mizan Media studio with both anchors seated at the desk (used for two-anchor news and the intro/outro). */
+export const LIVE_STUDIO_URL = "./backdrops/mizan-live.jpg";
+export const MIZAN_LOGO_URL = "./brand/mizan-media-logo.png";
+/** Where the two seated anchors are in the live studio photo (fractions of width/height). */
+export const LIVE_SEATS = { A: { x: 0.388, y: 0.36 }, B: { x: 0.6, y: 0.37 } };
 export const backdropUrl = (d: { backdrop?: string; bgUrl: string; studio: string }) => {
   const id = d.backdrop ?? defaultBackdrop(d.studio);
   if (!id || id === "ai") return d.bgUrl;
@@ -125,7 +132,7 @@ export const DESKS = [
   { id: "none", label: "ጠረጴዛ የለም" },
 ];
 export const deskOf = (d: { desk?: string; studio: string; backdrop?: string }) =>
-  d.desk || ((d.backdrop ?? defaultBackdrop(d.studio)) === "mizan-studio" ? "none" : d.backdrop === "cultural" ? "cultural" : d.backdrop === "office" ? "office" : d.studio === "panel" ? "podcast" : d.studio === "news" ? "news" : "office");
+  d.desk || (["mizan-studio", "mizan-media", "mizan-live"].includes(d.backdrop ?? defaultBackdrop(d.studio)) ? "none" : d.backdrop === "cultural" ? "cultural" : d.backdrop === "office" ? "office" : d.studio === "panel" ? "podcast" : d.studio === "news" ? "news" : "office");
 export const MIZAN_CATEGORIES = [
   { id: "news", label: "ዜና", en: "News", color: "#b3261e" },
   { id: "sport", label: "ስፖርት", en: "Sport", color: "#1f8a4c" },
