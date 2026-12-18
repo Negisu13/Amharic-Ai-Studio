@@ -46,29 +46,69 @@ function withPauses(text: string): string {
     .replace(/\n+/g, '<break time="420ms"/> ');
 }
 
-async function once(text: string, voice: string, timeoutMs = 45000, pauses = true): Promise<Buffer> {
+type Spoken = { audio: Buffer; words: string[] | null };
+async function once(text: string, voice: string, timeoutMs = 45000, pauses = true): Promise<Spoken> {
   const tts = new MsEdgeTTS();
   try {
-    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-    // calm, authoritative anchor delivery: a touch slower than default, steady pitch
-    const { audioStream } = tts.toStream(pauses ? withPauses(text) : xmlEscape(text), { rate: "-6%", pitch: "-2Hz" });
-    return await new Promise<Buffer>((resolve, reject) => {
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3, { wordBoundaryEnabled: true });
+    // calm, authoritative anchor delivery: a touch slower than default, steady pitch.
+    // A closing pause after the last word stops the final syllables being clipped.
+    const body = (pauses ? withPauses(text) : xmlEscape(text)) + '<break time="600ms"/>';
+    const { audioStream, metadataStream } = tts.toStream(body, { rate: "-6%", pitch: "-2Hz" });
+    const words: string[] = [];
+    metadataStream?.on("data", (b: Buffer) => {
+      try {
+        for (const m of JSON.parse(b.toString())?.Metadata || []) {
+          const w = m?.Data?.text?.Text; if (m?.Type === "WordBoundary" && w) words.push(String(w));
+        }
+      } catch { /* ignore malformed metadata */ }
+    });
+    const audio = await new Promise<Buffer>((resolve, reject) => {
       const bufs: Buffer[] = [];
       const timer = setTimeout(() => reject(new Error("Edge TTS timeout")), timeoutMs);
       audioStream.on("data", (b: Buffer) => bufs.push(b));
       audioStream.on("end", () => { clearTimeout(timer); const all = Buffer.concat(bufs); all.length > 512 ? resolve(all) : reject(new Error("Edge TTS returned no audio")); });
       audioStream.on("error", (e: any) => { clearTimeout(timer); reject(e); });
     });
+    return { audio, words: words.length ? words : null };
   } finally { try { tts.close(); } catch { /* ignore */ } }
 }
 
-/** Free TTS -> MP3 buffer. Retries each chunk once. */
+const norm = (w: string) => w.replace(/[^A-Za-z0-9\u1200-\u135F\u1369-\u137C\u2D80-\u2DDF\uAB00-\uAB2F]/g, "").toLowerCase();
+/** Words of `text` that the voice did NOT reach (null = everything was spoken, or no word metadata to judge by). */
+export function missingTail(text: string, spoken: string[] | null): string | null {
+  if (!spoken || !spoken.length) return null;
+  const want = text.split(/\s+/).filter((w) => norm(w));
+  const got = spoken.map(norm).filter(Boolean);
+  // walk the script in order, matching the spoken words; whatever is left after the last match was skipped
+  let j = 0, lastHit = -1;
+  for (let i = 0; i < want.length && j < got.length; i++) {
+    const w = norm(want[i]);
+    const k = got.indexOf(w, j);
+    if (k >= 0 && k - j < 6) { lastHit = i; j = k + 1; }
+  }
+  const rest = want.slice(lastHit + 1);
+  // only trust it when the metadata clearly followed the script (most words matched, fewer words came back):
+  // otherwise a different word-splitting would make us read the ending twice
+  if (lastHit + 1 < want.length * 0.4 || got.length >= want.length) return null;
+  return rest.length >= 2 ? rest.join(" ") : null; // one trailing word can be a metadata quirk
+}
+
+/** Free TTS -> MP3 buffer. Retries each chunk once, and re-reads any words the voice skipped at the end. */
 export async function edgeTTS(text: string, voice: string): Promise<Buffer> {
   const v = edgeVoiceFor(voice, text);
   const out: Buffer[] = [];
   for (const c of chunks(String(text || "").trim())) {
-    try { out.push(await once(c, v)); }
-    catch { await new Promise((r) => setTimeout(r, 800)); out.push(await once(c, v, 45000, false)); } // retry without SSML pauses
+    let r: Spoken;
+    try { r = await once(c, v); }
+    catch { await new Promise((res) => setTimeout(res, 800)); r = await once(c, v, 45000, false); } // retry without SSML pauses
+    out.push(r.audio);
+    // safety net: Edge sometimes stops before the last sentence (e.g. the sign-off) — read the missing words on their own
+    const tail = missingTail(c, r.words);
+    if (tail) {
+      console.warn("edge tts: re-reading skipped tail:", tail.slice(0, 80));
+      try { out.push((await once(tail, v)).audio); } catch { try { out.push((await once(tail, v, 45000, false)).audio); } catch { /* keep what we have */ } }
+    }
   }
   if (!out.length) throw new Error("ድምጽ የሚነበብ ጽሑፍ የለም");
   return Buffer.concat(out); // MP3 frames concatenate cleanly

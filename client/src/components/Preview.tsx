@@ -299,9 +299,10 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   imgs.current = { bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg, live, mlogo, vidA, vidB };
 
   const duration = () => {
-    const d = dataRef.current;
+    const d = dataRef.current, a = audio.current;
     const segEnd = d.segments.length ? d.segments[d.segments.length - 1].end : 0;
-    return Math.max(d.duration || 0, segEnd, 1);
+    const real = a && d.audioUrl && Number.isFinite(a.duration) ? a.duration : 0; // the voice file's own length wins
+    return Math.max(d.duration || 0, segEnd, real, 1);
   };
 
   const now = () => {
@@ -1087,7 +1088,9 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const v = video.current;
     if (v && dataRef.current.bgVideoUrl && dataRef.current.audioUrl && dataRef.current.ownVoice && Math.abs(v.currentTime - t) > 0.3 && v.duration > t) v.currentTime = t;
     draw(t);
-    if (t >= duration() || (audio.current && dataRef.current.audioUrl && audio.current.ended)) { stopInternal(); draw(0); return; }
+    // with a voice track, play it to its real end (a too-short stored duration must never cut the sign-off)
+    const a = audio.current, hasVoice = !!(a && dataRef.current.audioUrl);
+    if (hasVoice ? a!.ended || (Number.isFinite(a!.duration) && t >= a!.duration - 0.02) : t >= duration()) { stopInternal(); draw(0); return; }
     raf.current = requestAnimationFrame(loop);
   }
 
