@@ -6,17 +6,19 @@ export type GlobalAnchor = {
   voice: string;                  // free Microsoft Edge neural voice
   photo: string; thumb: string;   // clean studio photos (no text / no logos)
   focus: [number, number, number]; // face centre x, y and face height (0..1 of the photo)
+  set?: { photo: string; focus: [number, number, number] }; // same anchor seated in the Mizan Media studio
 };
+const B = (f: string) => `${API_BASE}/api/assets/backdrops/${f}`;
 
 const P = (id: string) => `${API_BASE}/api/assets/global/anchors/${id}.jpg`;
 const T = (id: string) => `${API_BASE}/api/assets/global/anchors/${id}-thumb.jpg`;
 
 /** English-page anchors (the Amharic page keeps its own nine anchors and names). */
 export const GLOBAL_ANCHORS: GlobalAnchor[] = [
-  { id: "bereket", name: "Bereket Tesfaye", title: "News Anchor", gender: "m", voice: "en-US-GuyNeural", photo: P("bereket"), thumb: T("bereket"), focus: [0.503, 0.273, 0.186] },
+  { id: "bereket", name: "Bereket Tesfaye", title: "News Anchor", gender: "m", voice: "en-US-GuyNeural", photo: P("bereket"), thumb: T("bereket"), focus: [0.503, 0.273, 0.186], set: { photo: B("mizan-anchor-m.jpg"), focus: [0.627, 0.439, 0.074] } },
   { id: "emily", name: "Emily Carter", title: "Senior Anchor", gender: "f", voice: "en-US-JennyNeural", photo: P("emily"), thumb: T("emily"), focus: [0.49, 0.287, 0.182] },
   { id: "daniel", name: "Daniel Brooks", title: "Chief Anchor", gender: "m", voice: "en-US-ChristopherNeural", photo: P("daniel"), thumb: T("daniel"), focus: [0.503, 0.273, 0.186] },
-  { id: "liya", name: "Liya Haile", title: "News Anchor", gender: "f", voice: "en-US-AvaNeural", photo: P("liya"), thumb: T("liya"), focus: [0.506, 0.303, 0.224] },
+  { id: "liya", name: "Liya Haile", title: "News Anchor", gender: "f", voice: "en-US-AvaNeural", photo: P("liya"), thumb: T("liya"), focus: [0.506, 0.303, 0.224], set: { photo: B("mizan-anchor-f.jpg"), focus: [0.502, 0.437, 0.089] } },
   { id: "marcus", name: "Marcus Johnson", title: "U.S. Correspondent", gender: "m", voice: "en-US-AndrewNeural", photo: P("marcus"), thumb: T("marcus"), focus: [0.493, 0.279, 0.224] },
   { id: "anjali", name: "Anjali Mehta", title: "World Affairs Anchor", gender: "f", voice: "en-US-AriaNeural", photo: P("anjali"), thumb: T("anjali"), focus: [0.506, 0.279, 0.224] },
   { id: "omar", name: "Omar Haddad", title: "Middle East Correspondent", gender: "m", voice: "en-US-EricNeural", photo: P("omar"), thumb: T("omar"), focus: [0.503, 0.273, 0.186] },
@@ -33,10 +35,11 @@ export type GlobalProject = {
   topic: string;
   source: { title: string; summary?: string; source?: string; at?: string; link?: string } | null;
   seconds: number;
+  studio: "newsroom" | "mizan"; // anchor's own newsroom photo, or the Mizan Media studio set (where available)
   pack: GlobalPack | null;
   audioUrl: string; duration: number; voiceKey: string;
 };
-export const emptyGlobal = (): GlobalProject => ({ anchorId: "bereket", topic: "", source: null, seconds: 45, pack: null, audioUrl: "", duration: 0, voiceKey: "" });
+export const emptyGlobal = (): GlobalProject => ({ anchorId: "bereket", topic: "", source: null, seconds: 45, studio: "newsroom", pack: null, audioUrl: "", duration: 0, voiceKey: "" });
 
 const KEY = "mizanGlobalProject";
 export const loadGlobal = (): GlobalProject => { try { return { ...emptyGlobal(), ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch { return emptyGlobal(); } };

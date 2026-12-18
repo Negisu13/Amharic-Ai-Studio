@@ -4,7 +4,7 @@ import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applySho
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, type ShotKind } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
-import { presenterId, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, LIVE_SEATS } from "@/lib/studio";
+import { presenterId, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, LIVE_SEATS, PHOTO_DESKS, photoDeskName } from "@/lib/studio";
 
 export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }> };
 
@@ -407,15 +407,19 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const liveImg = imgs.current.live;
     // two-anchor desk: the live Mizan Media studio photo (both anchors seated) replaces the composited presenters
     const liveDesk = bdId === "mizan-live" && !!liveImg && !d.bgVideoUrl && anchorViewOf(d) === "scene";
+    // studio photo with one anchor already seated (chosen as the backdrop): the camera moves over it, no overlay presenter
+    const pDesk = PHOTO_DESKS[bdId], pDeskImg = pDesk ? imgs.current.bg : null;
+    const photoDesk = !!pDesk && !!pDeskImg && !d.bgVideoUrl;
+    const deskImg = photoDesk ? pDeskImg : liveImg;
     // intro / outro: slow camera move over the live studio instead of a static empty frame
-    const liveHold = hold && !!liveImg;
-    const scene = integ && !!sA && (d.studio !== "panel" || !!sB) && pmode !== "avatar" && pmode !== "wave" && pmode !== "none" && !liveDesk && !liveHold;
+    const liveHold = hold && !!deskImg;
+    const scene = integ && !!sA && (d.studio !== "panel" || !!sB) && pmode !== "avatar" && pmode !== "wave" && pmode !== "none" && !liveDesk && !liveHold && !photoDesk;
     let liveMap: { x: number; y: number; k: number } | null = null;
-    if (liveHold || liveDesk) {
+    if (liveHold || liveDesk || photoDesk) {
       const SEAT = LIVE_SEATS;
       const segI = d.segments.findIndex((g) => t >= g.start && t < g.end);
       const spk = d.studio === "panel" ? d.segments[segI]?.speaker || "A" : "A";
-      const seat = SEAT[spk === "B" ? "B" : "A"];
+      const seat = photoDesk ? pDesk!.seat : SEAT[spk === "B" ? "B" : "A"];
       const wideV: LiveView = { z: 1, fx: 0.5, fy: 0.45 };
       let v: LiveView;
       if (hold && t < STUDIO_HOLD) {
@@ -432,13 +436,18 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
           kind === "wide" ? { z: 1 + 0.04 * Math.min(1, u / 6), fx: 0.5, fy: 0.45 }
           : kind === "ots" ? { z: 1.28, fx: 0.5 + (seat.x - 0.5) * 0.55, fy: 0.43 }
           : { z: 1.5, fx: seat.x, fy: seat.y + 0.08 };
-        if (cyc) {
+        if (photoDesk) {
+          // single anchor: wide set -> anchor with the screens -> mid shot, slow drift
+          const u = Math.max(0, t - STUDIO_HOLD), kinds = ["wide", "ots", "full", "ots"] as const, i = Math.floor(u / 6) % 4;
+          const one = (kind: string): LiveView => kind === "wide" ? { z: 1.12, fx: 0.5 + (seat.x - 0.5) * 0.6, fy: 0.45 } : kind === "ots" ? { z: 1.32, fx: 0.5 + (seat.x - 0.5) * 0.85, fy: 0.45 } : { z: 1.55, fx: seat.x, fy: seat.y + 0.06 };
+          v = lerpV(one(kinds[(i + 3) % 4]), one(kinds[i]), ease((u - Math.floor(u / 6) * 6) / 0.8));
+        } else if (cyc) {
           const u = t - STUDIO_HOLD, cur = viewOf(cyc.kind, u - cyc.start);
           const prev = cyc.i === 0 ? { z: 1.16, fx: 0.5, fy: 0.44 } : viewOf((["wide", "ots", "full", "anchor"] as const)[(cyc.i - 1) % 4], 6);
           v = lerpV(prev, cur, ease((u - cyc.start) / 0.7));
         } else v = d.studio === "panel" ? { z: 1.25, fx: 0.5 + (seat.x - 0.5) * 0.5, fy: 0.43 } : wideV;
       }
-      liveMap = liveView(ctx, liveImg!, v, W, H);
+      liveMap = liveView(ctx, deskImg!, v, W, H);
       const shade = ctx.createLinearGradient(0, H * 0.6, 0, H);
       shade.addColorStop(0, "rgba(0,0,0,0)"); shade.addColorStop(1, "rgba(0,0,0,0.55)");
       ctx.fillStyle = shade; ctx.fillRect(0, 0, W, H);
@@ -541,7 +550,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     const seg = d.segments.find((s) => t >= s.start && t < s.end) || (t === 0 ? d.segments[0] : undefined);
     const mode = d.presenterMode || "auto";
-    const hideCenter = mode === "none" || (!!d.bgVideoUrl && mode === "auto" && !presenter) || (hold && !scene) || liveDesk || liveHold; // the card would cover the studio
+    const hideCenter = mode === "none" || (!!d.bgVideoUrl && mode === "auto" && !presenter) || (hold && !scene) || liveDesk || liveHold || photoDesk; // the card would cover the studio
 
     const drawCircle = (img: HTMLImageElement | null, av: Avatar, cx: number, cy: number, r: number, active: boolean) => {
       const lv = active ? level : 0;
@@ -601,6 +610,18 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     if (scene) {
       // presenters already drawn inside the studio scene
+    } else if (photoDesk && !liveHold && liveMap) {
+      // name tag under the seated anchor of the studio photo
+      const pn = photoDeskName(d, pDesk!), seat = pDesk!.seat;
+      const [mw, mh] = dims(deskImg!);
+      const sx = liveMap.x + seat.x * mw * liveMap.k, sy = liveMap.y + (seat.y + 0.13) * mh * liveMap.k;
+      ctx.font = `700 26px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const tw = ctx.measureText(pn.name).width + 30, cx2 = Math.max(tw / 2 + 24, Math.min(W - 110 - tw / 2, sx));
+      const ty2 = Math.min(H * 0.5, Math.max(330, sy)); // just under the chin, above the caption box
+      ctx.fillStyle = accent; roundRect(ctx, cx2 - tw / 2, ty2 - 22, tw, 44, 8); ctx.fill();
+      ctx.fillStyle = "#111"; ctx.fillText(pn.name, cx2, ty2);
+      if (pn.title) { ctx.font = `600 22px ${FONT}`; const pw2 = ctx.measureText(pn.title).width + 26; ctx.fillStyle = "rgba(15,61,48,0.9)"; roundRect(ctx, cx2 - pw2 / 2, ty2 + 28, pw2, 36, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(pn.title, cx2, ty2 + 46); }
+      ctx.textAlign = "left";
     } else if (liveDesk && !liveHold && liveMap && d.studio === "panel" && seg) {
       // name tag under the anchor who is speaking (two-anchor live desk)
       const k = seg.speaker === "B" ? "B" : "A", seat = LIVE_SEATS[k];
@@ -672,7 +693,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     // news chrome
     let chromeRight = 0; const st = safeTop(d); // right edge of the NEWS / LIVE chips: the logo must not cover them
-    if (d.studio === "news" || liveDesk) {
+    if (d.studio === "news" || liveDesk || photoDesk) {
       const l1 = bi(d, "ዜና", "NEWS"), l2 = bi(d, "ቀጥታ ዘገባ", "LIVE");
       ctx.font = `700 30px ${FONT}`; const w1 = ctx.measureText(l1).width + 48;
       ctx.fillStyle = "#b3261e"; roundRect(ctx, 36, 24 + st, w1, 56, 8); ctx.fill();

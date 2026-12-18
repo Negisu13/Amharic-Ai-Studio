@@ -39,14 +39,17 @@ const ease = (x: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
 /** Draws one frame of the English broadcast. */
 export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   t: number; dur: number; photo: HTMLImageElement | null; logo: HTMLImageElement | null; a: GlobalAnchor; pack: GlobalPack | null; segs: GlobalSeg[]; ticker: string[]; playing: boolean;
+  focus?: [number, number, number]; faceFrac?: number;
 }) {
   const { t, dur, photo, logo, a, pack, segs } = o;
   ctx.fillStyle = "#050b16"; ctx.fillRect(0, 0, W, H);
   // anchor photo: 9:16 crop on the face with a slow push-in
   if (photo) {
+    const f = o.focus || a.focus;
     const z = 1 + 0.07 * (dur ? Math.min(1, t / dur) : 0);
-    const s = Math.max(W / photo.width, H / photo.height) * z;
-    const fx = a.focus[0] * photo.width, fy = a.focus[1] * photo.height;
+    // fill the frame, and come in close enough that the face reads well on a phone (~16% of the height)
+    const s = Math.max(W / photo.width, H / photo.height, ((o.faceFrac ?? 0.16) * H) / (f[2] * photo.height)) * z;
+    const fx = f[0] * photo.width, fy = f[1] * photo.height;
     let x = W / 2 - fx * s, y = H * 0.33 - fy * s;
     x = Math.min(0, Math.max(W - photo.width * s, x)); y = Math.min(0, Math.max(H - photo.height * s, y));
     ctx.drawImage(photo, x, y, photo.width * s, photo.height * s);
@@ -173,22 +176,24 @@ export default function GlobalStudio() {
 
   // ---------- preview + recorder ----------
   const canvas = useRef<HTMLCanvasElement>(null);
-  const photo = useImg(a.photo), logo = useImg(LOGO);
+  const useSet = p.studio === "mizan" && !!a.set;
+  const photo = useImg(useSet ? a.set!.photo : a.photo), logo = useImg(LOGO);
   const audio = useRef<HTMLAudioElement | null>(null);
   const actx = useRef<{ ac: AudioContext; dest: MediaStreamAudioDestinationNode } | null>(null);
   const run = useRef<{ raf: number; t0: number; rec?: MediaRecorder } | null>(null);
   const [playing, setPlaying] = useState<"" | "play" | "rec">("");
   const [video, setVideo] = useState<{ url: string; ext: string } | null>(null);
-  const live = useRef({ photo, logo, a, pack: p.pack, segs, dur });
-  live.current = { photo, logo, a, pack: p.pack, segs, dur };
+  const focus = useSet ? a.set!.focus : a.focus;
+  const live = useRef({ photo, logo, a, pack: p.pack, segs, dur, focus });
+  live.current = { photo, logo, a, pack: p.pack, segs, dur, focus };
   const tickerItems = useMemo(() => (heads.data?.items || []).slice(0, 8).map((h: any) => h.title), [heads.data]);
 
   const paint = (t: number, isPlaying: boolean) => {
     const c = canvas.current?.getContext("2d"); if (!c) return;
     const L = live.current;
-    drawFrame(c, { t, dur: L.dur, photo: L.photo, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.pack?.ticker?.length ? L.pack.ticker : tickerItems, playing: isPlaying });
+    drawFrame(c, { t, dur: L.dur, photo: L.photo, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.pack?.ticker?.length ? L.pack.ticker : tickerItems, playing: isPlaying, focus: L.focus, faceFrac: L.focus === L.a.focus ? 0.16 : 0.105 /* studio set: keep the Mizan wall in shot */ });
   };
-  useEffect(() => { if (!playing) paint(0, false); }, [photo, logo, a, p.pack, segs, playing, tickerItems]);
+  useEffect(() => { if (!playing) paint(0, false); }, [photo, logo, a, p.pack, segs, playing, tickerItems, focus]);
 
   function ensureAudio() {
     if (!audio.current) { const el = new Audio(); el.crossOrigin = "anonymous"; el.preload = "auto"; audio.current = el; }
@@ -264,6 +269,14 @@ export default function GlobalStudio() {
                   <div className={`px-1 py-1 text-center text-[11px] font-semibold leading-tight ${x.id === a.id ? "bg-primary text-primary-foreground" : "bg-secondary"}`}>{x.name}</div>
                 </button>
               ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-xs font-medium">Studio:</span>
+              <div className="inline-flex overflow-hidden rounded-full border border-border">
+                <button type="button" onClick={() => up({ studio: "newsroom" })} className={`px-3 py-1 text-xs ${!useSet ? "bg-primary text-primary-foreground" : ""}`} data-testid="button-global-set-newsroom">Newsroom</button>
+                <button type="button" onClick={() => up({ studio: "mizan" })} disabled={!a.set} className={`px-3 py-1 text-xs ${useSet ? "bg-primary text-primary-foreground" : ""} ${!a.set ? "opacity-40" : ""}`} data-testid="button-global-set-mizan">Mizan Media Studio</button>
+              </div>
+              {!a.set && <span className="text-[11px] text-muted-foreground">Mizan studio set available for Bereket Tesfaye and Liya Haile</span>}
             </div>
             <p className="text-sm"><b>{a.name}</b> — {anchorTitleLine(a)} <span className="text-xs text-muted-foreground">· voice: {a.voice.replace(/^en-US-|Neural$/g, "")}</span></p>
           </section>

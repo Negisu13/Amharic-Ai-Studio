@@ -147,6 +147,8 @@ export type Backdrop = { id: string; url: string; label: string; swatch: string 
 export const BACKDROPS: Backdrop[] = [
   { id: "mizan-live", url: "./backdrops/mizan-live.jpg", label: "ሚዛን ሚዲያ — ሁለት አቅራቢዎች (ቀጥታ)", swatch: "#d4a72c" },
   { id: "mizan-media", url: "./backdrops/mizan-media.jpg", label: "ሚዛን ሚዲያ ስቱዲዮ", swatch: "#e0b53a" },
+  { id: "mizan-anchor-m", url: "./backdrops/mizan-anchor-m.jpg", label: "ሚዛን ሚዲያ ስቱዲዮ — በረከት (ወንድ አቅራቢ)", swatch: "#1e3a6b" },
+  { id: "mizan-anchor-f", url: "./backdrops/mizan-anchor-f.jpg", label: "ሚዛን ሚዲያ ስቱዲዮ — ሊያ (ሴት አቅራቢ)", swatch: "#2a4fa8" },
   { id: "mizan-studio", url: "./backdrops/mizan-studio.jpg", label: "የቲክቶክ ሚዛን ስቱዲዮ (የቀድሞ)", swatch: "#c9a23a" },
   { id: "talk-green", url: "./backdrops/talk-green.jpg", label: "ኤመራልድ ቶክ-ሾው", swatch: "#14513f" },
   { id: "news-blue", url: "./backdrops/news-blue.jpg", label: "ሰማያዊ የዜና ስቱዲዮ", swatch: "#1b4f9c" },
@@ -164,6 +166,17 @@ export const LIVE_STUDIO_URL = "./backdrops/mizan-live.jpg";
 export const MIZAN_LOGO_URL = "./brand/mizan-media-logo.png";
 /** Where the two seated anchors are in the live studio photo (fractions of width/height). */
 export const LIVE_SEATS = { A: { x: 0.388, y: 0.36 }, B: { x: 0.6, y: 0.37 } };
+/** Mizan Media studio photos with one anchor already seated at the desk (camera moves over the photo, no overlay presenter). */
+export const PHOTO_DESKS: Record<string, { seat: { x: number; y: number }; name: string; title: string }> = {
+  "mizan-anchor-m": { seat: { x: 0.627, y: 0.44 }, name: "በረከት ተስፋዬ", title: "የዜና አቅራቢ" },
+  "mizan-anchor-f": { seat: { x: 0.502, y: 0.44 }, name: "ሊያ ኃይሌ", title: "የዜና አቅራቢ" },
+};
+/** Name/title shown for a photo-desk anchor: a name the creator typed wins; names auto-filled from the stock anchors do not apply to this face. */
+export function photoDeskName(d: { style: any }, pd: { name: string; title: string }) {
+  const typed = String(d.style?.lowerName || "").trim();
+  const auto = !typed || PRESENTERS.some((p) => p.fullName === typed || p.name === typed);
+  return { name: auto ? pd.name : typed, title: auto ? pd.title : String(d.style?.lowerRole || d.style?.titleA || "") };
+}
 export const backdropUrl = (d: { backdrop?: string; bgUrl: string; studio: string; anchorView?: AnchorView }) => {
   let id = d.backdrop ?? defaultBackdrop(d.studio);
   // the live two-anchor photo already has people in it: behind our own anchor cards use the empty studio instead
@@ -180,7 +193,7 @@ export const DESKS = [
   { id: "none", label: "ጠረጴዛ የለም" },
 ];
 export const deskOf = (d: { desk?: string; studio: string; backdrop?: string }) =>
-  d.desk || (["mizan-studio", "mizan-media", "mizan-live"].includes(d.backdrop ?? defaultBackdrop(d.studio)) ? "none" : d.backdrop === "cultural" ? "cultural" : d.backdrop === "office" ? "office" : d.studio === "panel" ? "podcast" : d.studio === "news" ? "news" : "office");
+  d.desk || (["mizan-studio", "mizan-media", "mizan-live", "mizan-anchor-m", "mizan-anchor-f"].includes(d.backdrop ?? defaultBackdrop(d.studio)) ? "none" : d.backdrop === "cultural" ? "cultural" : d.backdrop === "office" ? "office" : d.studio === "panel" ? "podcast" : d.studio === "news" ? "news" : "office");
 export const MIZAN_CATEGORIES = [
   { id: "news", label: "ዜና", en: "News", color: "#b3261e" },
   { id: "sport", label: "ስፖርት", en: "Sport", color: "#1f8a4c" },
