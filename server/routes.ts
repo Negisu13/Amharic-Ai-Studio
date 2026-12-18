@@ -161,7 +161,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerFeatures(app, { MEDIA, runAI, llmJSON, SYS, audioDuration, fail });
   registerMizan(app, { MEDIA, runAI, llmJSON, SYS, fail });
   registerAvatar(app, { MEDIA, fail, PUB });
-  registerGlobal(app, { llmJSON, fail, PUB }); // English "Mizan Media Global" page (separate routes)
+  registerGlobal(app, { llmJSON, fail, PUB, MEDIA, audioDuration }); // English "Mizan Media Global" page (separate routes)
 
   app.get("/api/trends", async (_req, res) => {
     try { res.json(await fetchTrends()); } catch (e) { fail(res, e); }

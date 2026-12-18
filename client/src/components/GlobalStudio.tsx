@@ -139,7 +139,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
 
 export default function GlobalStudio() {
   const { toast } = useToast();
-  const [p, setP] = useState<GlobalProject>(() => loadGlobal());
+  // the English page stays English: an Ethiopic topic left in storage is cleared
+  const [p, setP] = useState<GlobalProject>(() => { const g = loadGlobal(); return /[\u1200-\u139F]/.test(g.topic) ? { ...g, topic: "" } : g; });
   const up = (patch: Partial<GlobalProject>) => setP((x) => ({ ...x, ...patch }));
   useEffect(() => saveGlobal(p), [p]);
   const a = GLOBAL_ANCHORS.find((x) => x.id === p.anchorId) || GLOBAL_ANCHORS[0];
@@ -160,16 +161,21 @@ export default function GlobalStudio() {
     try {
       const pack = await postJSON<GlobalPack>("/api/global/pack", { topic, source, anchor: `${a.name}, ${a.title}`, seconds: p.seconds });
       setP((x) => ({ ...x, topic, source: source || null, pack, audioUrl: "", duration: 0, voiceKey: "" }));
+      setBusy("");
+      await makeVoice(pack); // voice straight away, so Preview and Export have sound
     } catch (e: any) { toast({ title: "Could not write the script", description: e.message, variant: "destructive" }); }
     finally { setBusy(""); }
   }
-  async function makeVoice() {
-    if (!p.pack) return;
+  /** English voice for the current anchor; returns the new voice or null. */
+  async function makeVoice(pk: GlobalPack | null = p.pack, anchor: GlobalAnchor = a): Promise<{ url: string; duration: number } | null> {
+    if (!pk) return null;
     setBusy("voice");
     try {
-      const r = await postJSON<{ url: string; duration: number }>("/api/tts", { text: spokenText(p.pack, a), voice: a.voice, engine: "edge" });
-      up({ audioUrl: r.url, duration: Number(r.duration) || 0, voiceKey });
-    } catch (e: any) { toast({ title: "Voice failed", description: e.message, variant: "destructive" }); }
+      const r = await postJSON<{ url: string; duration: number }>("/api/global/voice", { text: spokenText(pk, anchor), voice: anchor.voice, gender: anchor.gender });
+      const v = { url: r.url, duration: Number(r.duration) || 0 };
+      setP((x) => ({ ...x, audioUrl: v.url, duration: v.duration, voiceKey: `${anchor.id}|${spokenText(pk, anchor)}` }));
+      return v;
+    } catch (e: any) { toast({ title: "Voice failed", description: e.message, variant: "destructive" }); return null; }
     finally { setBusy(""); }
   }
   const editPack = (patch: Partial<GlobalPack>) => setP((x) => (x.pack ? { ...x, pack: { ...x.pack, ...patch } } : x));
@@ -195,27 +201,39 @@ export default function GlobalStudio() {
   };
   useEffect(() => { if (!playing) paint(0, false); }, [photo, logo, a, p.pack, segs, playing, tickerItems, focus]);
 
-  function ensureAudio() {
-    if (!audio.current) { const el = new Audio(); el.crossOrigin = "anonymous"; el.preload = "auto"; audio.current = el; }
-    const el = audio.current; const src = voiceFresh ? media(p.audioUrl) : "";
-    if (src && el.src !== new URL(src, location.href).href) el.src = src;
-    if (!actx.current && src) {
+  /** Preview plays through a plain <audio>; export uses its own element routed into the recorder (so a suspended
+   *  AudioContext can never silence the preview). */
+  const recAudio = useRef<HTMLAudioElement | null>(null);
+  function audioFor(url: string, record: boolean) {
+    const src = media(url);
+    if (!record) {
+      if (!audio.current) { audio.current = new Audio(); audio.current.preload = "auto"; }
+      if (audio.current.src !== new URL(src, location.href).href) audio.current.src = src;
+      return audio.current;
+    }
+    if (!recAudio.current) { const el = new Audio(); el.crossOrigin = "anonymous"; el.preload = "auto"; recAudio.current = el; }
+    const el = recAudio.current;
+    if (el.src !== new URL(src, location.href).href) el.src = src;
+    if (!actx.current) {
       const ac = new AudioContext(); const node = ac.createMediaElementSource(el); const dest = ac.createMediaStreamDestination();
       node.connect(ac.destination); node.connect(dest); actx.current = { ac, dest };
     }
-    return src ? el : null;
+    return el;
   }
   function stop() {
     const r = run.current; if (!r) return;
-    cancelAnimationFrame(r.raf); audio.current?.pause();
+    cancelAnimationFrame(r.raf); audio.current?.pause(); recAudio.current?.pause();
     if (r.rec && r.rec.state !== "inactive") r.rec.stop();
     run.current = null; setPlaying(""); paint(0, false);
   }
   async function start(record: boolean) {
     if (!p.pack) return;
-    if (record && !voiceFresh) { toast({ title: "Create the voice first", description: "Tap “Create voice” so the anchor reads the script." }); return; }
-    const el = ensureAudio();
-    await actx.current?.ac.resume().catch(() => {});
+    // no voice yet (or the script/anchor changed): make it first, then play with sound
+    let url = voiceFresh ? p.audioUrl : "";
+    if (!url) { const v = await makeVoice(); if (!v) return; url = v.url; }
+    const el = audioFor(url, record);
+    if (record) await actx.current?.ac.resume().catch(() => {});
+    await new Promise<void>((ok) => { if (el.readyState >= 2) return ok(); const t = setTimeout(ok, 4000); el.addEventListener("canplay", () => { clearTimeout(t); ok(); }, { once: true }); el.load(); });
     let rec: MediaRecorder | undefined;
     if (record && canvas.current) {
       const vs = canvas.current.captureStream(30);
@@ -232,11 +250,12 @@ export default function GlobalStudio() {
       };
       rec.start(1000);
     }
-    if (el) { el.currentTime = 0; await el.play().catch(() => {}); }
+    el.currentTime = 0;
+    try { await el.play(); } catch (e: any) { toast({ title: "Tap Preview again to start the sound", description: String(e?.message || e) }); }
     const t0 = performance.now();
     const loop = () => {
-      const t = el ? el.currentTime : (performance.now() - t0) / 1000;
-      const end = el ? el.ended : t >= live.current.dur;
+      const t = el.currentTime;
+      const end = el.ended || (performance.now() - t0 > (live.current.dur + 8) * 1000);
       paint(t, true);
       if (end) { stop(); return; }
       run.current!.raf = requestAnimationFrame(loop);
@@ -297,7 +316,7 @@ export default function GlobalStudio() {
               {heads.isLoading && <p className="text-sm text-muted-foreground">Loading headlines…</p>}
             </div>
             <div className="flex gap-2">
-              <Input value={p.topic} onChange={(e) => up({ topic: e.target.value, source: null })} placeholder="Or type your own topic…" data-testid="input-global-topic" />
+              <Input value={p.topic} onChange={(e) => up({ topic: e.target.value, source: null })} placeholder="Or type your own story in English…" data-testid="input-global-topic" />
               <select value={p.seconds} onChange={(e) => up({ seconds: Number(e.target.value) })} className="rounded-md border border-border bg-background px-2 text-sm" data-testid="select-global-length">
                 {[35, 45, 60].map((s) => <option key={s} value={s}>{s}s</option>)}
               </select>
@@ -333,10 +352,10 @@ export default function GlobalStudio() {
           <div className="rounded-xl border border-border bg-card p-3 space-y-3">
             <canvas ref={canvas} width={W} height={H} className="mx-auto block w-full max-w-[340px] rounded-xl bg-black" data-testid="canvas-global-preview" />
             <div className="flex flex-wrap justify-center gap-2">
-              <Button variant="secondary" onClick={makeVoice} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-voice">{busy === "voice" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />} {voiceFresh ? "Voice ✓" : "Create voice"}</Button>
+              <Button variant="secondary" onClick={() => makeVoice()} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-voice">{busy === "voice" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />} {busy === "voice" ? "Creating voice…" : voiceFresh ? "Voice ✓ (redo)" : "Create voice"}</Button>
               {playing ? <Button variant="destructive" onClick={stop} data-testid="button-global-stop"><Square className="h-4 w-4" /> Stop</Button>
-                : <Button variant="outline" onClick={() => start(false)} disabled={!p.pack} data-testid="button-global-play"><Play className="h-4 w-4" /> Preview</Button>}
-              <Button onClick={() => start(true)} disabled={!p.pack || !voiceFresh || !!playing} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Export video</Button>
+                : <Button variant="outline" onClick={() => start(false)} disabled={!p.pack || !!busy} data-testid="button-global-play"><Play className="h-4 w-4" /> Preview</Button>}
+              <Button onClick={() => start(true)} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Export video</Button>
             </div>
             {playing === "rec" && <p className="text-center text-xs text-muted-foreground">Recording in real time ({Math.round(dur)} s) — keep this tab open.</p>}
             {video && (

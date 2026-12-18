@@ -4,8 +4,15 @@ import type { Express } from "express";
 import express from "express";
 import path from "node:path";
 import fs from "node:fs";
+import crypto from "node:crypto";
+import { edgeTTS } from "./edgeTts";
+import { geminiEnabled, geminiTTS } from "./gemini";
 
-type Ctx = { llmJSON: (system: string, prompt: string) => Promise<any>; fail: (res: any, e: unknown) => void; PUB: string };
+type Ctx = {
+  llmJSON: (system: string, prompt: string) => Promise<any>; fail: (res: any, e: unknown) => void; PUB: string;
+  MEDIA: string; audioDuration: (file: string) => Promise<number>;
+};
+const EN_VOICE = /^en-[A-Z]{2}-[A-Za-z]+Neural$/;
 type Head = { id: string; title: string; summary: string; source: string; link: string; at: string };
 
 // English world-news RSS (public, free)
@@ -96,6 +103,30 @@ export function registerGlobal(app: Express, ctx: Ctx) {
 
   app.get("/api/global/headlines", async (req, res) => {
     try { res.json({ items: await headlines(req.query.refresh === "1"), at: new Date().toISOString() }); } catch (e) { ctx.fail(res, e); }
+  });
+
+  // English voice for the anchor: free Edge neural voice (retried), Gemini TTS only as a last resort. Own route, so the
+  // Amharic voice settings and fallbacks are never involved.
+  app.post("/api/global/voice", async (req, res) => {
+    try {
+      const text = clean(req.body?.text).slice(0, 4000);
+      const voice = EN_VOICE.test(String(req.body?.voice || "")) ? String(req.body.voice) : "en-US-AvaNeural";
+      const female = String(req.body?.gender || "") === "f";
+      if (!text) return res.status(400).json({ message: "Write the script first." });
+      const id = crypto.randomBytes(6).toString("hex");
+      let file = path.join(ctx.MEDIA, `global-${id}.mp3`), engine = "edge", lastErr: any = null;
+      for (let i = 0; i < 2; i++) {
+        try { fs.writeFileSync(file, await edgeTTS(text, voice)); lastErr = null; break; }
+        catch (e) { lastErr = e; console.error("global voice edge", (e as any)?.message || e); await new Promise((r) => setTimeout(r, 1200)); }
+      }
+      if (lastErr && geminiEnabled()) {
+        try { file = path.join(ctx.MEDIA, `global-${id}.wav`); fs.writeFileSync(file, await geminiTTS(text, female ? "kore" : "charon")); engine = "gemini"; lastErr = null; }
+        catch (e) { lastErr = e; }
+      }
+      if (lastErr) throw new Error(`The voice service did not answer (${(lastErr as any)?.message || lastErr}). Please try again in a minute.`);
+      const duration = await ctx.audioDuration(file);
+      res.json({ url: `/api/media/${path.basename(file)}`, duration, engine, voice });
+    } catch (e) { ctx.fail(res, e); }
   });
 
   app.post("/api/global/pack", async (req, res) => {
