@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Mic, Square, Upload, RotateCcw, Check, Loader2, Scissors } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
  * "የራስህ ድምፅ" — record the script in a real journalist's voice (with a teleprompter), or upload a recording.
  * The audio is cleaned on the server (hum/noise filter, compressor, broadcast loudness) and becomes the video's voice track.
  */
-export function VoiceRecorder({ script, busy, onUse, onAutocut, canAutocut }: {
+export function VoiceRecorder({ script, busy, onUse, onAutocut, canAutocut, children }: {
+  children?: ReactNode;
   script: string;
   busy: boolean;
   onUse: (file: File) => Promise<void> | void;
@@ -128,6 +129,7 @@ export function VoiceRecorder({ script, busy, onUse, onAutocut, canAutocut }: {
           </div>
         </div>
       )}
+      {children && <div className="space-y-2 border-t border-border pt-3"><div className="text-sm font-medium">ወይም በቪዲዮ፦ ራስህ በስቱዲዮው ውስጥ እንደ አቅራቢ ቅረብ</div>{children}</div>}
       {saving && <p className="text-xs text-muted-foreground">ድምፁ እየተጫነና እየጸዳ ነው...</p>}
       {err && <p className="text-sm text-red-600">{err}</p>}
       <p className="text-xs text-muted-foreground">ምክር፦ ጸጥ ባለ ክፍል፣ ስልኩን ከአፍህ 15–20 ሳ.ሜ. አርቀህ፣ በዜና አቅራቢ ፍጥነት (ቀስ ብለህ፣ በግልጽ) አንብብ። የሌላ ሰው ድምፅ ከሆነ ፈቃዳቸውን አግኝ።</p>

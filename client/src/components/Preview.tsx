@@ -265,12 +265,13 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const presenterB = useImage(data.presenterBUrl || (wantsStock || pm === "photo" ? stockUrl(data.stockB || DEFAULT_B) : ""));
   const view = anchorViewOf(data);
   // seated in the 3-D studio only in "scene" view; "wave" (photo cards + voice wave) and "ai" (talking video) use the cards
-  const integ = (pm === "real" || (pm === "auto" && data.studio !== "solo")) && !data.presenterUrl && view === "scene";
+  const integ = (pm === "real" || (pm === "auto" && data.studio !== "solo")) && !data.presenterUrl && !data.presenterVideoUrl && view === "scene";
   const sA = usePresenterAssets(integ ? presenterId(data.stockA) || DEFAULT_A : undefined);
   const sB = usePresenterAssets(integ && data.studio === "panel" ? presenterId(data.stockB) || DEFAULT_B : undefined);
   // "እውነተኛ AI ቪዲዮ": lip-synced talking-head clips (Hedra) for the current voice track, drawn inside the anchor cards
   const avOk = view === "ai" && !!data.avatarVideos && data.avatarVideos.key === data.audioUrl;
-  const vidA = useSilentVideo(avOk ? data.avatarVideos!.A : undefined);
+  // the creator's own camera take (video teleprompter) wins over the AI clip for anchor A
+  const vidA = useSilentVideo(data.presenterVideoUrl || (avOk ? data.avatarVideos!.A : undefined));
   const vidB = useSilentVideo(avOk && data.studio === "panel" ? data.avatarVideos!.B : undefined);
   const desk = useDeskAssets(integ ? deskOf(data) : undefined);
   const logo = useImage(data.logoUrl || MIZAN_LOGO_URL); // the ሚዛን ሚዲያ emblem unless the creator uploaded another logo
@@ -635,7 +636,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       });
       ctx.textAlign = "left";
     } else if (!hideCenter) {
-      if (presenter && (mode === "real" || (mode === "auto" && d.studio === "news"))) {
+      if ((presenter && (mode === "real" || (mode === "auto" && d.studio === "news"))) || (d.presenterVideoUrl && imgs.current.vidA)) {
         const r1 = drawCard(presenter, W / 2, 470, 340, 410, true, 0, imgs.current.vidA); /* smaller + lower: the studio sign, screens and emblem stay visible */
         const nm = anchorName(d, "A");
         if (nm) { // anchor's name on the card's lower edge

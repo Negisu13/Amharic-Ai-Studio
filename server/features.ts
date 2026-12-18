@@ -274,14 +274,21 @@ export function registerFeatures(app: Express, d: Deps) {
       if (isVideo || isAudio) {
         audioName = `voice-${rid()}.mp3`;
         // ?clean=1 (recorded journalist voice): rumble/hiss filter, gentle compressor, broadcast loudness (-16 LUFS)
-        const clean = req.query.clean === "1" && isAudio;
+        const clean = req.query.clean === "1" && (isAudio || isVideo);
         const af = ["-af", "highpass=f=80,lowpass=f=12000,afftdn=nf=-25,acompressor=threshold=-20dB:ratio=3:attack=10:release=200,loudnorm=I=-16:TP=-1.5:LRA=11"];
         let ok = await ff(["-i", mp(name), "-vn", "-ac", "1", "-ar", "44100", ...(clean ? af : []), "-b:a", "128k", mp(audioName)]);
         if (!ok && clean) ok = await ff(["-i", mp(name), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k", mp(audioName)]);
         if (!ok) audioName = isAudio ? name : "";
         duration = audioName ? await audioDuration(mp(audioName)) : 0;
       }
-      res.json({ url: `/api/media/${name}`, name, mime, isVideo, isAudio, audioUrl: audioName ? `/api/media/${audioName}` : "", duration });
+      // ?remux=1 (camera teleprompter take): browser WebM has no seek index → re-encode to a seekable 720p MP4 for the studio
+      let url = `/api/media/${name}`;
+      if (isVideo && req.query.remux === "1") {
+        const mp4 = `cam-${rid()}.mp4`;
+        const ok = await ff(["-i", mp(name), "-vf", "scale='min(720,iw)':-2,fps=30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart", mp(mp4)]);
+        if (ok) url = `/api/media/${mp4}`;
+      }
+      res.json({ url, name, mime, isVideo, isAudio, audioUrl: audioName ? `/api/media/${audioName}` : "", duration });
     } catch (e) { fail(res, e); }
   });
 

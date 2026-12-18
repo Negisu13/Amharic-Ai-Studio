@@ -1,6 +1,6 @@
 import { API_BASE, setToken, authHeaders } from "./queryClient";
 
-export type Script = { title: string; hook: string; body: string[]; cta: string; altHooks?: string[]; speakers?: ("A" | "B")[] };
+export type Script = { title: string; hook: string; body: string[]; cta: string; altHooks?: string[]; speakers?: ("A" | "B")[]; ctaCustom?: boolean };
 export type Segment = { text: string; start: number; end: number; kind: "hook" | "body" | "cta"; speaker?: "A" | "B" };
 export type CheckItem = { rule: string; ok: boolean; note: string };
 export type Check = {
@@ -41,6 +41,7 @@ export type ProjectData = {
   anchorView?: AnchorView;        // "wave" photo cards · "scene" seated in the studio · "ai" Hedra talking-avatar video
   showBroll?: boolean;            // AI/stock B-roll pictures during playback (off = studio + anchors only)
   avatarVideos?: { A?: string; B?: string; key?: string }; // lip-synced talking-head MP4s for the current voice
+  presenterVideoUrl?: string;     // creator's own camera take (video teleprompter) shown in the anchor slot
   stockA?: string; stockB?: string;          // photorealistic AI presenter ids (see PRESENTERS)
   desk?: string;                              // studio desk: news | podcast | cultural | office | none
   lighting?: string;                          // studio lighting preset (see LIGHTING)
@@ -85,17 +86,17 @@ export const FONTS = [
 export const defaultAvatar: Avatar = { skin: "#8d5a3b", hair: "#1b1410", shirt: "#1F5C4A", style: "short" };
 export const defaultAvatarB: Avatar = { skin: "#6e4429", hair: "#120c08", shirt: "#7a2f2a", style: "wrap" };
 
-export type StockPresenter = { id: string; url: string; gender: "m" | "f"; label: string; name: string };
+export type StockPresenter = { id: string; url: string; gender: "m" | "f"; label: string; name: string; fullName: string; title: string };
 export const PRESENTERS: StockPresenter[] = [
-  { id: "selam", url: "./presenters/selam.jpg", gender: "f", name: "ሰላም", label: "ሹሩባ · ጥቁር ኮት" },
-  { id: "betelhem", url: "./presenters/betelhem.jpg", gender: "f", name: "ቤተልሔም", label: "ከርል ፀጉር · ቀይ ኮት" },
-  { id: "rahel", url: "./presenters/rahel.jpg", gender: "f", name: "ራሔል", label: "የተሰበሰበ ፀጉር · ሰማያዊ ኮት" },
-  { id: "marta", url: "./presenters/marta.jpg", gender: "f", name: "ማርታ", label: "ሹሩባ · ቢጫ ኮት ከጥለት ጋር" },
-  { id: "nardos", url: "./presenters/nardos.jpg", gender: "f", name: "ናርዶስ", label: "ከርል ፀጉር · አረንጓዴ ኮት" },
-  { id: "priya", url: "./presenters/priya.jpg", gender: "f", name: "ፕሪያ", label: "ረጅም ፀጉር · ጥቁር ኮት" },
-  { id: "dawit", url: "./presenters/dawit.jpg", gender: "m", name: "ዳዊት", label: "ሰማያዊ ሱፍና ክራቫት" },
-  { id: "samuel", url: "./presenters/samuel.jpg", gender: "m", name: "ሳሙኤል", label: "ኮትና ሰማያዊ ሸሚዝ" },
-  { id: "arjun", url: "./presenters/arjun.jpg", gender: "m", name: "አርጁን", label: "ግራጫ ሱፍና ክራቫት" },
+  { id: "selam", url: "./presenters/selam.jpg", gender: "f", name: "ሰላም", fullName: "ሰላም ታደሰ", title: "የዜና አቅራቢ", label: "ሹሩባ · ጥቁር ኮት" },
+  { id: "betelhem", url: "./presenters/betelhem.jpg", gender: "f", name: "ቤተልሔም", fullName: "ቤተልሔም ወይንሸት", title: "ዋና የዜና አቅራቢ", label: "ከርል ፀጉር · ቀይ ኮት" },
+  { id: "rahel", url: "./presenters/rahel.jpg", gender: "f", name: "ራሔል", fullName: "ራሔል አበበ", title: "የውጭ ዜና አቅራቢ", label: "የተሰበሰበ ፀጉር · ሰማያዊ ኮት" },
+  { id: "marta", url: "./presenters/marta.jpg", gender: "f", name: "ማርታ", fullName: "ማርታ ገብረመድኅን", title: "የኢኮኖሚና ቢዝነስ አቅራቢ", label: "ሹሩባ · ቢጫ ኮት ከጥለት ጋር" },
+  { id: "nardos", url: "./presenters/nardos.jpg", gender: "f", name: "ናርዶስ", fullName: "ናርዶስ ብርሃኑ", title: "የስፖርትና መዝናኛ አቅራቢ", label: "ከርል ፀጉር · አረንጓዴ ኮት" },
+  { id: "priya", url: "./presenters/priya.jpg", gender: "f", name: "ፕሪያ", fullName: "ፕሪያ ሻርማ", title: "የቴክኖሎጂ ዜና አቅራቢ", label: "ረጅም ፀጉር · ጥቁር ኮት" },
+  { id: "dawit", url: "./presenters/dawit.jpg", gender: "m", name: "ዳዊት", fullName: "ዳዊት አለሙ", title: "ዋና የዜና አቅራቢ", label: "ሰማያዊ ሱፍና ክራቫት" },
+  { id: "samuel", url: "./presenters/samuel.jpg", gender: "m", name: "ሳሙኤል", fullName: "ሳሙኤል ከበደ", title: "የፖለቲካ ተንታኝ እና አቅራቢ", label: "ኮትና ሰማያዊ ሸሚዝ" },
+  { id: "arjun", url: "./presenters/arjun.jpg", gender: "m", name: "አርጁን", fullName: "አርጁን ፓቴል", title: "የዓለም አቀፍ ዜና አቅራቢ", label: "ግራጫ ሱፍና ክራቫት" },
 ];
 // older presenter ids → the current anchors (saved projects keep working)
 const RETIRED: Record<string, string> = { f1: "selam", f2: "betelhem", f3: "rahel", f4: "marta", f5: "nardos", f6: "priya", m1: "dawit", m2: "samuel", m3: "arjun", m4: "samuel", m5: "dawit" };
@@ -105,6 +106,33 @@ export const stockOf = (id?: string) => PRESENTERS.find((p) => p.id === presente
 /** How the anchors appear: fast photo cards with a voice wave, seated in the 3-D studio, or a real talking-avatar video. */
 export type AnchorView = "wave" | "scene" | "ai";
 export const anchorViewOf = (d: { anchorView?: AnchorView; studio?: string }): AnchorView => d.anchorView || (d.studio === "panel" ? "wave" : "scene");
+/** Lower-third fields filled in when an anchor is picked (still editable afterwards). */
+export function lowerThirdFor(d: any, k: "A" | "B", id: string) {
+  const p = stockOf(id); if (!p) return {};
+  const st = d.style || {};
+  if (k === "B") return { style: { ...st, nameB: p.fullName, titleB: p.title } };
+  return { style: d.studio === "panel" ? { ...st, lowerName: p.fullName, titleA: p.title } : { ...st, lowerName: p.fullName, lowerRole: p.title } };
+}
+/** Spoken full name of anchor A/B (typed name wins, else the stock anchor's full name). */
+export function anchorFull(d: any, k: "A" | "B") {
+  const typed = k === "A" ? d.style?.lowerName : d.style?.nameB;
+  if (typed) return String(typed).trim();
+  const own = k === "A" ? d.presenterUrl || d.presenterVideoUrl : d.presenterBUrl;
+  return own ? "" : stockOf((k === "A" ? d.stockA : d.stockB) || (k === "A" ? DEFAULT_A : DEFAULT_B))?.fullName || "";
+}
+/** Mizan Media sign-off read by the anchor at the very end of every script. */
+export const SIGN_TAIL = "ለተጨማሪ ትኩስና ሚዛናዊ ዜናዎች ሚዛን ሚዲያን መከተል አይርሱ!";
+export const signOff = (fullName: string) => (fullName ? `እኔ ${fullName} ነበርኩ። ${SIGN_TAIL}` : SIGN_TAIL);
+const SIGN_RE = /(እኔ\s+[^።]{1,60}?\s+ነበርኩ።\s*)?ለተጨማሪ ትኩስና ሚዛናዊ ዜናዎች ሚዛን ሚዲያን መከተል አይርሱ!/;
+/** The CTA with the current anchor's sign-off: replaces an earlier sign-off, or ends the creator's own CTA with it. */
+export function ctaWithSignOff(cta: string, fullName: string, custom?: boolean) {
+  const want = signOff(fullName);
+  if (SIGN_RE.test(cta || "")) return cta.replace(SIGN_RE, want);
+  if (!custom || !(cta || "").trim()) return want;
+  return `${cta.trim()} ${want}`;
+}
+/** Who reads the CTA line (panel: the last speaker). */
+export const ctaSpeaker = (s: { speakers?: ("A" | "B")[] } | null): "A" | "B" => (s?.speakers?.length ? (s.speakers[s.speakers.length - 1] === "B" ? "B" : "A") : "A");
 /** On-screen name of anchor A/B: a typed name wins, else the chosen stock anchor's own name. */
 export function anchorName(d: any, k: "A" | "B") {
   const typed = k === "A" ? d.style?.lowerName : d.style?.nameB ?? d.style?.lowerRole;

@@ -6,7 +6,7 @@ import {
   presenterId, type ProjectData, type Script, type Check, emptyProject, postCached, buildSegments, scoreHook, scriptText, postJSON, VOICES, EDGE_VOICES, edgeVoiceId, media,
   sanitizeProject, scriptParts, segmentsFromTimings, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
-  PRESENTERS, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, type AnchorView, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
+  PRESENTERS, anchorViewOf, anchorName, lowerThirdFor, anchorFull, ctaWithSignOff, ctaSpeaker, DEFAULT_A, DEFAULT_B, type AnchorView, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
   catOf,
 } from "@/lib/studio";
 import { LIGHTING } from "@/components/studioScene";
@@ -34,6 +34,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { shareVideoFile } from "@/lib/share";
 import { ClipsPanel } from "@/components/ClipsPanel";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
+import { CameraTeleprompter } from "@/components/CameraTeleprompter";
 import {
   Sparkles, TrendingUp, FileText, Mic, Film, ShieldCheck, CheckCircle2, FolderOpen, UserCog, Loader2, Wand2,
   RefreshCw, Upload, Download, ExternalLink, Copy, AlertTriangle, XCircle, Circle, Plus, Trash2, Lock,
@@ -78,9 +79,9 @@ function scriptFromLines(lines: { start?: number; end?: number; text: string }[]
   return { title, hook: L[0], body: L.slice(1, -1), cta: L[L.length - 1] };
 }
 
-async function uploadFile(file: File, opts: { clean?: boolean } = {}): Promise<any> {
+async function uploadFile(file: File, opts: { clean?: boolean; remux?: boolean } = {}): Promise<any> {
   const ext = (file.name.split(".").pop() || file.type.split("/")[1] || "bin").toLowerCase();
-  const r = await fetch(`${API_BASE}/api/upload?ext=${encodeURIComponent(ext)}${opts.clean ? "&clean=1" : ""}`, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
+  const r = await fetch(`${API_BASE}/api/upload?ext=${encodeURIComponent(ext)}${opts.clean ? "&clean=1" : ""}${opts.remux ? "&remux=1" : ""}`, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).message; } catch {} throw new Error(m); }
   return r.json();
 }
@@ -261,6 +262,25 @@ export default function Home() {
   }, [data, status, pid]);
 
   const up = (patch: Partial<ProjectData>) => setData((d) => ({ ...d, ...patch }));
+  // picking an anchor also fills the lower-third name + title (still editable for a special broadcast)
+  const pickAnchor = (key: "stockA" | "stockB", id: string) => setData((d) => ({ ...d, [key]: id, ...lowerThirdFor(d, key === "stockA" ? "A" : "B", id) }));
+  // first time a studio with stock anchors is used: show their full names/titles in the lower-third fields
+  useEffect(() => {
+    if (data.studio === "solo") return;
+    setData((d) => {
+      let x = d;
+      if (!d.style.lowerName && !d.presenterUrl && !d.presenterVideoUrl) x = { ...x, ...lowerThirdFor(x, "A", d.stockA || DEFAULT_A) };
+      if (d.studio === "panel" && !d.style.nameB && !d.presenterBUrl) x = { ...x, ...lowerThirdFor(x, "B", d.stockB || DEFAULT_B) };
+      return x;
+    });
+  }, [data.studio, pid]);
+  // every script ends with the reading anchor's Mizan Media sign-off ("እኔ … ነበርኩ። …") — follows anchor/name changes
+  useEffect(() => {
+    const s = data.script;
+    if (!s || (data.language && data.language !== "am")) return;
+    const want = ctaWithSignOff(s.cta, anchorFull(data, ctaSpeaker(s)), s.ctaCustom);
+    if (want !== s.cta) setData((d) => (d.script ? { ...d, script: { ...d.script, cta: want } } : d));
+  }, [data.script, data.style.lowerName, data.style.nameB, data.stockA, data.stockB, data.language, data.presenterVideoUrl]);
   const invalidateApproval = (d: ProjectData): Partial<ProjectData> => (d.approval.approved ? { approval: { ...d.approval, approved: false, at: "" } } : {});
 
   async function run<T>(label: string, fn: () => Promise<T>): Promise<T | undefined> {
@@ -348,6 +368,14 @@ export default function Home() {
     setData((x) => ({ ...x, audioUrl: r.audioUrl, duration: dur, ownVoice: true, segments: x.script ? buildSegments(x.script, dur) : x.segments, ...invalidateApproval(x) }));
     toast({ title: "ድምፅህ ገብቷል ✅", description: `${dur.toFixed(1)} ሰከንድ · ንዑስ-ርዕሶቹ በድምፅህ ርዝመት ተቀናብረዋል።` });
   });
+  // "በካሜራ ቅዳ": camera take → seekable MP4 (anchor slot) + cleaned voice track (narration clock)
+  const applyCameraTake = async (file: File) => {
+    const r = await uploadFile(file, { clean: true, remux: true });
+    if (!r.audioUrl) throw new Error("ከቪዲዮው ድምፅ ማውጣት አልተቻለም፤ እንደገና ሞክር።");
+    const dur = Number(r.duration) || 0;
+    setData((x) => ({ ...x, presenterVideoUrl: r.url, audioUrl: r.audioUrl, duration: dur, ownVoice: true, segments: x.script ? buildSegments(x.script, dur) : x.segments, ...invalidateApproval(x) }));
+    toast({ title: "ቪዲዮህ ስቱዲዮ ውስጥ ገብቷል ✅", description: `${dur.toFixed(1)} ሰከንድ · ቅድመ-እይታውን አጫውት።` });
+  };
   const transcribe = () => run("stt", async () => {
     if (!data.audioUrl) throw new Error("መጀመሪያ ድምጽ ወይም ቪዲዮ ጫን");
     const r = await postJSON<{ text: string; lines: { start: number; end: number; text: string }[] }>("/api/transcribe", { audioUrl: data.audioUrl, language: data.language || "am" });
@@ -563,13 +591,13 @@ export default function Home() {
           <div className="text-sm font-medium">{label}</div>
           <div className="flex rounded-md border border-border p-0.5 text-xs">
             {(["f", "m"] as const).map((x) => (
-              <button key={x} type="button" onClick={() => up({ [key]: PRESENTERS.find((p) => p.gender === x)!.id } as any)} className={`rounded px-2.5 py-1 ${g === x ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`} data-testid={`button-${key}-gender-${x}`}>{x === "f" ? "ሴት" : "ወንድ"}</button>
+              <button key={x} type="button" onClick={() => pickAnchor(key, PRESENTERS.find((p) => p.gender === x)!.id)} className={`rounded px-2.5 py-1 ${g === x ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`} data-testid={`button-${key}-gender-${x}`}>{x === "f" ? "ሴት" : "ወንድ"}</button>
             ))}
           </div>
         </div>
         <div className="grid grid-cols-3 gap-2">
           {PRESENTERS.filter((p) => p.gender === g).map((p) => (
-            <button key={p.id} type="button" onClick={() => up({ [key]: p.id } as any)} className={`overflow-hidden rounded-lg border-2 ${cur === p.id ? "border-primary" : "border-transparent"}`} title={p.label} data-testid={`button-${key}-${p.id}`}>
+            <button key={p.id} type="button" onClick={() => pickAnchor(key, p.id)} className={`overflow-hidden rounded-lg border-2 ${cur === p.id ? "border-primary" : "border-transparent"}`} title={p.label} data-testid={`button-${key}-${p.id}`}>
               <img src={p.url} alt={p.name} className="aspect-square w-full object-cover" />
               <div className={`py-1 text-center text-xs font-semibold ${cur === p.id ? "bg-primary text-primary-foreground" : "bg-secondary"}`}>{p.name}</div>
             </button>
@@ -898,7 +926,7 @@ export default function Home() {
           </div>
           <div className="space-y-1.5">
             <Label>የተግባር ጥሪ (CTA)</Label>
-            <Input value={s.cta} onChange={(e) => up({ script: { ...s, cta: e.target.value } })} data-testid="input-cta" />
+            <Input value={s.cta} onChange={(e) => up({ script: { ...s, cta: e.target.value, ctaCustom: true } })} data-testid="input-cta" />
           </div>
           {data.studio === "panel" && (
             <div className="space-y-2 rounded-xl border border-border bg-card p-4" data-testid="panel-speakers">
@@ -983,7 +1011,9 @@ export default function Home() {
         </div>
       </div>
 
-      <VoiceRecorder script={s ? scriptText(s) : ""} busy={!!busy} onUse={applyOwnVoice} onAutocut={autocut} canAutocut={!!data.ownVoice && !!data.audioUrl && !data.bgVideoUrl} />
+      <VoiceRecorder script={s ? scriptText(s) : ""} busy={!!busy} onUse={applyOwnVoice} onAutocut={autocut} canAutocut={!!data.ownVoice && !!data.audioUrl && !data.bgVideoUrl && !data.presenterVideoUrl}>
+        <CameraTeleprompter script={s ? scriptText(s) : ""} busy={!!busy} onUse={applyCameraTake} hasTake={!!data.presenterVideoUrl} onRemove={() => up({ presenterVideoUrl: undefined })} />
+      </VoiceRecorder>
 
       <div className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex items-center gap-2 font-semibold"><Film className="h-4 w-4 text-primary" /> ስቱዲዮና አቅራቢ</div>
@@ -1036,7 +1066,7 @@ export default function Home() {
             {anchorPanel}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-medium">የሚዛን ሚዲያ አቅራቢዎች</div>
-              {data.studio === "panel" && <Button size="sm" variant="secondary" onClick={() => up({ stockA: data.stockB || DEFAULT_B, stockB: data.stockA || DEFAULT_A })} data-testid="button-swap-presenters"><RefreshCw className="h-4 w-4" /> A ↔ B ቀያይር</Button>}
+              {data.studio === "panel" && <Button size="sm" variant="secondary" onClick={() => setData((d) => { const a = d.stockB || DEFAULT_B, b = d.stockA || DEFAULT_A; const d1 = { ...d, stockA: a, stockB: b }; const d2 = { ...d1, ...lowerThirdFor(d1, "A", a) }; return { ...d2, ...lowerThirdFor(d2, "B", b) }; })} data-testid="button-swap-presenters"><RefreshCw className="h-4 w-4" /> A ↔ B ቀያይር</Button>}
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {!data.presenterUrl ? presenterGallery("stockA", `አቅራቢ A · ${anchorName(data, "A")}`) : <div className="rounded-lg border border-border p-3 text-sm text-muted-foreground">አቅራቢ A፦ የጫንከው ፎቶ ጥቅም ላይ ነው</div>}
