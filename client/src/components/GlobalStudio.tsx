@@ -1,0 +1,366 @@
+// "Mizan Media Global" — the English news page. Fully separate from the Amharic studio (own state, preview and recorder).
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Loader2, Sparkles, Mic, Play, Square, Download, Copy, Check, RefreshCw, Globe2, CircleAlert, CircleCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/hooks/use-toast";
+import { postJSON, media } from "@/lib/studio";
+import {
+  GLOBAL_ANCHORS, GLOBAL_BRAND, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
+  type GlobalAnchor, type GlobalPack, type GlobalProject, type GlobalSeg,
+} from "@/lib/global";
+
+const W = 720, H = 1280;
+const FONT = `"Inter", "Noto Sans", "Helvetica Neue", Arial, sans-serif`;
+const RED = "#C8102E", NAVY = "#0B1F3A", GOLD = "#E0B53A";
+const SAFE_BOTTOM = 300, SAFE_RIGHT = 120; // TikTok / Reels UI zones
+const LOGO = "./brand/mizan-media-logo.png";
+
+function useImg(src: string) {
+  const [img, setImg] = useState<HTMLImageElement | null>(null);
+  useEffect(() => {
+    if (!src) { setImg(null); return; }
+    const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => setImg(i); i.onerror = () => setImg(null); i.src = src;
+  }, [src]);
+  return img;
+}
+function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
+  const out: string[] = []; let line = "";
+  for (const w of text.split(/\s+/)) { const t = line ? line + " " + w : w; if (ctx.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t; }
+  if (line) out.push(line); return out;
+}
+const ease = (x: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+
+/** Draws one frame of the English broadcast. */
+export function drawFrame(ctx: CanvasRenderingContext2D, o: {
+  t: number; dur: number; photo: HTMLImageElement | null; logo: HTMLImageElement | null; a: GlobalAnchor; pack: GlobalPack | null; segs: GlobalSeg[]; ticker: string[]; playing: boolean;
+}) {
+  const { t, dur, photo, logo, a, pack, segs } = o;
+  ctx.fillStyle = "#050b16"; ctx.fillRect(0, 0, W, H);
+  // anchor photo: 9:16 crop on the face with a slow push-in
+  if (photo) {
+    const z = 1 + 0.07 * (dur ? Math.min(1, t / dur) : 0);
+    const s = Math.max(W / photo.width, H / photo.height) * z;
+    const fx = a.focus[0] * photo.width, fy = a.focus[1] * photo.height;
+    let x = W / 2 - fx * s, y = H * 0.33 - fy * s;
+    x = Math.min(0, Math.max(W - photo.width * s, x)); y = Math.min(0, Math.max(H - photo.height * s, y));
+    ctx.drawImage(photo, x, y, photo.width * s, photo.height * s);
+  }
+  // legibility gradients
+  let g = ctx.createLinearGradient(0, 0, 0, 220); g.addColorStop(0, "rgba(0,0,0,0.65)"); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 220);
+  g = ctx.createLinearGradient(0, H * 0.5, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.75)"); ctx.fillStyle = g; ctx.fillRect(0, H * 0.5, W, H * 0.5);
+
+  // top bug: logo + brand, LIVE + New York time
+  const top = 54;
+  if (logo) ctx.drawImage(logo, 30, top - 6, 78, 78);
+  ctx.textBaseline = "middle"; ctx.textAlign = "left";
+  ctx.fillStyle = "#fff"; ctx.font = `800 30px ${FONT}`; ctx.fillText("MIZAN MEDIA", 120, top + 16);
+  ctx.fillStyle = GOLD; ctx.font = `700 20px ${FONT}`; ctx.fillText("GLOBAL", 120, top + 46);
+  const time = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" }).format(new Date());
+  ctx.font = `800 22px ${FONT}`; const lw = ctx.measureText("LIVE").width + 34;
+  const rx = W - SAFE_RIGHT + 60 - lw; // keep clear of the right-side app buttons
+  ctx.fillStyle = RED; rr(ctx, rx, top, lw, 36, 6); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(rx + 14, top + 18, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillText("LIVE", rx + 24, top + 19);
+  ctx.font = `600 18px ${FONT}`; ctx.textAlign = "right"; ctx.fillStyle = "rgba(255,255,255,0.9)"; ctx.fillText(`NEW YORK ${time}`, rx + lw, top + 56); ctx.textAlign = "left";
+
+  if (!pack) { ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.font = `600 28px ${FONT}`; ctx.textAlign = "center"; ctx.fillText("Pick a headline to start", W / 2, H * 0.62); ctx.textAlign = "left"; return; }
+
+  const hookEnd = Math.max(3, segs.find((s) => s.kind === "hook")?.end ?? 3);
+  const endCard = dur > 6 && t > dur - 2.4;
+  const seg = segs.find((s) => t >= s.start && t < s.end) || (t === 0 ? segs[0] : null);
+  const maxW = W - 60 - SAFE_RIGHT + 40;
+
+  if (t < hookEnd) {
+    // 0–3 s: BREAKING NEWS banner carries the hook headline
+    const k = o.playing ? ease((t) / 0.35) : 1, y0 = 640;
+    ctx.save(); ctx.globalAlpha = k; ctx.translate((1 - k) * -60, 0);
+    ctx.font = `900 34px ${FONT}`; const bw = ctx.measureText("BREAKING NEWS").width + 40;
+    ctx.fillStyle = RED; ctx.fillRect(30, y0, bw, 56); ctx.fillStyle = "#fff"; ctx.fillText("BREAKING NEWS", 50, y0 + 29);
+    ctx.font = `800 44px ${FONT}`;
+    const lines = wrap(ctx, (pack.banner || pack.title).toUpperCase(), maxW - 40).slice(0, 3);
+    const ph = lines.length * 54 + 30;
+    ctx.fillStyle = "#fff"; ctx.fillRect(30, y0 + 56, maxW, ph); ctx.fillStyle = RED; ctx.fillRect(30, y0 + 56, 8, ph);
+    ctx.fillStyle = NAVY; lines.forEach((l, i) => ctx.fillText(l, 56, y0 + 56 + 42 + i * 54));
+    ctx.restore();
+  } else if (!endCard) {
+    // lower-third: headline + anchor name tag with the scales logo
+    const y0 = H - SAFE_BOTTOM - 150;
+    ctx.font = `900 22px ${FONT}`; const bw = ctx.measureText("BREAKING NEWS").width + 28;
+    ctx.fillStyle = RED; ctx.fillRect(30, y0, bw, 36); ctx.fillStyle = "#fff"; ctx.fillText("BREAKING NEWS", 44, y0 + 19);
+    ctx.font = `800 30px ${FONT}`;
+    const hl = wrap(ctx, pack.banner || pack.title, maxW - 30)[0] || "";
+    ctx.fillStyle = "#fff"; ctx.fillRect(30, y0 + 36, maxW, 56); ctx.fillStyle = NAVY; ctx.fillText(hl, 46, y0 + 36 + 29);
+    ctx.fillStyle = NAVY; ctx.fillRect(30, y0 + 92, maxW, 58);
+    if (logo) ctx.drawImage(logo, 38, y0 + 96, 50, 50);
+    ctx.fillStyle = "#fff"; ctx.font = `800 26px ${FONT}`; ctx.fillText(a.name.toUpperCase(), 98, y0 + 112);
+    ctx.fillStyle = GOLD; ctx.font = `600 18px ${FONT}`; ctx.fillText(anchorTitleLine(a), 98, y0 + 136);
+  }
+
+  // captions (current line) above the lower-third, inside the safe zone
+  if (seg && !endCard && t >= hookEnd - 0.05) {
+    ctx.font = `800 36px ${FONT}`;
+    const lines = wrap(ctx, seg.text, maxW - 40).slice(-3);
+    const lh = 46, y1 = H - SAFE_BOTTOM - 180 - lines.length * lh;
+    ctx.fillStyle = "rgba(0,0,0,0.55)"; rr(ctx, 30, y1 - 14, maxW, lines.length * lh + 22, 12); ctx.fill();
+    ctx.fillStyle = "#fff"; lines.forEach((l, i) => ctx.fillText(l, 50, y1 + 18 + i * lh));
+  }
+
+  // ticker
+  const ty = H - SAFE_BOTTOM + 4, items = o.ticker.length ? o.ticker : pack.ticker;
+  ctx.fillStyle = "rgba(11,31,58,0.95)"; ctx.fillRect(0, ty, W, 44);
+  ctx.save(); ctx.beginPath(); ctx.rect(130, ty, W - 130, 44); ctx.clip();
+  ctx.font = `600 22px ${FONT}`; ctx.fillStyle = "#fff";
+  const str = items.join("   •   ") + "   •   ";
+  const sw = ctx.measureText(str).width || 1, off = (t * 90) % sw;
+  for (let x = 140 - off; x < W; x += sw) ctx.fillText(str, x, ty + 23);
+  ctx.restore();
+  ctx.fillStyle = GOLD; ctx.fillRect(0, ty, 130, 44); ctx.fillStyle = NAVY; ctx.font = `900 20px ${FONT}`; ctx.fillText("LATEST", 22, ty + 23);
+
+  if (endCard) {
+    const k = ease((t - (dur - 2.4)) / 0.4);
+    ctx.fillStyle = `rgba(5,11,22,${0.78 * k})`; ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = k; ctx.textAlign = "center";
+    if (logo) ctx.drawImage(logo, W / 2 - 90, H * 0.3, 180, 180);
+    ctx.fillStyle = "#fff"; ctx.font = `900 50px ${FONT}`; ctx.fillText("MIZAN MEDIA GLOBAL", W / 2, H * 0.3 + 240);
+    ctx.fillStyle = GOLD; ctx.font = `700 26px ${FONT}`; ctx.fillText("Balanced news for a connected world", W / 2, H * 0.3 + 290);
+    ctx.fillStyle = "#fff"; ctx.font = `600 28px ${FONT}`; ctx.fillText("Follow for daily world news", W / 2, H * 0.3 + 350);
+    ctx.textAlign = "left"; ctx.globalAlpha = 1;
+  }
+}
+
+export default function GlobalStudio() {
+  const { toast } = useToast();
+  const [p, setP] = useState<GlobalProject>(() => loadGlobal());
+  const up = (patch: Partial<GlobalProject>) => setP((x) => ({ ...x, ...patch }));
+  useEffect(() => saveGlobal(p), [p]);
+  const a = GLOBAL_ANCHORS.find((x) => x.id === p.anchorId) || GLOBAL_ANCHORS[0];
+  const [busy, setBusy] = useState("");
+  const heads = useQuery<{ items: any[] }>({ queryKey: ["/api/global/headlines"], staleTime: 10 * 60 * 1000, refetchOnMount: "always", refetchOnWindowFocus: true, refetchInterval: 20 * 60 * 1000 });
+
+  const voiceKey = p.pack ? `${a.id}|${spokenText(p.pack, a)}` : "";
+  const voiceFresh = !!p.audioUrl && p.voiceKey === voiceKey;
+  const segs = useMemo(() => (p.pack ? timeLines(spokenLines(p.pack, a), voiceFresh ? p.duration : Math.max(20, spokenText(p.pack, a).split(/\s+/).length / 2.5)) : []), [p.pack, a, voiceFresh, p.duration]);
+  const dur = segs.length ? segs[segs.length - 1].end : 0;
+  const checks = viralChecks(p.pack, a, voiceFresh ? p.duration : 0);
+
+  async function generate(src?: any) {
+    const source = src || p.source;
+    const topic = src ? src.title : p.topic || source?.title || "";
+    if (!topic.trim()) { toast({ title: "Pick a headline or type a topic", variant: "destructive" }); return; }
+    setBusy("pack");
+    try {
+      const pack = await postJSON<GlobalPack>("/api/global/pack", { topic, source, anchor: `${a.name}, ${a.title}`, seconds: p.seconds });
+      setP((x) => ({ ...x, topic, source: source || null, pack, audioUrl: "", duration: 0, voiceKey: "" }));
+    } catch (e: any) { toast({ title: "Could not write the script", description: e.message, variant: "destructive" }); }
+    finally { setBusy(""); }
+  }
+  async function makeVoice() {
+    if (!p.pack) return;
+    setBusy("voice");
+    try {
+      const r = await postJSON<{ url: string; duration: number }>("/api/tts", { text: spokenText(p.pack, a), voice: a.voice, engine: "edge" });
+      up({ audioUrl: r.url, duration: Number(r.duration) || 0, voiceKey });
+    } catch (e: any) { toast({ title: "Voice failed", description: e.message, variant: "destructive" }); }
+    finally { setBusy(""); }
+  }
+  const editPack = (patch: Partial<GlobalPack>) => setP((x) => (x.pack ? { ...x, pack: { ...x.pack, ...patch } } : x));
+
+  // ---------- preview + recorder ----------
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const photo = useImg(a.photo), logo = useImg(LOGO);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const actx = useRef<{ ac: AudioContext; dest: MediaStreamAudioDestinationNode } | null>(null);
+  const run = useRef<{ raf: number; t0: number; rec?: MediaRecorder } | null>(null);
+  const [playing, setPlaying] = useState<"" | "play" | "rec">("");
+  const [video, setVideo] = useState<{ url: string; ext: string } | null>(null);
+  const live = useRef({ photo, logo, a, pack: p.pack, segs, dur });
+  live.current = { photo, logo, a, pack: p.pack, segs, dur };
+  const tickerItems = useMemo(() => (heads.data?.items || []).slice(0, 8).map((h: any) => h.title), [heads.data]);
+
+  const paint = (t: number, isPlaying: boolean) => {
+    const c = canvas.current?.getContext("2d"); if (!c) return;
+    const L = live.current;
+    drawFrame(c, { t, dur: L.dur, photo: L.photo, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.pack?.ticker?.length ? L.pack.ticker : tickerItems, playing: isPlaying });
+  };
+  useEffect(() => { if (!playing) paint(0, false); }, [photo, logo, a, p.pack, segs, playing, tickerItems]);
+
+  function ensureAudio() {
+    if (!audio.current) { const el = new Audio(); el.crossOrigin = "anonymous"; el.preload = "auto"; audio.current = el; }
+    const el = audio.current; const src = voiceFresh ? media(p.audioUrl) : "";
+    if (src && el.src !== new URL(src, location.href).href) el.src = src;
+    if (!actx.current && src) {
+      const ac = new AudioContext(); const node = ac.createMediaElementSource(el); const dest = ac.createMediaStreamDestination();
+      node.connect(ac.destination); node.connect(dest); actx.current = { ac, dest };
+    }
+    return src ? el : null;
+  }
+  function stop() {
+    const r = run.current; if (!r) return;
+    cancelAnimationFrame(r.raf); audio.current?.pause();
+    if (r.rec && r.rec.state !== "inactive") r.rec.stop();
+    run.current = null; setPlaying(""); paint(0, false);
+  }
+  async function start(record: boolean) {
+    if (!p.pack) return;
+    if (record && !voiceFresh) { toast({ title: "Create the voice first", description: "Tap “Create voice” so the anchor reads the script." }); return; }
+    const el = ensureAudio();
+    await actx.current?.ac.resume().catch(() => {});
+    let rec: MediaRecorder | undefined;
+    if (record && canvas.current) {
+      const vs = canvas.current.captureStream(30);
+      const tracks = [...vs.getVideoTracks(), ...(actx.current ? actx.current.dest.stream.getAudioTracks() : [])];
+      const type = ["video/mp4;codecs=avc1,mp4a", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((m) => (window as any).MediaRecorder?.isTypeSupported?.(m)) || "";
+      rec = new MediaRecorder(new MediaStream(tracks), type ? { mimeType: type, videoBitsPerSecond: 6_000_000 } : undefined);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      rec.onstop = () => {
+        const mt = (rec!.mimeType || type || "video/webm").split(";")[0];
+        const blob = new Blob(chunks, { type: mt });
+        setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: mt.includes("mp4") ? "mp4" : "webm" }; });
+        toast({ title: "Video ready ✅", description: "Download it and post with the caption below." });
+      };
+      rec.start(1000);
+    }
+    if (el) { el.currentTime = 0; await el.play().catch(() => {}); }
+    const t0 = performance.now();
+    const loop = () => {
+      const t = el ? el.currentTime : (performance.now() - t0) / 1000;
+      const end = el ? el.ended : t >= live.current.dur;
+      paint(t, true);
+      if (end) { stop(); return; }
+      run.current!.raf = requestAnimationFrame(loop);
+    };
+    run.current = { raf: requestAnimationFrame(loop), t0, rec };
+    setPlaying(record ? "rec" : "play");
+  }
+  useEffect(() => () => stop(), []);
+
+  const post = p.pack ? `${p.pack.title}\n\n${p.pack.caption}\n\n${p.pack.hashtags.filter(Boolean).join(" ")}` : "";
+  const [copied, setCopied] = useState(false);
+  const copyPost = async () => { try { await navigator.clipboard.writeText(post); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked */ } };
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-5 px-4 py-5" lang="en" data-testid="page-global">
+      <div className="flex items-center gap-3">
+        <Globe2 className="h-7 w-7 text-primary" />
+        <div><h1 className="text-xl font-bold">{GLOBAL_BRAND}</h1><p className="text-sm text-muted-foreground">English news for US & global audiences · TikTok · YouTube Shorts · Facebook Reels</p></div>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-[1fr_380px]">
+        <div className="space-y-5">
+          {/* 1. Anchor */}
+          <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+            <h2 className="font-semibold">1 · News anchor</h2>
+            <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+              {GLOBAL_ANCHORS.map((x) => (
+                <button key={x.id} type="button" onClick={() => up({ anchorId: x.id })} className={`overflow-hidden rounded-lg border-2 text-left ${x.id === a.id ? "border-primary" : "border-transparent"}`} data-testid={`button-global-anchor-${x.id}`}>
+                  <img src={x.thumb} alt={x.name} className="aspect-[4/5] w-full object-cover" />
+                  <div className={`px-1 py-1 text-center text-[11px] font-semibold leading-tight ${x.id === a.id ? "bg-primary text-primary-foreground" : "bg-secondary"}`}>{x.name}</div>
+                </button>
+              ))}
+            </div>
+            <p className="text-sm"><b>{a.name}</b> — {anchorTitleLine(a)} <span className="text-xs text-muted-foreground">· voice: {a.voice.replace(/^en-US-|Neural$/g, "")}</span></p>
+          </section>
+
+          {/* 2. Story */}
+          <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-semibold">2 · Story — latest world headlines</h2>
+              <Button variant="ghost" size="sm" onClick={() => heads.refetch()} disabled={heads.isFetching} data-testid="button-global-refresh"><RefreshCw className={`h-4 w-4 ${heads.isFetching ? "animate-spin" : ""}`} /></Button>
+            </div>
+            <div className="max-h-72 space-y-1 overflow-y-auto">
+              {(heads.data?.items || []).slice(0, 15).map((h: any) => (
+                <button key={h.id} type="button" onClick={() => generate(h)} disabled={!!busy} className="w-full rounded-lg border border-border px-3 py-2 text-left text-sm hover:bg-secondary" data-testid={`button-headline-${h.id}`}>
+                  <div className="font-medium">{h.title}</div>
+                  <div className="text-xs text-muted-foreground">{h.source} · {new Date(h.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</div>
+                </button>
+              ))}
+              {heads.isLoading && <p className="text-sm text-muted-foreground">Loading headlines…</p>}
+            </div>
+            <div className="flex gap-2">
+              <Input value={p.topic} onChange={(e) => up({ topic: e.target.value, source: null })} placeholder="Or type your own topic…" data-testid="input-global-topic" />
+              <select value={p.seconds} onChange={(e) => up({ seconds: Number(e.target.value) })} className="rounded-md border border-border bg-background px-2 text-sm" data-testid="select-global-length">
+                {[35, 45, 60].map((s) => <option key={s} value={s}>{s}s</option>)}
+              </select>
+              <Button onClick={() => generate()} disabled={!!busy} data-testid="button-global-generate">{busy === "pack" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Write</Button>
+            </div>
+          </section>
+
+          {/* 3. Script + post */}
+          {p.pack && (
+            <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+              <h2 className="font-semibold">3 · Script & post</h2>
+              <label className="block text-xs font-medium">3-second hook</label>
+              <Input value={p.pack.hook} onChange={(e) => editPack({ hook: e.target.value })} data-testid="input-global-hook" />
+              <label className="block text-xs font-medium">Body (one sentence per line)</label>
+              <Textarea rows={6} value={p.pack.body.join("\n")} onChange={(e) => editPack({ body: e.target.value.split("\n") })} data-testid="input-global-body" />
+              <label className="block text-xs font-medium">Closing question (CTA)</label>
+              <Input value={p.pack.cta} onChange={(e) => editPack({ cta: e.target.value })} data-testid="input-global-cta" />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div><label className="block text-xs font-medium">BREAKING banner</label><Input value={p.pack.banner} onChange={(e) => editPack({ banner: e.target.value })} data-testid="input-global-banner" /></div>
+                <div><label className="block text-xs font-medium">Post title</label><Input value={p.pack.title} onChange={(e) => editPack({ title: e.target.value })} data-testid="input-global-title" /></div>
+              </div>
+              <label className="block text-xs font-medium">Caption</label>
+              <Textarea rows={3} value={p.pack.caption} onChange={(e) => editPack({ caption: e.target.value })} data-testid="input-global-caption" />
+              <label className="block text-xs font-medium">Hashtags (3–5)</label>
+              <Input value={p.pack.hashtags.join(" ")} onChange={(e) => editPack({ hashtags: e.target.value.split(" ") })} data-testid="input-global-hashtags" />
+              <p className="text-xs text-muted-foreground">Sign-off read at the end: “I'm {a.name}, for {GLOBAL_BRAND}.”</p>
+            </section>
+          )}
+        </div>
+
+        {/* preview column */}
+        <div className="space-y-4">
+          <div className="rounded-xl border border-border bg-card p-3 space-y-3">
+            <canvas ref={canvas} width={W} height={H} className="mx-auto block w-full max-w-[340px] rounded-xl bg-black" data-testid="canvas-global-preview" />
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button variant="secondary" onClick={makeVoice} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-voice">{busy === "voice" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />} {voiceFresh ? "Voice ✓" : "Create voice"}</Button>
+              {playing ? <Button variant="destructive" onClick={stop} data-testid="button-global-stop"><Square className="h-4 w-4" /> Stop</Button>
+                : <Button variant="outline" onClick={() => start(false)} disabled={!p.pack} data-testid="button-global-play"><Play className="h-4 w-4" /> Preview</Button>}
+              <Button onClick={() => start(true)} disabled={!p.pack || !voiceFresh || !!playing} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Export video</Button>
+            </div>
+            {playing === "rec" && <p className="text-center text-xs text-muted-foreground">Recording in real time ({Math.round(dur)} s) — keep this tab open.</p>}
+            {video && (
+              <div className="space-y-2 rounded-lg border border-border p-2">
+                <video src={video.url} controls playsInline className="w-full rounded" />
+                <a href={video.url} download={`mizan-media-global.${video.ext}`} className="block"><Button className="w-full" data-testid="button-global-download"><Download className="h-4 w-4" /> Download video</Button></a>
+              </div>
+            )}
+          </div>
+
+          {p.pack && (
+            <div className="rounded-xl border border-border bg-card p-3 space-y-2">
+              <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Post template</h3>
+                <Button size="sm" variant="ghost" onClick={copyPost} data-testid="button-global-copy">{copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} Copy</Button></div>
+              <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded bg-secondary/60 p-2 text-xs" data-testid="text-global-post">{post}</pre>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <a className="underline" href="https://www.tiktok.com/upload" target="_blank" rel="noreferrer">TikTok</a>
+                <a className="underline" href="https://studio.youtube.com" target="_blank" rel="noreferrer">YouTube Shorts</a>
+                <a className="underline" href="https://www.facebook.com/reels/create" target="_blank" rel="noreferrer">Facebook Reels</a>
+              </div>
+            </div>
+          )}
+
+          {p.pack && (
+            <div className="rounded-xl border border-border bg-card p-3 space-y-1.5" data-testid="panel-global-checks">
+              <h3 className="text-sm font-semibold">Viral & account-safety check</h3>
+              {checks.map((c) => (
+                <div key={c.label} className="flex items-start gap-2 text-xs">
+                  {c.ok ? <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-green-600" /> : <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />}
+                  <div><span className="font-medium">{c.label}</span>{c.tip ? <span className="text-muted-foreground"> · {c.tip}</span> : null}</div>
+                </div>
+              ))}
+              <p className="pt-1 text-[11px] text-muted-foreground">Tip: post 1–3 times a day at consistent times, reply to early comments, and turn on “AI-generated content” labels where the platform asks.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

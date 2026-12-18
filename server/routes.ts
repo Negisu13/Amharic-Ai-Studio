@@ -10,6 +10,7 @@ import { storage, sqlite } from "./storage";
 import { geminiEnabled, geminiText, geminiTTS, geminiImage, geminiMusic, NO_AI_MESSAGE, QuotaError } from "./gemini";
 import { insertProjectSchema } from "@shared/schema";
 import { registerAvatar } from "./avatar";
+import { registerGlobal } from "./global";
 import { registerFeatures, LANGS, scriptJSON, sysFor, speak } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
 
@@ -160,6 +161,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerFeatures(app, { MEDIA, runAI, llmJSON, SYS, audioDuration, fail });
   registerMizan(app, { MEDIA, runAI, llmJSON, SYS, fail });
   registerAvatar(app, { MEDIA, fail, PUB });
+  registerGlobal(app, { llmJSON, fail, PUB }); // English "Mizan Media Global" page (separate routes)
 
   app.get("/api/trends", async (_req, res) => {
     try { res.json(await fetchTrends()); } catch (e) { fail(res, e); }
