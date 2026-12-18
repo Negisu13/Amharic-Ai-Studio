@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { geminiEnabled, geminiTTS } from "./gemini";
+import { registerGlobalAvatar } from "./globalAvatar";
 
 type Ctx = {
   llmJSON: (system: string, prompt: string) => Promise<any>; fail: (res: any, e: unknown) => void; PUB: string;
@@ -81,11 +82,26 @@ const FEEDS = [
   { source: "Google News", url: "https://news.google.com/rss/search?q=world+news+when:1d&hl=en-US&gl=US&ceid=US:en" },
   { source: "Google News US", url: "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en" },
 ];
+const GN = (topic: string) => ({ source: "Google News", url: `https://news.google.com/rss/headlines/section/topic/${topic}?hl=en-US&gl=US&ceid=US:en` });
+const GQ = (q: string) => ({ source: "Google News", url: `https://news.google.com/rss/search?q=${encodeURIComponent(q)}+when:1d&hl=en-US&gl=US&ceid=US:en` });
+/** News categories (same idea as the Amharic page's categories, with English feeds). */
+export const CATEGORIES: Record<string, { label: string; feeds: { source: string; url: string }[]; style: string }> = {
+  breaking: { label: "Breaking News", feeds: FEEDS, style: "Breaking news: lead with the single most important new fact, say clearly what is confirmed and what is still developing." },
+  world: { label: "World", feeds: [FEEDS[0], FEEDS[1], FEEDS[3], GN("WORLD")], style: "International news: explain where it is happening and why it matters to a global audience." },
+  us: { label: "US News", feeds: [{ source: "NPR", url: "https://feeds.npr.org/1003/rss.xml" }, { source: "BBC US & Canada", url: "https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml" }, GN("NATION")], style: "US national news for American viewers: say which state or agency is involved and what it means for people." },
+  politics: { label: "Politics", feeds: [{ source: "NPR Politics", url: "https://feeds.npr.org/1014/rss.xml" }, GQ("politics")], style: "Politics: strictly neutral, give each side's stated position with attribution, no opinion, no loaded words." },
+  economy: { label: "Economy", feeds: [{ source: "BBC Business", url: "https://feeds.bbci.co.uk/news/business/rss.xml" }, { source: "NPR Business", url: "https://feeds.npr.org/1006/rss.xml" }, GN("BUSINESS")], style: "Economy: explain numbers in plain words and what they mean for jobs, prices and households. No investment advice." },
+  tech: { label: "Tech", feeds: [{ source: "BBC Technology", url: "https://feeds.bbci.co.uk/news/technology/rss.xml" }, { source: "The Guardian Tech", url: "https://www.theguardian.com/technology/rss" }, GN("TECHNOLOGY")], style: "Technology: explain the product or development simply and what changes for ordinary users." },
+  sports: { label: "Sports", feeds: [{ source: "BBC Sport", url: "https://feeds.bbci.co.uk/sport/rss.xml" }, GN("SPORTS")], style: "Sports: energetic but factual — the result, the key moment, the stakes for the next game or the standings." },
+  analysis: { label: "Analysis", feeds: [FEEDS[0], FEEDS[2], FEEDS[3], GN("WORLD")], style: "Analysis: after the facts, explain the background, the different perspectives (attributed) and what to watch next — clearly labelled as analysis, never as opinion." },
+};
+const catOf = (c: any) => CATEGORIES[String(c || "")] ? String(c) : "breaking";
+
 const unxml = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
 const tag = (x: string, t: string) => unxml((x.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)) || [])[1] || "");
 const hash = (t: string) => { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 
-async function feed(f: (typeof FEEDS)[number]): Promise<Head[]> {
+async function feed(f: { source: string; url: string }): Promise<Head[]> {
   const r = await fetch(f.url, { headers: { "User-Agent": "Mozilla/5.0 MizanMediaGlobal" }, signal: AbortSignal.timeout(12000) });
   const xml = await r.text();
   return Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 25).map((m) => {
@@ -98,17 +114,19 @@ async function feed(f: (typeof FEEDS)[number]): Promise<Head[]> {
   }).filter((h) => h.title && !/^\W*$/.test(h.title));
 }
 
-let cache: { at: number; items: Head[] } | null = null;
-async function headlines(force = false) {
-  if (!force && cache && Date.now() - cache.at < 20 * 60 * 1000) return cache.items;
-  const all = (await Promise.allSettled(FEEDS.map(feed))).flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+const cache = new Map<string, { at: number; items: Head[] }>();
+async function headlines(force = false, cat = "breaking") {
+  const c = cache.get(cat);
+  if (!force && c && Date.now() - c.at < 20 * 60 * 1000) return c.items;
+  const all = (await Promise.allSettled(CATEGORIES[cat].feeds.map(feed))).flatMap((r) => (r.status === "fulfilled" ? r.value : []));
   const now = Date.now(), seen = new Set<string>();
   const hrs = (h: Head) => (now - new Date(h.at).getTime()) / 3600000;
-  let items = all.filter((h) => hrs(h) <= 12 && hrs(h) > -1 && !seen.has(h.title.toLowerCase().slice(0, 60)) && seen.add(h.title.toLowerCase().slice(0, 60)))
+  const maxAge = cat === "breaking" ? 12 : 36;
+  let items = all.filter((h) => hrs(h) <= maxAge && hrs(h) > -1 && !seen.has(h.title.toLowerCase().slice(0, 60)) && seen.add(h.title.toLowerCase().slice(0, 60)))
     .sort((a, b) => +new Date(b.at) - +new Date(a.at));
   const fresh = items.filter((h) => hrs(h) <= 3); // stories older than 3 h give way to newer ones
   items = (fresh.length >= 10 ? fresh : items).slice(0, 30);
-  cache = { at: now, items };
+  cache.set(cat, { at: now, items });
   return items;
 }
 
@@ -123,7 +141,12 @@ Editorial standards (non-negotiable):
 
 /** body sentences for the chosen length (~2.5 spoken words per second, ~13 words per sentence) */
 const bodyCount = (seconds: number) => { const n = Math.max(4, Math.round((seconds * 2.5 - 30) / 13)); return n <= 7 ? `4–7` : `about ${n} (between ${n - 3} and ${n + 3})`; };
-const brief = (topic: string, src: any, anchor: string, seconds: number) => `Story: ${topic}
+type Ev = { desc?: string; note?: string; kind?: string };
+const evidenceLines = (ev: Ev[]) => ev.length ? `
+Supporting media the viewer will SEE on screen during the body (in this order): ${ev.map((e, i) => `${i + 1}) ${e.kind === "video" ? "video" : "photo"}: ${clean(e.desc) || "related footage"}${e.note ? ` (source: ${clean(e.note)})` : ""}`).join("; ")}.
+Refer to them naturally in the body ("In this video shared by …", "Images from the scene show …"), describing only what the descriptions say — never invent what is in them.` : "";
+const brief = (topic: string, src: any, anchor: string, seconds: number, cat = "breaking", ev: Ev[] = []) => `Story: ${topic}
+Category: ${CATEGORIES[cat].label}. ${CATEGORIES[cat].style}${evidenceLines(ev)}
 ${src?.title ? `Source report (${src.source || "news"}, ${src.at || ""}): "${String(src.title).slice(0, 300)}"${src.summary ? ` — ${String(src.summary).slice(0, 400)}` : ""}` : ""}
 Anchor reading it: ${anchor || "the anchor"}.
 Write a ${seconds}-second vertical news video package (about ${Math.round(seconds * 2.5)} spoken words in total).
@@ -163,7 +186,7 @@ export function registerGlobal(app: Express, ctx: Ctx) {
     express.static(path.join(ctx.PUB, "global")));
 
   app.get("/api/global/headlines", async (req, res) => {
-    try { res.json({ items: await headlines(req.query.refresh === "1"), at: new Date().toISOString() }); } catch (e) { ctx.fail(res, e); }
+    try { const cat = catOf(req.query.cat); res.json({ items: await headlines(req.query.refresh === "1", cat), cat, at: new Date().toISOString() }); } catch (e) { ctx.fail(res, e); }
   });
 
   // English voice: every sentence read separately by a natural Edge neural voice (exact caption timing), short anchor
@@ -211,16 +234,62 @@ export function registerGlobal(app: Express, ctx: Ctx) {
     } catch (e) { ctx.fail(res, e); }
   });
 
+  // "Text to video": the creator's own script → hook / body / CTA + post texts, keeping their words
+  app.post("/api/global/script", async (req, res) => {
+    try {
+      const text = clean(req.body?.text).slice(0, 12000);
+      if (text.split(/\s+/).length < 8) return res.status(400).json({ message: "Paste or write your script first (at least one or two sentences)." });
+      const cat = catOf(req.body?.category);
+      const p = tidy(await ctx.llmJSON(SYSTEM, `Category: ${CATEGORIES[cat].label}.
+Here is the creator's own news script. Turn it into the video package WITHOUT rewriting their reporting:
+- "hook": their first sentence (shorten it to 6–12 words only if it is longer).
+- "body": the rest of the script split into one sentence per array item, keeping their wording; only fix obvious typos and make numbers/abbreviations easy to read aloud.
+- "cta": their closing question if they wrote one, otherwise ONE neutral question for comments ending with "?".
+- "banner" (max 8 words, Title Case), "title" (max 70 chars), "caption" (2–3 short lines, no hashtags), "hashtags" (3–5, include #MizanMediaGlobal), "ticker" (4 short neutral headlines related to the topic).
+Script:
+"""${text}"""
+Return JSON: {"title":"","hook":"","body":["",""],"cta":"","banner":"","caption":"","hashtags":["#"],"ticker":["",""]}`));
+      if (!p.hook || !p.body.length) throw new Error("Could not read the script — try again.");
+      res.json(p);
+    } catch (e) { ctx.fail(res, e); }
+  });
+
+  // supporting images / video clips (evidence, B-roll) for the English page
+  app.post("/api/global/upload", express.raw({ type: "*/*", limit: "300mb" }), async (req, res) => {
+    try {
+      const body = req.body as Buffer;
+      if (!body?.length) return res.status(400).json({ message: "No file received." });
+      const mime = String(req.headers["content-type"] || "application/octet-stream");
+      const isVideo = mime.startsWith("video/"), isImage = mime.startsWith("image/");
+      if (!isVideo && !isImage) return res.status(400).json({ message: "Please choose a photo or a video clip." });
+      const id = crypto.randomBytes(6).toString("hex");
+      const ext = (mime.split("/")[1] || "bin").replace(/[^a-z0-9]/gi, "").slice(0, 5) || "bin";
+      const src = path.join(ctx.MEDIA, `global-ev-${id}.${ext}`);
+      fs.writeFileSync(src, body);
+      let name = path.basename(src), duration = 0;
+      if (isVideo) {
+        // phone clips (HEVC/MOV…) → small H.264 MP4 the canvas can draw in every browser (sound comes from the anchor voice)
+        const out = path.join(ctx.MEDIA, `global-ev-${id}.mp4`);
+        if (await ffmpeg(["-i", src, "-t", "60", "-vf", "scale='min(1080,iw)':-2,fps=30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart", out])) { name = path.basename(out); if (out !== src) try { fs.unlinkSync(src); } catch { /* ignore */ } }
+        duration = await ctx.audioDuration(path.join(ctx.MEDIA, name)).catch(() => 0);
+      }
+      res.json({ url: `/api/media/${name}`, kind: isVideo ? "video" : "image", duration });
+    } catch (e) { ctx.fail(res, e); }
+  });
+
+  registerGlobalAvatar(app, ctx);
+
   app.post("/api/global/pack", async (req, res) => {
     try {
-      const { topic = "", source = null, anchor = "", seconds = 45 } = req.body || {};
+      const { topic = "", source = null, anchor = "", seconds = 45, category = "breaking", evidence = [] } = req.body || {};
+      const cat = catOf(category), ev: Ev[] = Array.isArray(evidence) ? evidence.slice(0, 12) : [];
       const t = String(topic || source?.title || "").slice(0, 400).trim();
       if (!t) return res.status(400).json({ message: "Pick a headline or type a topic first." });
       const sec = Math.max(30, Math.min(360, Number(seconds) || 45));
-      let p = tidy(await ctx.llmJSON(SYSTEM, brief(t, source, String(anchor), sec)));
+      let p = tidy(await ctx.llmJSON(SYSTEM, brief(t, source, String(anchor), sec, cat, ev)));
       // English-only + hook/CTA rules: one strict retry if the draft breaks them
       const bad = !p.hook || !p.body.length || /^(hello|hi|hey|welcome|good (morning|evening))/i.test(p.hook) || p.hook.split(/\s+/).length > 14 || CLICKBAIT.test([p.hook, p.banner, p.title].join(" "));
-      if (bad) p = tidy(await ctx.llmJSON(SYSTEM, brief(t, source, String(anchor), sec) + `\nYour previous draft broke the rules. The hook MUST be 6–12 words, no greeting, no clickbait words. English only.`));
+      if (bad) p = tidy(await ctx.llmJSON(SYSTEM, brief(t, source, String(anchor), sec, cat, ev) + `\nYour previous draft broke the rules. The hook MUST be 6–12 words, no greeting, no clickbait words. English only.`));
       res.json({ ...p, englishOnly: !NON_LATIN.test(JSON.stringify(p)) });
     } catch (e) { ctx.fail(res, e); }
   });

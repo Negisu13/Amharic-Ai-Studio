@@ -6,7 +6,7 @@ export type GlobalAnchor = {
   voice: string;                  // free Microsoft Edge neural voice (newest, most natural ones first)
   photo: string; thumb: string;   // clean studio photos (no text / no logos)
   focus: [number, number, number]; // face centre x, y and face height (0..1 of the photo)
-  set?: { photo: string; focus: [number, number, number] }; // same anchor seated in the Mizan Media studio
+  set?: { photo: string; focus: [number, number, number]; key: string }; // same anchor seated in the Mizan Media studio
 };
 const B = (f: string) => `${API_BASE}/api/assets/backdrops/${f}`;
 
@@ -15,10 +15,10 @@ const T = (id: string) => `${API_BASE}/api/assets/global/anchors/${id}-thumb.jpg
 
 /** English-page anchors (the Amharic page keeps its own nine anchors and names). */
 export const GLOBAL_ANCHORS: GlobalAnchor[] = [
-  { id: "bereket", name: "Bereket Tesfaye", title: "News Anchor", gender: "m", voice: "en-US-AndrewMultilingualNeural", photo: P("bereket"), thumb: T("bereket"), focus: [0.503, 0.273, 0.186], set: { photo: B("mizan-anchor-m.jpg"), focus: [0.627, 0.439, 0.074] } },
+  { id: "bereket", name: "Bereket Tesfaye", title: "News Anchor", gender: "m", voice: "en-US-AndrewMultilingualNeural", photo: P("bereket"), thumb: T("bereket"), focus: [0.503, 0.273, 0.186], set: { photo: B("mizan-anchor-m.jpg"), focus: [0.627, 0.439, 0.074], key: "set-m" } },
   { id: "emily", name: "Emily Carter", title: "Senior Anchor", gender: "f", voice: "en-US-EmmaMultilingualNeural", photo: P("emily"), thumb: T("emily"), focus: [0.49, 0.287, 0.182] },
   { id: "daniel", name: "Daniel Brooks", title: "Chief Anchor", gender: "m", voice: "en-US-BrianMultilingualNeural", photo: P("daniel"), thumb: T("daniel"), focus: [0.503, 0.273, 0.186] },
-  { id: "liya", name: "Liya Haile", title: "News Anchor", gender: "f", voice: "en-US-AvaMultilingualNeural", photo: P("liya"), thumb: T("liya"), focus: [0.506, 0.303, 0.224], set: { photo: B("mizan-anchor-f.jpg"), focus: [0.502, 0.437, 0.089] } },
+  { id: "liya", name: "Liya Haile", title: "News Anchor", gender: "f", voice: "en-US-AvaMultilingualNeural", photo: P("liya"), thumb: T("liya"), focus: [0.506, 0.303, 0.224], set: { photo: B("mizan-anchor-f.jpg"), focus: [0.502, 0.437, 0.089], key: "set-f" } },
   { id: "marcus", name: "Marcus Johnson", title: "U.S. Correspondent", gender: "m", voice: "en-US-ChristopherNeural", photo: P("marcus"), thumb: T("marcus"), focus: [0.493, 0.279, 0.224] },
   { id: "anjali", name: "Anjali Mehta", title: "World Affairs Anchor", gender: "f", voice: "en-US-AriaNeural", photo: P("anjali"), thumb: T("anjali"), focus: [0.506, 0.279, 0.224] },
   { id: "omar", name: "Omar Haddad", title: "Middle East Correspondent", gender: "m", voice: "en-US-GuyNeural", photo: P("omar"), thumb: T("omar"), focus: [0.503, 0.273, 0.186] },
@@ -32,6 +32,23 @@ export const lengthLabel = (s: number) => (s < 60 ? `${s} seconds` : s === 60 ? 
 export const anchorTitleLine = (a: GlobalAnchor) => `${a.title}, ${GLOBAL_BRAND}`;
 export const globalSignOff = (a: GlobalAnchor) => `I'm ${a.name}, for ${GLOBAL_BRAND}.`;
 
+/** Studio backdrops for the English page (the Amharic page keeps its own list). */
+export const GLOBAL_BACKDROPS: { id: string; label: string; file?: string }[] = [
+  { id: "newsroom", label: "Anchor's newsroom" },
+  { id: "mizan", label: "Mizan Media Studio" },
+  { id: "news-blue", label: "News Blue", file: B("news-blue.jpg") },
+  { id: "gold-luxury", label: "Gold Studio", file: B("gold-luxury.jpg") },
+  { id: "neon-purple", label: "Neon Studio", file: B("neon-purple.jpg") },
+  { id: "bright-white", label: "Bright White", file: B("bright-white.jpg") },
+  { id: "office", label: "Office", file: B("office.jpg") },
+  { id: "talk-green", label: "Green Lounge", file: B("talk-green.jpg") },
+];
+export const GLOBAL_CATEGORIES = [
+  { id: "breaking", label: "Breaking News" }, { id: "world", label: "World" }, { id: "us", label: "US News" }, { id: "politics", label: "Politics" },
+  { id: "economy", label: "Economy" }, { id: "tech", label: "Tech" }, { id: "sports", label: "Sports" }, { id: "analysis", label: "Analysis" },
+];
+export type GlobalEvidence = { id: string; url: string; kind: "image" | "video"; desc: string; note: string };
+
 export type GlobalPack = { title: string; hook: string; body: string[]; cta: string; banner: string; caption: string; hashtags: string[]; ticker: string[] };
 export type GlobalSeg = { text: string; start: number; end: number; kind: "hook" | "body" | "cta" | "signoff" };
 export type GlobalProject = {
@@ -39,15 +56,31 @@ export type GlobalProject = {
   topic: string;
   source: { title: string; summary?: string; source?: string; at?: string; link?: string } | null;
   seconds: number;
-  studio: "newsroom" | "mizan"; // anchor's own newsroom photo, or the Mizan Media studio set (where available)
+  studio: "newsroom" | "mizan"; // (older saves) — replaced by `backdrop`
+  backdrop: string;             // GLOBAL_BACKDROPS id
+  framing: "full" | "medium" | "close";
+  category: string;
+  motion: "live" | "hedra";     // built-in animation, or the Hedra AI talking video
+  avatar: { key: string; url: string } | null;
+  evidence: GlobalEvidence[];
+  myScript: string;             // "text to video": the creator's own script
   pack: GlobalPack | null;
   audioUrl: string; duration: number; voiceKey: string;
   marks?: number[] | null; // real start time of each spoken line in the voice (last = end)
 };
-export const emptyGlobal = (): GlobalProject => ({ anchorId: "bereket", topic: "", source: null, seconds: 45, studio: "newsroom", pack: null, audioUrl: "", duration: 0, voiceKey: "" });
+export const emptyGlobal = (): GlobalProject => ({ anchorId: "bereket", topic: "", source: null, seconds: 45, studio: "newsroom", backdrop: "newsroom", framing: "full", category: "breaking", motion: "live", avatar: null, evidence: [], myScript: "", pack: null, audioUrl: "", duration: 0, voiceKey: "" });
 
 const KEY = "mizanGlobalProject";
-export const loadGlobal = (): GlobalProject => { try { return { ...emptyGlobal(), ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch { return emptyGlobal(); } };
+export const loadGlobal = (): GlobalProject => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) || "{}");
+    const g = { ...emptyGlobal(), ...raw };
+    if (!raw.backdrop && raw.studio === "mizan") g.backdrop = "mizan"; // older saves
+    if (!GLOBAL_BACKDROPS.some((b) => b.id === g.backdrop)) g.backdrop = "newsroom";
+    if (!Array.isArray(g.evidence)) g.evidence = [];
+    return g;
+  } catch { return emptyGlobal(); }
+};
 export const saveGlobal = (p: GlobalProject) => { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* storage full/blocked */ } };
 
 /** The lines the anchor reads, in order: 3-second hook, body, engagement question, sign-off. */
