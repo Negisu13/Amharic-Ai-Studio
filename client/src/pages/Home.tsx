@@ -279,7 +279,10 @@ export default function Home() {
     const s = data.script;
     if (!s || (data.language && data.language !== "am")) return;
     const want = ctaWithSignOff(s.cta, anchorFull(data, ctaSpeaker(s)), s.ctaCustom);
-    if (want !== s.cta) setData((d) => (d.script ? { ...d, script: { ...d.script, cta: want } } : d));
+    if (want === s.cta) return;
+    setData((d) => (d.script ? { ...d, script: { ...d.script, cta: want } } : d));
+    // the voice was made with the old sign-off: say so, otherwise the anchor reads a different name than the screen shows
+    if (data.audioUrl && !data.ownVoice) toast({ title: "የስንብት መስመሩ ተቀይሯል", description: "አዲሱ ስም እንዲነበብ ድምፁን እንደገና ፍጠር (ደረጃ 3)።" });
   }, [data.script, data.style.lowerName, data.style.nameB, data.stockA, data.stockB, data.language, data.presenterVideoUrl]);
   const invalidateApproval = (d: ProjectData): Partial<ProjectData> => (d.approval.approved ? { approval: { ...d.approval, approved: false, at: "" } } : {});
 
@@ -298,13 +301,17 @@ export default function Home() {
   const genScript = (d = data, topic = d.topic) => run("script", async () => {
     const template = library.find((t) => t.name === d.template)?.text || "";
     const s0 = await postJSON<Script>("/api/script", { topic, brand: d.brand, seconds: d.seconds, studio: d.studio, language: d.language || "am", template, category: d.category || "", source: d.newsSource || null, evidence: (d.evidence || []).map((e) => ({ desc: e.desc, note: e.note })) });
-    const s = normalizeSpeakers(s0, d.studio);
+    const s = signScript(d, normalizeSpeakers(s0, d.studio));
     const segs = buildSegments(s, 0);
     setData((x) => ({ ...x, script: s, segments: segs, audioUrl: "", duration: 0, ownVoice: false, prediction: null, ...invalidateApproval(x) }));
     setStatus("draft");
     return s;
   });
-  const genVoice = (d = data, s = d.script) => run("tts", async () => {
+  // the anchor's Mizan Media sign-off must be IN the script before it is read aloud (not only after a re-render)
+  const signScript = <T extends Script | null | undefined>(d: ProjectData, sc: T): T =>
+    !sc || (d.language && d.language !== "am") ? sc : ({ ...sc, cta: ctaWithSignOff(sc.cta, anchorFull(d, ctaSpeaker(sc)), sc.ctaCustom) } as T);
+  const genVoice = (d = data, s0 = d.script) => run("tts", async () => {
+    const s = signScript(d, s0);
     if (!s) throw new Error("መጀመሪያ ስክሪፕት ፍጠር");
     if (d.studio === "panel") {
       const sp = normalizeSpeakers(s, "panel");
@@ -318,7 +325,7 @@ export default function Home() {
       const parts = scriptParts(s);
       const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] }>("/api/tts-long", { lines: parts.map((p) => p.text), voice: d.voice, engine: d.ttsEngine || "edge" });
       const dur = Number(r.duration) || 0;
-      setData((x) => ({ ...x, audioUrl: r.url, duration: dur, ownVoice: false, segments: r.timings?.length === parts.length ? segmentsFromTimings(s, r.timings) : buildSegments(s, dur), ...invalidateApproval(x) }));
+      setData((x) => ({ ...x, script: s, audioUrl: r.url, duration: dur, ownVoice: false, segments: r.timings?.length === parts.length ? segmentsFromTimings(s, r.timings) : buildSegments(s, dur), ...invalidateApproval(x) }));
       return r.url;
     }
     const r = await postJSON<{ url: string; duration?: number }>("/api/tts", { text: scriptText(s), voice: d.voice, engine: d.ttsEngine || "edge" });
@@ -329,7 +336,7 @@ export default function Home() {
       a.onerror = () => { clearTimeout(t); res(0); }; a.src = media(r.url);
     });
     const dur = r.duration && Number.isFinite(r.duration) && r.duration > 0 ? r.duration : measured;
-    setData((x) => ({ ...x, audioUrl: r.url, duration: dur, ownVoice: false, segments: buildSegments(s, dur), ...invalidateApproval(x) }));
+    setData((x) => ({ ...x, script: s, audioUrl: r.url, duration: dur, ownVoice: false, segments: buildSegments(s, dur), ...invalidateApproval(x) }));
     return r.url;
   });
   const genBg = (d = data, asBackdrop = true) => run("image", async () => {
@@ -349,7 +356,7 @@ export default function Home() {
   // ----- proposal feature actions
   const longTextToScript = () => run("longtext", async () => {
     const s0 = await postJSON<Script>("/api/script-from-text", { text: longText, brand: data.brand, seconds: data.seconds, studio: data.studio, language: data.language || "am" });
-    const s1 = normalizeSpeakers(s0, data.studio);
+    const s1 = signScript(data, normalizeSpeakers(s0, data.studio));
     setData((x) => ({ ...x, topic: s1.title, script: s1, segments: buildSegments(s1, 0), audioUrl: "", duration: 0, ownVoice: false, ...invalidateApproval(x) }));
     setStep(2);
   });
@@ -630,7 +637,7 @@ export default function Home() {
         source: d.newsSource || null, evidence: (d.evidence || []).map((e) => ({ desc: e.desc, note: e.note })), platforms: platformsOf(d), platform: d.schedule?.platform || "TikTok",
       }, { onWait: (sec) => setOneClick({ step: `የነጻው ኮታ ለአፍታ ሞልቷል — ${sec} ሰከንድ ጠብቄ በራሴ እሞክራለሁ…`, done }) });
       const topic = pack.topic || d.topic;
-      const s = normalizeSpeakers(pack.script, d.studio);
+      const s = signScript(d, normalizeSpeakers(pack.script, d.studio));
       const check = pack.check ? { ...pack.check, hashtags: cleanTags(pack.check.hashtags || []) } : null;
       // never generate an AI backdrop here: use the TikTok Mizan studio set
       const bd = d.backdrop === "ai" && !d.bgUrl ? defaultBackdrop(d.studio) : d.backdrop;
