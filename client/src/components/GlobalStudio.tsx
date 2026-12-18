@@ -1,14 +1,16 @@
 // "Mizan Media Global" — the English news page. Fully separate from the Amharic studio (own state, preview and recorder).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, Sparkles, Mic, Play, Square, Download, Copy, Check, RefreshCw, Globe2, CircleAlert, CircleCheck } from "lucide-react";
+import { Loader2, Sparkles, Mic, Play, Square, Download, Copy, Check, RefreshCw, Globe2, CircleAlert, CircleCheck, Send, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { postJSON, media } from "@/lib/studio";
+import { API_BASE } from "@/lib/queryClient";
+import { shareGlobalVideo, PLATFORMS } from "@/lib/globalShare";
 import {
-  GLOBAL_ANCHORS, GLOBAL_BRAND, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
+  GLOBAL_ANCHORS, GLOBAL_BRAND, GLOBAL_LENGTHS, lengthLabel, fmtSec, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
   type GlobalAnchor, type GlobalPack, type GlobalProject, type GlobalSeg,
 } from "@/lib/global";
 
@@ -35,22 +37,42 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
   if (line) out.push(line); return out;
 }
 const ease = (x: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+const smooth = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
+
+/** Camera shots (face height as a share of the frame, and where the face sits). Same rhythm as the Amharic studio:
+ *  2 s push-in, then medium → close → medium → wide every 6 s with a 0.8 s move, 2 s pull-back at the end. */
+type Shot = { face: number; y: number };
+const SHOTS: Record<"set" | "room", Record<"wide" | "medium" | "close", Shot>> = {
+  set: { wide: { face: 0.1, y: 0.35 }, medium: { face: 0.125, y: 0.32 }, close: { face: 0.15, y: 0.3 } },   // Mizan studio: anchor + wall in shot
+  room: { wide: { face: 0.15, y: 0.31 }, medium: { face: 0.18, y: 0.29 }, close: { face: 0.215, y: 0.28 } }, // newsroom portrait
+};
+const lerpShot = (a: Shot, b: Shot, k: number): Shot => ({ face: a.face + (b.face - a.face) * k, y: a.y + (b.y - a.y) * k });
+function cameraAt(t: number, dur: number, playing: boolean, set: boolean): Shot {
+  const S = SHOTS[set ? "set" : "room"];
+  if (!playing || !dur) return S.medium;
+  const HOLD = 2;
+  if (t < HOLD) return lerpShot(S.wide, S.medium, smooth(t / HOLD));
+  if (dur > 8 && t > dur - HOLD) return lerpShot(S.medium, S.wide, smooth((t - (dur - HOLD)) / HOLD));
+  const order = ["medium", "close", "medium", "wide"] as const;
+  const u = t - HOLD, i = Math.floor(u / 6);
+  const cur = S[order[i % 4]], prev = i === 0 ? S.medium : S[order[(i + 3) % 4]];
+  return lerpShot(prev, cur, smooth((u - i * 6) / 0.8));
+}
 
 /** Draws one frame of the English broadcast. */
 export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   t: number; dur: number; photo: HTMLImageElement | null; logo: HTMLImageElement | null; a: GlobalAnchor; pack: GlobalPack | null; segs: GlobalSeg[]; ticker: string[]; playing: boolean;
-  focus?: [number, number, number]; faceFrac?: number;
+  focus?: [number, number, number]; set?: boolean;
 }) {
   const { t, dur, photo, logo, a, pack, segs } = o;
   ctx.fillStyle = "#050b16"; ctx.fillRect(0, 0, W, H);
-  // anchor photo: 9:16 crop on the face with a slow push-in
+  // anchor photo: broadcast camera — push-in, wide / medium / close shots that change every 6 s, pull-back at the end
   if (photo) {
     const f = o.focus || a.focus;
-    const z = 1 + 0.07 * (dur ? Math.min(1, t / dur) : 0);
-    // fill the frame, and come in close enough that the face reads well on a phone (~16% of the height)
-    const s = Math.max(W / photo.width, H / photo.height, ((o.faceFrac ?? 0.16) * H) / (f[2] * photo.height)) * z;
+    const v = cameraAt(t, dur, o.playing, !!o.set);
+    const s = Math.max(W / photo.width, H / photo.height, (v.face * H) / (f[2] * photo.height));
     const fx = f[0] * photo.width, fy = f[1] * photo.height;
-    let x = W / 2 - fx * s, y = H * 0.33 - fy * s;
+    let x = W / 2 - fx * s, y = H * v.y - fy * s;
     x = Math.min(0, Math.max(W - photo.width * s, x)); y = Math.min(0, Math.max(H - photo.height * s, y));
     ctx.drawImage(photo, x, y, photo.width * s, photo.height * s);
   }
@@ -72,43 +94,45 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   ctx.fillText("LIVE", rx + 24, top + 19);
   ctx.font = `600 18px ${FONT}`; ctx.textAlign = "right"; ctx.fillStyle = "rgba(255,255,255,0.9)"; ctx.fillText(`NEW YORK ${time}`, rx + lw, top + 56); ctx.textAlign = "left";
 
-  if (!pack) { ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.font = `600 28px ${FONT}`; ctx.textAlign = "center"; ctx.fillText("Pick a headline to start", W / 2, H * 0.62); ctx.textAlign = "left"; return; }
+  if (!pack) { ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.font = `600 28px ${FONT}`; ctx.textAlign = "center"; ctx.fillText("Pick a headline to start", W / 2, H * 0.62); ctx.textAlign = "left"; nameStrip(ctx, a, logo, H - SAFE_BOTTOM - 58, W - 60 - SAFE_RIGHT + 40); return; }
 
   const hookEnd = Math.max(3, segs.find((s) => s.kind === "hook")?.end ?? 3);
   const endCard = dur > 6 && t > dur - 2.4;
   const seg = segs.find((s) => t >= s.start && t < s.end) || (t === 0 ? segs[0] : null);
   const maxW = W - 60 - SAFE_RIGHT + 40;
 
+  const nameY = H - SAFE_BOTTOM - 58; // the anchor name strip sits here for the whole video
   if (t < hookEnd) {
-    // 0–3 s: BREAKING NEWS banner carries the hook headline
-    const k = o.playing ? ease((t) / 0.35) : 1, y0 = 640;
+    // 0–3 s: BREAKING NEWS banner carries the hook headline (above the name strip)
+    const k = o.playing ? ease((t) / 0.35) : 1;
     ctx.save(); ctx.globalAlpha = k; ctx.translate((1 - k) * -60, 0);
+    ctx.font = `800 44px ${FONT}`;
+    const lines = wrap(ctx, (pack.banner || pack.title).toUpperCase(), maxW - 40).slice(0, 3);
+    const ph = lines.length * 54 + 30, y0 = nameY - ph - 56;
     ctx.font = `900 34px ${FONT}`; const bw = ctx.measureText("BREAKING NEWS").width + 40;
     ctx.fillStyle = RED; ctx.fillRect(30, y0, bw, 56); ctx.fillStyle = "#fff"; ctx.fillText("BREAKING NEWS", 50, y0 + 29);
     ctx.font = `800 44px ${FONT}`;
-    const lines = wrap(ctx, (pack.banner || pack.title).toUpperCase(), maxW - 40).slice(0, 3);
-    const ph = lines.length * 54 + 30;
     ctx.fillStyle = "#fff"; ctx.fillRect(30, y0 + 56, maxW, ph); ctx.fillStyle = RED; ctx.fillRect(30, y0 + 56, 8, ph);
     ctx.fillStyle = NAVY; lines.forEach((l, i) => ctx.fillText(l, 56, y0 + 56 + 42 + i * 54));
     ctx.restore();
   } else if (!endCard) {
-    // lower-third: headline + anchor name tag with the scales logo
-    const y0 = H - SAFE_BOTTOM - 150;
+    // headline bar above the name strip
+    const y0 = nameY - 92;
     ctx.font = `900 22px ${FONT}`; const bw = ctx.measureText("BREAKING NEWS").width + 28;
     ctx.fillStyle = RED; ctx.fillRect(30, y0, bw, 36); ctx.fillStyle = "#fff"; ctx.fillText("BREAKING NEWS", 44, y0 + 19);
     ctx.font = `800 30px ${FONT}`;
-    const hl = wrap(ctx, pack.banner || pack.title, maxW - 30)[0] || "";
+    let hl = pack.banner || pack.title;
+    while (hl.length > 4 && ctx.measureText(hl).width > maxW - 32) hl = hl.replace(/\s*\S+…?$/, "…");
     ctx.fillStyle = "#fff"; ctx.fillRect(30, y0 + 36, maxW, 56); ctx.fillStyle = NAVY; ctx.fillText(hl, 46, y0 + 36 + 29);
-    ctx.fillStyle = NAVY; ctx.fillRect(30, y0 + 92, maxW, 58);
-    if (logo) ctx.drawImage(logo, 38, y0 + 96, 50, 50);
-    ctx.fillStyle = "#fff"; ctx.font = `800 26px ${FONT}`; ctx.fillText(a.name.toUpperCase(), 98, y0 + 112);
-    ctx.fillStyle = GOLD; ctx.font = `600 18px ${FONT}`; ctx.fillText(anchorTitleLine(a), 98, y0 + 136);
   }
 
   // captions (current line) above the lower-third, inside the safe zone
   if (seg && !endCard && t >= hookEnd - 0.05) {
     ctx.font = `800 36px ${FONT}`;
-    const lines = wrap(ctx, seg.text, maxW - 40).slice(-3);
+    // long sentences: show them 3 lines at a time, in step with the voice
+    const all = wrap(ctx, seg.text, maxW - 40), pages = Math.ceil(all.length / 3);
+    const pg = Math.min(pages - 1, Math.floor(((t - seg.start) / Math.max(0.1, seg.end - seg.start)) * pages));
+    const lines = all.slice(pg * 3, pg * 3 + 3);
     const lh = 46, y1 = H - SAFE_BOTTOM - 180 - lines.length * lh;
     ctx.fillStyle = "rgba(0,0,0,0.55)"; rr(ctx, 30, y1 - 14, maxW, lines.length * lh + 22, 12); ctx.fill();
     ctx.fillStyle = "#fff"; lines.forEach((l, i) => ctx.fillText(l, 50, y1 + 18 + i * lh));
@@ -135,6 +159,17 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
     ctx.fillStyle = "#fff"; ctx.font = `600 28px ${FONT}`; ctx.fillText("Follow for daily world news", W / 2, H * 0.3 + 350);
     ctx.textAlign = "left"; ctx.globalAlpha = 1;
   }
+  nameStrip(ctx, a, logo, nameY, maxW);
+}
+
+/** Lower-third name tag: "LIYA HAILE — News Anchor, Mizan Media Global" with the scales logo. */
+function nameStrip(ctx: CanvasRenderingContext2D, a: GlobalAnchor, logo: HTMLImageElement | null, y: number, w: number) {
+  ctx.textBaseline = "middle"; ctx.textAlign = "left";
+  ctx.fillStyle = NAVY; ctx.fillRect(30, y, w, 58);
+  ctx.fillStyle = GOLD; ctx.fillRect(30, y + 55, w, 3);
+  if (logo) ctx.drawImage(logo, 38, y + 4, 50, 50);
+  ctx.fillStyle = "#fff"; ctx.font = `800 26px ${FONT}`; ctx.fillText(a.name.toUpperCase(), 98, y + 20);
+  ctx.fillStyle = GOLD; ctx.font = `600 18px ${FONT}`; ctx.fillText(anchorTitleLine(a), 98, y + 43);
 }
 
 export default function GlobalStudio() {
@@ -149,9 +184,9 @@ export default function GlobalStudio() {
 
   const voiceKey = p.pack ? `${a.id}|${spokenText(p.pack, a)}` : "";
   const voiceFresh = !!p.audioUrl && p.voiceKey === voiceKey;
-  const segs = useMemo(() => (p.pack ? timeLines(spokenLines(p.pack, a), voiceFresh ? p.duration : Math.max(20, spokenText(p.pack, a).split(/\s+/).length / 2.5)) : []), [p.pack, a, voiceFresh, p.duration]);
+  const segs = useMemo(() => (p.pack ? timeLines(spokenLines(p.pack, a), voiceFresh ? p.duration : Math.max(20, spokenText(p.pack, a).split(/\s+/).length / 2.4), voiceFresh ? p.marks : null) : []), [p.pack, a, voiceFresh, p.duration, p.marks]);
   const dur = segs.length ? segs[segs.length - 1].end : 0;
-  const checks = viralChecks(p.pack, a, voiceFresh ? p.duration : 0);
+  const checks = viralChecks(p.pack, a, voiceFresh ? p.duration : 0, p.seconds);
 
   async function generate(src?: any) {
     const source = src || p.source;
@@ -160,7 +195,7 @@ export default function GlobalStudio() {
     setBusy("pack");
     try {
       const pack = await postJSON<GlobalPack>("/api/global/pack", { topic, source, anchor: `${a.name}, ${a.title}`, seconds: p.seconds });
-      setP((x) => ({ ...x, topic, source: source || null, pack, audioUrl: "", duration: 0, voiceKey: "" }));
+      setP((x) => ({ ...x, topic, source: source || null, pack, audioUrl: "", duration: 0, voiceKey: "", marks: null }));
       setBusy("");
       await makeVoice(pack); // voice straight away, so Preview and Export have sound
     } catch (e: any) { toast({ title: "Could not write the script", description: e.message, variant: "destructive" }); }
@@ -171,9 +206,9 @@ export default function GlobalStudio() {
     if (!pk) return null;
     setBusy("voice");
     try {
-      const r = await postJSON<{ url: string; duration: number }>("/api/global/voice", { text: spokenText(pk, anchor), voice: anchor.voice, gender: anchor.gender });
+      const r = await postJSON<{ url: string; duration: number; marks?: number[] | null }>("/api/global/voice", { lines: spokenLines(pk, anchor), voice: anchor.voice, gender: anchor.gender });
       const v = { url: r.url, duration: Number(r.duration) || 0 };
-      setP((x) => ({ ...x, audioUrl: v.url, duration: v.duration, voiceKey: `${anchor.id}|${spokenText(pk, anchor)}` }));
+      setP((x) => ({ ...x, audioUrl: v.url, duration: v.duration, marks: r.marks || null, voiceKey: `${anchor.id}|${spokenText(pk, anchor)}` }));
       return v;
     } catch (e: any) { toast({ title: "Voice failed", description: e.message, variant: "destructive" }); return null; }
     finally { setBusy(""); }
@@ -188,7 +223,7 @@ export default function GlobalStudio() {
   const actx = useRef<{ ac: AudioContext; dest: MediaStreamAudioDestinationNode } | null>(null);
   const run = useRef<{ raf: number; t0: number; rec?: MediaRecorder } | null>(null);
   const [playing, setPlaying] = useState<"" | "play" | "rec">("");
-  const [video, setVideo] = useState<{ url: string; ext: string } | null>(null);
+  const [video, setVideo] = useState<{ url: string; ext: string; blob: Blob; name: string; converting?: boolean } | null>(null);
   const focus = useSet ? a.set!.focus : a.focus;
   const live = useRef({ photo, logo, a, pack: p.pack, segs, dur, focus });
   live.current = { photo, logo, a, pack: p.pack, segs, dur, focus };
@@ -197,7 +232,7 @@ export default function GlobalStudio() {
   const paint = (t: number, isPlaying: boolean) => {
     const c = canvas.current?.getContext("2d"); if (!c) return;
     const L = live.current;
-    drawFrame(c, { t, dur: L.dur, photo: L.photo, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.pack?.ticker?.length ? L.pack.ticker : tickerItems, playing: isPlaying, focus: L.focus, faceFrac: L.focus === L.a.focus ? 0.16 : 0.105 /* studio set: keep the Mizan wall in shot */ });
+    drawFrame(c, { t, dur: L.dur, photo: L.photo, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.pack?.ticker?.length ? L.pack.ticker : tickerItems, playing: isPlaying, focus: L.focus, set: L.focus !== L.a.focus });
   };
   useEffect(() => { if (!playing) paint(0, false); }, [photo, logo, a, p.pack, segs, playing, tickerItems, focus]);
 
@@ -245,8 +280,9 @@ export default function GlobalStudio() {
       rec.onstop = () => {
         const mt = (rec!.mimeType || type || "video/webm").split(";")[0];
         const blob = new Blob(chunks, { type: mt });
-        setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: mt.includes("mp4") ? "mp4" : "webm" }; });
-        toast({ title: "Video ready ✅", description: "Download it and post with the caption below." });
+        const ext = mt.includes("mp4") ? "mp4" : "webm";
+        setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext, blob, name: `mizan-media-global.${ext}`, converting: true }; });
+        void finishVideo(blob, mt);
       };
       rec.start(1000);
     }
@@ -265,7 +301,28 @@ export default function GlobalStudio() {
   }
   useEffect(() => () => stop(), []);
 
+  /** Recorder output → server MP4 (H.264 + AAC), the format every platform accepts; keeps the phone file if that fails. */
+  async function finishVideo(raw: Blob, mt: string) {
+    try {
+      const r = await fetch(`${API_BASE}/api/global/finish`, { method: "POST", headers: { "Content-Type": mt }, body: raw });
+      const j = await r.json(); if (!r.ok || !j.converted) throw new Error(j.message || "conversion failed");
+      const mp4 = await (await fetch(media(j.url))).blob();
+      const blob = new Blob([mp4], { type: "video/mp4" });
+      setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: "mp4", blob, name: "mizan-media-global.mp4" }; });
+      toast({ title: "Video ready ✅", description: "MP4 with sound — share it or download it below." });
+    } catch {
+      setVideo((v) => (v ? { ...v, converting: false } : v));
+      toast({ title: "Video ready ✅", description: "Saved as recorded on this phone — share it or download it below." });
+    }
+  }
+  const shareVideo = async () => {
+    if (!video) return;
+    const r = await shareGlobalVideo(video.blob, video.name, postCaption);
+    toast({ title: r.ok ? "Share" : "Could not share", description: r.message, variant: r.ok ? undefined : "destructive" });
+  };
+
   const post = p.pack ? `${p.pack.title}\n\n${p.pack.caption}\n\n${p.pack.hashtags.filter(Boolean).join(" ")}` : "";
+  const postCaption = p.pack ? `${p.pack.caption}\n\n${p.pack.hashtags.filter(Boolean).join(" ")}`.trim() : "";
   const [copied, setCopied] = useState(false);
   const copyPost = async () => { try { await navigator.clipboard.writeText(post); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked */ } };
 
@@ -318,7 +375,7 @@ export default function GlobalStudio() {
             <div className="flex gap-2">
               <Input value={p.topic} onChange={(e) => up({ topic: e.target.value, source: null })} placeholder="Or type your own story in English…" data-testid="input-global-topic" />
               <select value={p.seconds} onChange={(e) => up({ seconds: Number(e.target.value) })} className="rounded-md border border-border bg-background px-2 text-sm" data-testid="select-global-length">
-                {[35, 45, 60].map((s) => <option key={s} value={s}>{s}s</option>)}
+                {GLOBAL_LENGTHS.map((s) => <option key={s} value={s}>{lengthLabel(s)}</option>)}
               </select>
               <Button onClick={() => generate()} disabled={!!busy} data-testid="button-global-generate">{busy === "pack" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Write</Button>
             </div>
@@ -357,13 +414,29 @@ export default function GlobalStudio() {
                 : <Button variant="outline" onClick={() => start(false)} disabled={!p.pack || !!busy} data-testid="button-global-play"><Play className="h-4 w-4" /> Preview</Button>}
               <Button onClick={() => start(true)} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Export video</Button>
             </div>
-            {playing === "rec" && <p className="text-center text-xs text-muted-foreground">Recording in real time ({Math.round(dur)} s) — keep this tab open.</p>}
-            {video && (
-              <div className="space-y-2 rounded-lg border border-border p-2">
-                <video src={video.url} controls playsInline className="w-full rounded" />
-                <a href={video.url} download={`mizan-media-global.${video.ext}`} className="block"><Button className="w-full" data-testid="button-global-download"><Download className="h-4 w-4" /> Download video</Button></a>
+            {voiceFresh && <p className="text-center text-xs text-muted-foreground">Voice: {a.voice.replace(/^en-US-|Neural$/g, "").replace("Multilingual", " (natural)")} · {fmtSec(p.duration)}</p>}
+            {playing === "rec" && <p className="text-center text-xs text-muted-foreground">Recording in real time ({fmtSec(dur)}) — keep this tab open and the screen on.</p>}
+          </div>
+
+          {/* 4. Share / post — same final step as the Amharic page */}
+          {video && (
+            <div className="rounded-xl border border-border bg-card p-3 space-y-2" data-testid="panel-global-share">
+              <h3 className="text-sm font-semibold">4 · Share & post</h3>
+              <video src={video.url} controls playsInline className="w-full rounded" />
+              {video.converting && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> Making the MP4 for all platforms…</p>}
+              <div className="grid grid-cols-2 gap-2">
+                <Button onClick={shareVideo} disabled={video.converting} data-testid="button-global-share"><Send className="h-4 w-4" /> Share</Button>
+                <a href={video.url} download={video.name} className="block"><Button variant="secondary" className="w-full" data-testid="button-global-download"><Download className="h-4 w-4" /> Download</Button></a>
               </div>
-            )}
+              <p className="text-[11px] text-muted-foreground">Share opens your phone's menu (TikTok, YouTube, Instagram, Facebook, WhatsApp…). The caption and hashtags are copied automatically — just paste.</p>
+              <div className="flex flex-wrap gap-1.5">
+                {PLATFORMS.map((x) => (
+                  <a key={x.id} href={x.url} target="_blank" rel="noopener noreferrer" onClick={() => { void navigator.clipboard?.writeText(postCaption).catch(() => {}); }} className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-secondary" data-testid={`link-global-${x.id}`}><ExternalLink className="h-3 w-3" /> {x.label}</a>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="hidden">
           </div>
 
           {p.pack && (
@@ -371,11 +444,6 @@ export default function GlobalStudio() {
               <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Post template</h3>
                 <Button size="sm" variant="ghost" onClick={copyPost} data-testid="button-global-copy">{copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} Copy</Button></div>
               <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded bg-secondary/60 p-2 text-xs" data-testid="text-global-post">{post}</pre>
-              <div className="flex flex-wrap gap-2 text-xs">
-                <a className="underline" href="https://www.tiktok.com/upload" target="_blank" rel="noreferrer">TikTok</a>
-                <a className="underline" href="https://studio.youtube.com" target="_blank" rel="noreferrer">YouTube Shorts</a>
-                <a className="underline" href="https://www.facebook.com/reels/create" target="_blank" rel="noreferrer">Facebook Reels</a>
-              </div>
             </div>
           )}
 
