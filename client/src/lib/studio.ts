@@ -149,6 +149,7 @@ export const BACKDROPS: Backdrop[] = [
   { id: "mizan-media", url: "./backdrops/mizan-media.jpg", label: "ሚዛን ሚዲያ ስቱዲዮ", swatch: "#e0b53a" },
   { id: "mizan-anchor-m", url: "./backdrops/mizan-anchor-m.jpg", label: "ሚዛን ሚዲያ ስቱዲዮ — በረከት (ወንድ አቅራቢ)", swatch: "#1e3a6b" },
   { id: "mizan-anchor-f", url: "./backdrops/mizan-anchor-f.jpg", label: "ሚዛን ሚዲያ ስቱዲዮ — ሊያ (ሴት አቅራቢ)", swatch: "#2a4fa8" },
+  { id: "mizan-desk", url: "./backdrops/mizan-desk.jpg", label: "ሚዛን ሚዲያ — ወርቃማ ስቱዲዮ (አዲስ)", swatch: "#1d3f7a" },
   { id: "mizan-studio", url: "./backdrops/mizan-studio.jpg", label: "የቲክቶክ ሚዛን ስቱዲዮ (የቀድሞ)", swatch: "#c9a23a" },
   { id: "talk-green", url: "./backdrops/talk-green.jpg", label: "ኤመራልድ ቶክ-ሾው", swatch: "#14513f" },
   { id: "news-blue", url: "./backdrops/news-blue.jpg", label: "ሰማያዊ የዜና ስቱዲዮ", swatch: "#1b4f9c" },

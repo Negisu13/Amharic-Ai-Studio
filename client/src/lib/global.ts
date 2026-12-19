@@ -33,9 +33,10 @@ export const anchorTitleLine = (a: GlobalAnchor) => `${a.title}, ${GLOBAL_BRAND}
 export const globalSignOff = (a: GlobalAnchor) => `I'm ${a.name}, for ${GLOBAL_BRAND}.`;
 
 /** Studio backdrops for the English page (the Amharic page keeps its own list). */
-export const GLOBAL_BACKDROPS: { id: string; label: string; file?: string }[] = [
+export const GLOBAL_BACKDROPS: { id: string; label: string; file?: string; deskY?: number }[] = [
   { id: "newsroom", label: "Anchor's newsroom" },
   { id: "mizan", label: "Mizan Media Studio" },
+  { id: "mizan-desk", label: "Mizan Gold Studio", file: B("mizan-desk.jpg"), deskY: 0.6375 }, // anchor sits behind the studio's own desk
   { id: "news-blue", label: "News Blue", file: B("news-blue.jpg") },
   { id: "gold-luxury", label: "Gold Studio", file: B("gold-luxury.jpg") },
   { id: "neon-purple", label: "Neon Studio", file: B("neon-purple.jpg") },

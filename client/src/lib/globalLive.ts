@@ -177,12 +177,15 @@ function coverRect(w: number, h: number): [number, number, number, number] {
 }
 
 /** Any backdrop: backdrop → anchor (cut-out) → news desk with the logo. */
-export function drawBackdropScene(ctx: CanvasRenderingContext2D, r: Rig, bg: HTMLImageElement | null, logo: HTMLImageElement | null, framing: Framing, m: Motion, progress: number) {
+export function drawBackdropScene(ctx: CanvasRenderingContext2D, r: Rig, bg: HTMLImageElement | null, logo: HTMLImageElement | null, framing: Framing, m: Motion, progress: number, deskY?: number) {
   const z = (framing === "full" ? 1 : framing === "medium" ? 1.22 : 1.45) * (m.live ? 1 + 0.025 * progress : 1);
   const k = (H * 0.112) / r.fh;
-  const fxS = W / 2, browS = H * 0.25;
+  const cover = bg ? coverRect(bg.width, bg.height) : null;
+  // studio photo with its own desk: the anchor sits behind it (desk top = deskY of the photo)
+  const photoDesk = !!(bg && cover && deskY);
+  const deskTop = photoDesk ? cover![1] + deskY! * cover![3] : H * 0.25 + r.fh * k * 2.75;
+  const fxS = W / 2, browS = deskTop - r.fh * k * 2.75;
   const x = fxS - r.face[0] * k, y = browS - r.brow * k;
-  const deskTop = browS + r.fh * k * 2.75;
   // zoom about the face, never showing past the backdrop edges
   const fyS = browS + r.fh * k * 0.5;
   const ox = Math.min(0, Math.max(W - W * z, W / 2 - fxS * z)), oy = Math.min(0, Math.max(H - H * z, H * 0.33 - fyS * z));
@@ -192,7 +195,8 @@ export function drawBackdropScene(ctx: CanvasRenderingContext2D, r: Rig, bg: HTM
   const sh = ctx.createRadialGradient(W / 2, deskTop, 20, W / 2, deskTop, W * 0.55);
   sh.addColorStop(0, "rgba(0,0,0,0.35)"); sh.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = sh; ctx.fillRect(0, deskTop - W * 0.5, W, W);
   drawRig(ctx, r, x, y, k, m);
-  drawDesk(ctx, deskTop, logo);
+  if (photoDesk) { ctx.save(); ctx.beginPath(); ctx.rect(0, deskTop, W, H - deskTop); ctx.clip(); ctx.drawImage(bg!, ...cover!); ctx.restore(); }
+  else drawDesk(ctx, deskTop, logo);
   ctx.restore();
 }
 function drawDesk(ctx: CanvasRenderingContext2D, top: number, logo: HTMLImageElement | null) {

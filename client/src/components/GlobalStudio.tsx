@@ -311,8 +311,8 @@ export default function GlobalStudio() {
   const run = useRef<{ raf: number; t0: number; rec?: MediaRecorder } | null>(null);
   const [playing, setPlaying] = useState<"" | "play" | "rec">("");
   const [video, setVideo] = useState<{ url: string; ext: string; blob: Blob; name: string; converting?: boolean } | null>(null);
-  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence });
-  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence };
+  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, deskY: bd.deskY });
+  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, deskY: bd.deskY };
   const tickerItems = useMemo(() => (heads.data?.items || []).slice(0, 8).map((h: any) => h.title), [heads.data]);
 
   const paint = (t: number, isPlaying: boolean) => {
@@ -323,7 +323,7 @@ export default function GlobalStudio() {
     const stage = (ctx: CanvasRenderingContext2D) => {
       const av = avatarVid.current;
       if (av && av.readyState >= 2) { drawVideoScene(ctx, av, L.framing); return; }
-      if (L.rig) { if (L.photoScene) drawPhotoScene(ctx, L.rig, L.framing, motion, progress); else drawBackdropScene(ctx, L.rig, L.bgImg, L.logo, L.framing, motion, progress); return; }
+      if (L.rig) { if (L.photoScene) drawPhotoScene(ctx, L.rig, L.framing, motion, progress); else drawBackdropScene(ctx, L.rig, L.bgImg, L.logo, L.framing, motion, progress, L.deskY); return; }
       ctx.fillStyle = "#050b16"; ctx.fillRect(0, 0, W, H);
       const ph = L.fallbackPhoto; if (ph) { const s = W / ph.width; ctx.drawImage(ph, 0, 165, W, ph.height * s); }
     };
