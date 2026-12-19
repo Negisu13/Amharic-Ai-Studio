@@ -39,6 +39,8 @@ CREATE TRIGGER IF NOT EXISTS desk_log_no_update BEFORE UPDATE ON desk_log BEGIN 
 CREATE TRIGGER IF NOT EXISTS desk_log_no_delete BEFORE DELETE ON desk_log BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 CREATE TABLE IF NOT EXISTS desk_settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `);
+// Amharic translation of each item (view aid only — the English original is never changed)
+try { db.exec("ALTER TABLE desk_items ADD COLUMN am TEXT NOT NULL DEFAULT '{}'"); } catch { /* already there */ }
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomBytes(6).toString("hex");
@@ -94,8 +96,13 @@ const who = (req: Request): Who => (req as any).who;
 const CHECKS = ["primary", "secondary", "quotes", "neutral"] as const;
 function row(r: any) {
   if (!r) return null;
-  return { ...r, analysis: J(r.analysis, {}), tags: J(r.tags, []), checklist: J(r.checklist, {}) };
+  const am = J(r.am || "{}", {});
+  // a translation made before the text was edited is stale
+  if (am.src && am.src !== srcHash(r)) { delete am.title; delete am.summary; delete am.tags; }
+  if (am.fullSrc && am.fullSrc !== srcHash(r)) delete am.full;
+  return { ...r, analysis: J(r.analysis, {}), tags: J(r.tags, []), checklist: J(r.checklist, {}), am };
 }
+const srcHash = (r: any) => crypto.createHash("sha1").update(`${r.title}\n${r.body}`).digest("hex").slice(0, 12);
 const getItem = (id: string) => row(db.prepare("SELECT * FROM desk_items WHERE id=?").get(id));
 function isBreaking(title: string, body = "") {
   const s = settings(), t = `${title} ${body}`.toLowerCase();
@@ -232,7 +239,42 @@ async function linkCheck(url: string) {
   return { status, archive };
 }
 
+// ---------- Amharic translation (for reading; originals stay English) ----------
+const AM_SYS = "You are a professional Ethiopian news translator. Translate English news into clear, natural, modern Amharic (Ge'ez script) as used by Ethiopian broadcasters. Keep meaning exact: never add, drop or soften facts. Write people's and place names in Amharic script (e.g. 'ዶናልድ ትራምፕ', 'ዋሽንግተን'); keep digits as digits; keep organisation acronyms (UN, IMF) as they are. Output JSON only.";
+function saveAm(id: string, patch: any) {
+  const r: any = db.prepare("SELECT am FROM desk_items WHERE id=?").get(id); if (!r) return;
+  db.prepare("UPDATE desk_items SET am=? WHERE id=?").run(JSON.stringify({ ...J(r.am || "{}", {}), ...patch }), id);
+}
+async function translateCards(ctx: Ctx, items: any[]) {
+  if (!items.length) return;
+  const src = items.map((it, i) => ({ i, title: it.title, summary: String(it.analysis?.summary || it.body || "").slice(0, 420), tags: (it.tags || []).slice(0, 6) }));
+  const out = await ctx.llmJSON(AM_SYS, `Translate each item's title, summary (1–2 sentences) and tags into Amharic.
+${JSON.stringify(src)}
+Return JSON: {"items":[{"i":0,"title":"","summary":"","tags":[""]}]}`);
+  for (const t of out?.items || []) {
+    const it = items[Number(t.i)]; if (!it || !t.title) continue;
+    saveAm(it.id, { title: String(t.title).slice(0, 400), summary: String(t.summary || "").slice(0, 1200), tags: Array.isArray(t.tags) ? t.tags.slice(0, 8).map(String) : [], src: srcHash(it) });
+  }
+}
+async function translateFull(ctx: Ctx, it: any) {
+  const a = it.analysis || {};
+  const out = await ctx.llmJSON(AM_SYS, `Translate this whole news item into Amharic. Keep paragraph breaks.
+${JSON.stringify({ title: it.title, body: String(it.body || "").slice(0, 9000), summary: a.summary || "", claims: a.claims || [], quotes: a.quotes || [], numbers: a.numbers || [], neutrality_issues: a.neutrality_issues || [], background: a.background || "", perspectives: a.perspectives || [], panel_prompts: a.panel_prompts || [] })}
+Return JSON with the same keys: {"title":"","body":"","summary":"","claims":[],"quotes":[],"numbers":[],"neutrality_issues":[],"background":"","perspectives":[],"panel_prompts":[]}`);
+  saveAm(it.id, { full: out || {}, fullSrc: srcHash(it), title: out?.title || it.am?.title, src: srcHash(it) });
+  return out;
+}
+
 // ---------- copy text (handoff to the Amharic / English pages) ----------
+function copyTextAm(it: any) {
+  const f = it.am?.full || {}, a = it.analysis || {};
+  const src = [it.source && `ምንጭ፦ ${it.source}`, it.url && `ሊንክ፦ ${it.url}`, it.published_at && `የወጣበት፦ ${it.published_at}`, it.secondary_url && `ያረጋገጠው፦ ${it.secondary_url}`].filter(Boolean).join("\n");
+  if (it.format === "panel") {
+    return [`[ስቱዲዮ ፓነል] ${f.title || it.title}`, f.background ? `\nዳራ፦\n${f.background}` : "", f.perspectives?.length ? `\nአመለካከቶች፦\n${f.perspectives.map((p: string) => `• ${p}`).join("\n")}` : "",
+      f.panel_prompts?.length ? `\nየውይይት ጥያቄዎች፦\n${f.panel_prompts.map((p: string, i: number) => `${i + 1}. ${p}`).join("\n")}` : "", `\nሚዛን፦ ${it.balance || a.balance || "—"}`, `\n${src}`].join("\n").trim();
+  }
+  return [`[ዜና] ${f.title || it.title}`, "", String(f.body || f.summary || "").trim(), "", src].join("\n").trim();
+}
 function copyText(it: any) {
   const a = it.analysis || {};
   const src = [it.source && `Source: ${it.source}`, it.url && `Link: ${it.url}`, it.published_at && `Published: ${it.published_at}`, it.secondary_url && `Confirmed by: ${it.secondary_url}`, it.archive_url && `Archive: ${it.archive_url}`].filter(Boolean).join("\n");
@@ -398,20 +440,40 @@ export function registerDesk(app: Express, ctx: Ctx) {
   });
 
   // ----- Copy (handoff) → Published + hidden; re-copy during the grace period -----
-  app.post("/api/desk/items/:id/copy", need(), (req, res) => {
-    const it = getItem(String(req.params.id)); if (!it) return res.status(404).json({ message: "Not found." });
-    const grace = settings().graceHours;
+  app.post("/api/desk/items/:id/copy", need(), async (req, res) => {
+    let it = getItem(String(req.params.id)); if (!it) return res.status(404).json({ message: "Not found." });
+    const grace = settings().graceHours, am = req.body?.lang === "am";
+    const ready = it.status === "Uncompleted" || (it.status === "Published" && it.hidden_until > now());
+    if (am && ready && !it.am?.full) { try { await translateFull(ctx, it); it = getItem(it.id)!; } catch (e) { return ctx.fail(res, e); } }
+    const copyText2 = (x: any) => (am ? copyTextAm(x) : copyText(x));
     if (it.status === "Uncompleted") {
       const until = new Date(Date.now() + grace * 3600e3).toISOString();
       db.prepare("UPDATE desk_items SET status='Published', copied_at=?, hidden_until=?, updated_at=? WHERE id=?").run(now(), until, now(), it.id);
-      log(it.id, who(req), "copy → status Uncompleted → Published (hidden)", `archive until ${until}`);
-      return res.json({ text: copyText(it), item: getItem(it.id) });
+      log(it.id, who(req), "copy → status Uncompleted → Published (hidden)", `${am ? "Amharic" : "English"} · archive until ${until}`);
+      return res.json({ text: copyText2(it), item: getItem(it.id) });
     }
     if (it.status === "Published" && it.hidden_until > now()) {
-      log(it.id, who(req), "grace-period retrieval (re-copy)");
-      return res.json({ text: copyText(it), item: it });
+      log(it.id, who(req), "grace-period retrieval (re-copy)", am ? "Amharic" : "English");
+      return res.json({ text: copyText2(it), item: it });
     }
     res.status(409).json({ message: "Only verified items in the queue can be copied." });
+  });
+
+  // Amharic reading aid: titles/summaries/tags of many cards at once, or one whole item
+  app.post("/api/desk/translate", need(), async (req, res) => {
+    try {
+      const ids: string[] = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(String).slice(0, 15);
+      const todo = ids.map(getItem).filter((x: any) => x && !x.am?.title && x.status !== "Purged");
+      for (let i = 0; i < todo.length; i += 8) await translateCards(ctx, todo.slice(i, i + 8));
+      res.json({ items: ids.map(getItem).filter(Boolean).map((x: any) => ({ id: x.id, am: x.am })) });
+    } catch (e) { ctx.fail(res, e); }
+  });
+  app.post("/api/desk/items/:id/translate", need(), async (req, res) => {
+    try {
+      const it = getItem(String(req.params.id)); if (!it) return res.status(404).json({ message: "Not found." });
+      if (!it.am?.full) await translateFull(ctx, it);
+      res.json(getItem(it.id));
+    } catch (e) { ctx.fail(res, e); }
   });
 
   app.get("/api/desk/log", need(), (req, res) => {
