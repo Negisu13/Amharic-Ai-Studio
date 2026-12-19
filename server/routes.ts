@@ -11,6 +11,7 @@ import { geminiEnabled, geminiText, geminiTTS, geminiImage, geminiMusic, NO_AI_M
 import { insertProjectSchema } from "@shared/schema";
 import { registerAvatar } from "./avatar";
 import { registerGlobal } from "./global";
+import { registerDesk } from "./desk";
 import { registerFeatures, LANGS, scriptJSON, sysFor, speak } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
 
@@ -162,6 +163,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerMizan(app, { MEDIA, runAI, llmJSON, SYS, fail });
   registerAvatar(app, { MEDIA, fail, PUB });
   registerGlobal(app, { llmJSON, fail, PUB, MEDIA, audioDuration }); // English "Mizan Media Global" page (separate routes)
+  registerDesk(app, { llmJSON, fail, MEDIA }); // "Mizan Desk / ሚዛን ዴስክ" editorial & verification desk (separate routes + desk.db)
 
   app.get("/api/trends", async (_req, res) => {
     try { res.json(await fetchTrends()); } catch (e) { fail(res, e); }

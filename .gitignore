@@ -16,3 +16,4 @@ data.db-journal
 .DS_Store
 media/
 __pycache__/
+desk.db*

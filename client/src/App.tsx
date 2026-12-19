@@ -9,20 +9,24 @@ import Home from "@/pages/Home";
 import { lazy, Suspense, useState } from "react";
 // English page lives in its own module and is only loaded when chosen (the Amharic page is unchanged)
 const GlobalStudio = lazy(() => import("@/components/GlobalStudio"));
+// Mizan Desk (editorial & verification) — its own module, loaded only when chosen
+const MizanDesk = lazy(() => import("@/components/MizanDesk"));
 
-/** "አማርኛ ገጽ | English Page" switch above the two separate studios. */
+/** "አማርኛ ገጽ | English Page | ሚዛን ዴስክ" switch above the separate pages. */
 function PageSwitch() {
-  const [page, setPage] = useState<"am" | "en">(() => { try { return localStorage.getItem("mizanPage") === "en" ? "en" : "am"; } catch { return "am"; } });
-  const pick = (v: "am" | "en") => { setPage(v); try { localStorage.setItem("mizanPage", v); } catch { /* ignore */ } window.scrollTo(0, 0); };
+  const [page, setPage] = useState<"am" | "en" | "desk">(() => { try { const v = localStorage.getItem("mizanPage"); return v === "en" || v === "desk" ? v : "am"; } catch { return "am"; } });
+  const pick = (v: "am" | "en" | "desk") => { setPage(v); try { localStorage.setItem("mizanPage", v); } catch { /* ignore */ } window.scrollTo(0, 0); };
   return (
     <>
       <div className="relative z-40 flex justify-center border-b border-border bg-background/95 px-3 py-1.5 backdrop-blur" data-testid="bar-page-switch">
         <div className="inline-flex overflow-hidden rounded-full border border-border text-sm">
           <button type="button" onClick={() => pick("am")} className={`px-4 py-1 ${page === "am" ? "bg-primary text-primary-foreground" : ""}`} data-testid="button-page-am">አማርኛ ገጽ</button>
           <button type="button" onClick={() => pick("en")} className={`px-4 py-1 ${page === "en" ? "bg-primary text-primary-foreground" : ""}`} data-testid="button-page-en">English Page</button>
+          <button type="button" onClick={() => pick("desk")} className={`px-4 py-1 ${page === "desk" ? "bg-primary text-primary-foreground" : ""}`} data-testid="button-page-desk">ሚዛን ዴስክ</button>
         </div>
       </div>
-      {page === "am" ? <Home /> : <Suspense fallback={<div className="p-8 text-center text-sm">Loading Mizan Media Global…</div>}><GlobalStudio /></Suspense>}
+      {page === "am" ? <Home /> : page === "en" ? <Suspense fallback={<div className="p-8 text-center text-sm">Loading Mizan Media Global…</div>}><GlobalStudio /></Suspense>
+        : <Suspense fallback={<div className="p-8 text-center text-sm">Loading ሚዛን ዴስክ…</div>}><MizanDesk /></Suspense>}
     </>
   );
 }
