@@ -144,21 +144,35 @@ export const ampAt = (env: Float32Array | null, t: number) => (env && t >= 0 ? e
 
 // ---------- scenes ----------
 export type Framing = "full" | "medium" | "close";
+export const ZOOM_OF: Record<Framing, number> = { full: 0, medium: 0.5, close: 1 };
+/** 0 = full studio … 0.5 = medium … 1 = close: smooth (geometric) between the three camera scales */
+const lz = (a: number, b: number, c: number, z: number) => { const q = Math.max(0, Math.min(1, z)); return q <= 0.5 ? a * Math.pow(b / a, q / 0.5) : b * Math.pow(c / b, (q - 0.5) / 0.5); };
+const smooth = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
+/** Broadcast camera: a close shot for the 3-second hook, then a new shot every ~6 s (around the chosen framing) with
+ *  a 0.9 s move and a slow push-in inside each shot, so the picture is never still. */
+export function cameraZoom(t: number, dur: number, base: number, playing: boolean, hookEnd = 3): number {
+  if (!playing) return Math.max(base, 0.7); // poster / thumbnail: the anchor close with the BREAKING banner
+  const hook = Math.max(base, 0.7);
+  if (t < hookEnd) return hook + 0.08 * (t / hookEnd);
+  const shots = [base, Math.min(1, base + 0.45), Math.max(0, base - 0.35), Math.min(1, base + 0.25)];
+  const u = t - hookEnd, len = 6.2, i = Math.floor(u / len);
+  const cur = shots[i % 4], prev = i === 0 ? hook + 0.08 : shots[(i + 3) % 4];
+  const k = smooth((u - i * len) / 0.9);
+  return prev + (cur - prev) * k + 0.06 * Math.max(0, (u - i * len) / len); // + slow push-in
+}
 export const FRAMINGS: { id: Framing; label: string }[] = [
   { id: "full", label: "Full studio" }, { id: "medium", label: "Medium" }, { id: "close", label: "Close" },
 ];
 const W = 720, H = 1280;
 
 /** Anchor photo with its own studio (newsroom photo or the Mizan set): the whole picture, person animated in place. */
-export function drawPhotoScene(ctx: CanvasRenderingContext2D, r: Rig, framing: Framing, m: Motion, progress: number) {
+export function drawPhotoScene(ctx: CanvasRenderingContext2D, r: Rig, zoom: number, m: Motion) {
   const sw = r.meta.W, sh = r.meta.H, cs = Math.max(W / sw, H / sh), ct = Math.min(W / sw, H / sh);
-  const drift = m.live ? 1 + 0.03 * progress : 1;
-  let k = (framing === "full" ? ct : framing === "medium" ? Math.sqrt(ct * cs) : cs) * (framing === "full" ? 1 : drift);
-  if (framing === "close" && sw / sh < 1) k *= 1.15; // portrait photo: come a little closer
+  const k = lz(ct, Math.sqrt(ct * cs), cs * (sw / sh < 1 ? 1.15 : 1), zoom);
   const iw = sw * k, ih = sh * k;
   const fx = r.meta.cut[0] + r.face[0], fy = r.meta.cut[1] + r.face[1];
-  let x = iw > W ? Math.min(0, Math.max(W - iw, W / 2 - fx * k)) : (W - iw) / 2;
-  let y = framing === "full" ? Math.max(0, Math.min(165, (H - ih) / 2)) : ih > H ? Math.min(0, Math.max(H - ih, H * 0.34 - fy * k)) : Math.max(0, Math.min(H - ih, 165));
+  const x = iw > W ? Math.min(0, Math.max(W - iw, W / 2 - fx * k)) : (W - iw) / 2;
+  const y = ih > H ? Math.min(0, Math.max(H - ih, H * 0.34 - fy * k)) : Math.max(0, Math.min(H - ih, 165));
   if (ih < H || iw < W) {
     ctx.drawImage(r.soft, 0, 0, r.soft.width, r.soft.height, ...coverRect(r.soft.width, r.soft.height));
     ctx.fillStyle = "rgba(4,10,20,0.45)"; ctx.fillRect(0, 0, W, H);
@@ -177,8 +191,8 @@ function coverRect(w: number, h: number): [number, number, number, number] {
 }
 
 /** Any backdrop: backdrop → anchor (cut-out) → news desk with the logo. */
-export function drawBackdropScene(ctx: CanvasRenderingContext2D, r: Rig, bg: HTMLImageElement | null, logo: HTMLImageElement | null, framing: Framing, m: Motion, progress: number) {
-  const z = (framing === "full" ? 1 : framing === "medium" ? 1.22 : 1.45) * (m.live ? 1 + 0.025 * progress : 1);
+export function drawBackdropScene(ctx: CanvasRenderingContext2D, r: Rig, bg: HTMLImageElement | null, logo: HTMLImageElement | null, zoom: number, m: Motion) {
+  const z = lz(1, 1.22, 1.5, zoom);
   const k = (H * 0.112) / r.fh;
   const deskTop = H * 0.25 + r.fh * k * 2.75;
   const fxS = W / 2, browS = deskTop - r.fh * k * 2.75;
@@ -198,17 +212,17 @@ export function drawBackdropScene(ctx: CanvasRenderingContext2D, r: Rig, bg: HTM
 export type DeskSeat = { deskY: number; x: number; fh: number }; // desk top, seat centre, anchor face height — fractions of the photo
 /** A studio photo with its own desk (e.g. the Mizan gold studio): the anchor is seated at the desk at true scale,
  *  behind it. Full studio = the whole photo; Medium = filled frame; Close = the anchor at the desk. */
-export function drawDeskStudio(ctx: CanvasRenderingContext2D, r: Rig, bg: HTMLImageElement, seat: DeskSeat, framing: Framing, m: Motion, progress: number) {
+export function drawDeskStudio(ctx: CanvasRenderingContext2D, r: Rig, bg: HTMLImageElement, seat: DeskSeat, zoom: number, m: Motion) {
   const bw = bg.naturalWidth || bg.width, bh = bg.naturalHeight || bg.height;
   // the seated anchor, in photo pixels
   const fhI = seat.fh * bh, kI = fhI / r.fh, deskI = seat.deskY * bh;
   const browI = deskI - fhI * 2.45, fxI = seat.x * bw;
   const xI = fxI - r.face[0] * kI, yI = browI - r.brow * kI, fyI = browI + fhI * 0.5;
   // camera
-  const cover = Math.max(W / bw, H / bh), drift = m.live ? 1 + 0.025 * progress : 1;
+  const cover = Math.max(W / bw, H / bh);
   // the desk top always lands just above the caption area, so captions and the name strip never cover the anchor
   const DESK_Y = 600;
-  const s = (framing === "full" ? W / bw : (framing === "medium" ? cover * 1.5 : cover * 2.3) * drift);
+  const s = lz(W / bw, cover * 1.5, cover * 2.4, zoom);
   const ox = bw * s <= W ? (W - bw * s) / 2 : Math.min(0, Math.max(W - bw * s, W / 2 - fxI * s));
   const oy = bh * s <= H ? Math.max(0, Math.min(H - bh * s, DESK_Y - deskI * s)) : Math.min(0, Math.max(H - bh * s, DESK_Y - deskI * s));
   const iw = bw * s, ih = bh * s;
@@ -240,9 +254,9 @@ function drawDesk(ctx: CanvasRenderingContext2D, top: number, logo: HTMLImageEle
 }
 
 /** AI talking video (Hedra, square): drawn like a photo scene, no extra animation needed. */
-export function drawVideoScene(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, framing: Framing) {
+export function drawVideoScene(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, zoom: number) {
   const sw = v.videoWidth || 1, sh = v.videoHeight || 1, cs = Math.max(W / sw, H / sh), ct = Math.min(W / sw, H / sh);
-  const k = framing === "full" ? ct : framing === "medium" ? Math.sqrt(ct * cs) * 1.1 : cs;
+  const k = lz(ct, Math.sqrt(ct * cs) * 1.1, cs, zoom);
   const iw = sw * k, ih = sh * k, x = (W - iw) / 2, y = ih >= H ? 0 : Math.max(0, Math.min(165, (H - ih) / 2));
   if (ih < H) { ctx.save(); ctx.filter = "blur(24px) brightness(0.55)"; ctx.drawImage(v, ...coverRect(sw, sh)); ctx.restore(); }
   ctx.drawImage(v, x, y, iw, ih);

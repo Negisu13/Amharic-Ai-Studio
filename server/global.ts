@@ -227,6 +227,16 @@ export function registerGlobal(app: Express, ctx: Ctx) {
       const src = path.join(ctx.MEDIA, `global-raw-${id}.${mime.includes("mp4") ? "mp4" : "webm"}`);
       fs.writeFileSync(src, body);
       const name = `mizan-media-global-${id}.mp4`, out = path.join(ctx.MEDIA, name);
+      // fast export: the phone sends finished H.264 video without sound → add the anchor voice (video copied, not re-encoded)
+      const voice = String(req.query.audio || "").split("?")[0];
+      const vfile = voice ? path.join(ctx.MEDIA, path.basename(voice)) : "";
+      if (vfile && fs.existsSync(vfile)) {
+        const ok2 = await ffmpeg(["-i", src, "-i", vfile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-shortest", "-movflags", "+faststart", out])
+          || await ffmpeg(["-i", src, "-i", vfile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", out]);
+        if (!ok2) return res.status(500).json({ message: "Could not add the voice to the video." });
+        try { fs.unlinkSync(src); } catch { /* ignore */ }
+        return res.json({ url: `/api/media/${name}`, name, converted: true });
+      }
       const ok = await ffmpeg(["-i", src, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-movflags", "+faststart", out]);
       if (!ok) return res.json({ url: `/api/media/${path.basename(src)}`, name: path.basename(src), converted: false });
       try { fs.unlinkSync(src); } catch { /* ignore */ }

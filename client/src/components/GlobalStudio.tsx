@@ -9,11 +9,12 @@ import { useToast } from "@/hooks/use-toast";
 import { postJSON, media } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { shareGlobalVideo, PLATFORMS } from "@/lib/globalShare";
+import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import {
   GLOBAL_ANCHORS, GLOBAL_BRAND, GLOBAL_LENGTHS, GLOBAL_BACKDROPS, GLOBAL_CATEGORIES, lengthLabel, fmtSec, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
   type GlobalAnchor, type GlobalPack, type GlobalProject, type GlobalSeg, type GlobalEvidence,
 } from "@/lib/global";
-import { loadRig, voiceEnvelope, ampAt, drawPhotoScene, drawBackdropScene, drawDeskStudio, drawVideoScene, FRAMINGS, type Rig, type Framing } from "@/lib/globalLive";
+import { loadRig, voiceEnvelope, ampAt, drawPhotoScene, drawBackdropScene, drawDeskStudio, drawVideoScene, cameraZoom, ZOOM_OF, FRAMINGS, type Rig, type Framing } from "@/lib/globalLive";
 
 const W = 720, H = 1280;
 const FONT = `"Inter", "Noto Sans", "Helvetica Neue", Arial, sans-serif`;
@@ -38,33 +39,47 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
   if (line) out.push(line); return out;
 }
 const ease = (x: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
-export type Cutaway = { el: HTMLImageElement | HTMLVideoElement; alpha: number; z: number; note: string; kind: "image" | "video" };
+export type Cutaway = { el: HTMLImageElement | HTMLVideoElement; alpha: number; z: number; pan: number; note: string; kind: "image" | "video"; mode: "full" | "box" };
+export type KeyCard = { text: string; alpha: number; n: number };
 function mediaSize(el: HTMLImageElement | HTMLVideoElement) { return el instanceof HTMLVideoElement ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight]; }
 
 /** Draws one frame of the English broadcast. */
 export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   t: number; dur: number; logo: HTMLImageElement | null; a: GlobalAnchor; pack: GlobalPack | null; segs: GlobalSeg[]; ticker: string[]; playing: boolean;
-  stage: (ctx: CanvasRenderingContext2D) => void; cutaway?: Cutaway | null;
+  stage: (ctx: CanvasRenderingContext2D) => void; cutaway?: Cutaway | null; keyCard?: KeyCard | null; tags?: string[];
 }) {
   const { t, dur, logo, a, pack, segs } = o;
   ctx.fillStyle = "#050b16"; ctx.fillRect(0, 0, W, H);
   // studio + animated anchor
   o.stage(ctx);
-  // supporting photo / video (evidence, B-roll): full-frame cutaway with a slow push-in and the source credit
+  // supporting photo / video (evidence, B-roll): full-frame cutaway, or a picture-in-picture box over the anchor's shoulder
   const cw = o.cutaway;
   if (cw && cw.alpha > 0.01) {
     const [mw, mh] = mediaSize(cw.el);
     if (mw && mh) {
-      ctx.save(); ctx.globalAlpha = cw.alpha;
-      ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-      // whole picture visible (blurred copy behind), gently zooming
-      ctx.save(); ctx.filter = "blur(22px) brightness(0.5)"; const sc = Math.max(W / mw, H / mh); ctx.drawImage(cw.el, (W - mw * sc) / 2, (H - mh * sc) / 2, mw * sc, mh * sc); ctx.restore();
-      const fit = Math.min(W / mw, (H - 420) / mh) * cw.z, iw = mw * fit, ih = mh * fit;
-      ctx.drawImage(cw.el, (W - iw) / 2, Math.max(150, (H - SAFE_BOTTOM - 180 - ih) / 2 + 60), iw, ih);
-      if (cw.note) {
-        ctx.font = `800 20px ${FONT}`; const lbl = `SOURCE: ${cw.note}`.toUpperCase().slice(0, 48), lw2 = ctx.measureText(lbl).width + 28;
-        ctx.fillStyle = "rgba(11,31,58,0.92)"; rr(ctx, 30, 160, lw2, 38, 6); ctx.fill();
-        ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(lbl, 44, 180);
+      ctx.save();
+      if (cw.mode === "full") {
+        ctx.globalAlpha = cw.alpha;
+        ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+        ctx.save(); ctx.filter = "blur(22px) brightness(0.5)"; const sc = Math.max(W / mw, H / mh); ctx.drawImage(cw.el, (W - mw * sc) / 2, (H - mh * sc) / 2, mw * sc, mh * sc); ctx.restore();
+        // Ken Burns: slow push-in with a gentle pan
+        const fit = Math.min(W / mw, (H - 420) / mh) * cw.z, iw = mw * fit, ih = mh * fit;
+        const bx = (W - iw) / 2 + cw.pan * Math.max(0, iw - W) * 0.5, by = Math.max(150, (H - SAFE_BOTTOM - 180 - ih) / 2 + 60);
+        ctx.drawImage(cw.el, bx, by, iw, ih);
+        sourceTag(ctx, cw.note, 30, 160);
+      } else {
+        // box slides in from the right
+        const bw = 250, bh = Math.max(170, Math.min(330, (bw * mh) / mw)), x0 = W - 20 - bw + (1 - ease(cw.alpha)) * 300, y0 = 178;
+        ctx.globalAlpha = Math.min(1, cw.alpha * 1.4);
+        ctx.fillStyle = "rgba(0,0,0,0.45)"; rr(ctx, x0 + 6, y0 + 8, bw, bh, 10); ctx.fill(); // shadow
+        ctx.save(); rr(ctx, x0, y0, bw, bh, 10); ctx.clip();
+        const sc = Math.max(bw / mw, bh / mh) * cw.z, iw = mw * sc, ih = mh * sc;
+        ctx.drawImage(cw.el, x0 + (bw - iw) / 2 + cw.pan * (iw - bw) * 0.5, y0 + (bh - ih) / 2, iw, ih);
+        ctx.restore();
+        ctx.strokeStyle = GOLD; ctx.lineWidth = 3; rr(ctx, x0, y0, bw, bh, 10); ctx.stroke();
+        ctx.font = `900 16px ${FONT}`; ctx.fillStyle = RED; const lt = cw.kind === "video" ? "VIDEO" : "PHOTO", ltw = ctx.measureText(lt).width + 18;
+        rr(ctx, x0 + 10, y0 + 10, ltw, 26, 5); ctx.fill(); ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(lt, x0 + 19, y0 + 24);
+        sourceTag(ctx, cw.note, x0, y0 + bh + 8, bw);
       }
       ctx.restore();
     }
@@ -83,7 +98,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   ctx.font = `800 22px ${FONT}`; const lw = ctx.measureText("LIVE").width + 34;
   const rx = W - SAFE_RIGHT + 60 - lw; // keep clear of the right-side app buttons
   ctx.fillStyle = RED; rr(ctx, rx, top, lw, 36, 6); ctx.fill();
-  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(rx + 14, top + 18, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = `rgba(255,255,255,${o.playing ? 0.45 + 0.55 * Math.abs(Math.sin(t * 3)) : 1})`; ctx.beginPath(); ctx.arc(rx + 14, top + 18, 5, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#fff";
   ctx.fillText("LIVE", rx + 24, top + 19);
   ctx.font = `600 18px ${FONT}`; ctx.textAlign = "right"; ctx.fillStyle = "rgba(255,255,255,0.9)"; ctx.fillText(`NEW YORK ${time}`, rx + lw, top + 56); ctx.textAlign = "left";
 
@@ -97,38 +112,73 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   const nameY = H - SAFE_BOTTOM - 58; // the anchor name strip sits here for the whole video
   if (t < hookEnd) {
     // 0–3 s: BREAKING NEWS banner carries the hook headline (above the name strip)
-    const k = o.playing ? ease((t) / 0.35) : 1;
-    ctx.save(); ctx.globalAlpha = k; ctx.translate((1 - k) * -60, 0);
+    const pop = o.playing ? 1 + 0.045 * (1 - ease(t / 0.3)) : 1;
+    ctx.save(); ctx.translate(30, nameY); ctx.scale(pop, pop); ctx.translate(-30, -nameY);
     ctx.font = `800 44px ${FONT}`;
     const lines = wrap(ctx, (pack.banner || pack.title).toUpperCase(), maxW - 40).slice(0, 3);
     const ph = lines.length * 54 + 30, y0 = nameY - ph - 56;
     ctx.font = `900 34px ${FONT}`; const bw = ctx.measureText("BREAKING NEWS").width + 40;
-    ctx.fillStyle = RED; ctx.fillRect(30, y0, bw, 56); ctx.fillStyle = "#fff"; ctx.fillText("BREAKING NEWS", 50, y0 + 29);
+    ctx.fillStyle = o.playing && Math.floor(t * 2.5) % 2 ? "#E3243F" : RED; ctx.fillRect(30, y0, bw, 56); ctx.fillStyle = "#fff"; ctx.fillText("BREAKING NEWS", 50, y0 + 29);
     ctx.font = `800 44px ${FONT}`;
     ctx.fillStyle = "#fff"; ctx.fillRect(30, y0 + 56, maxW, ph); ctx.fillStyle = RED; ctx.fillRect(30, y0 + 56, 8, ph);
     ctx.fillStyle = NAVY; lines.forEach((l, i) => ctx.fillText(l, 56, y0 + 56 + 42 + i * 54));
     ctx.restore();
   } else if (!endCard) {
-    // headline bar above the name strip
+    // headline bar above the name strip: the tag and headline change every 10 s and slide in, like a news channel
+    const tags = o.tags?.length ? o.tags : ["BREAKING NEWS", "DEVELOPING STORY", "WHAT WE KNOW"];
+    const PER = 10, u = t - hookEnd, n = Math.max(0, Math.floor(u / PER)), lt = u - n * PER;
+    const tag = tags[n % tags.length], text = n % 2 && pack.title && pack.title !== pack.banner ? pack.title : pack.banner || pack.title;
+    const k = o.playing ? ease(lt / 0.4) : 1;
     const y0 = nameY - 92;
-    ctx.font = `900 22px ${FONT}`; const bw = ctx.measureText("BREAKING NEWS").width + 28;
-    ctx.fillStyle = RED; ctx.fillRect(30, y0, bw, 36); ctx.fillStyle = "#fff"; ctx.fillText("BREAKING NEWS", 44, y0 + 19);
+    ctx.save(); ctx.beginPath(); ctx.rect(30, y0 - 4, maxW, 96); ctx.clip();
+    ctx.font = `900 22px ${FONT}`; const bw = ctx.measureText(tag).width + 28;
+    ctx.fillStyle = RED; ctx.fillRect(30 - (1 - k) * (bw + 40), y0, bw, 36); ctx.fillStyle = "#fff"; ctx.fillText(tag, 44 - (1 - k) * (bw + 40), y0 + 19);
     ctx.font = `800 30px ${FONT}`;
-    let hl = pack.banner || pack.title;
+    let hl = text;
     while (hl.length > 4 && ctx.measureText(hl).width > maxW - 32) hl = hl.replace(/\s*\S+…?$/, "…");
-    ctx.fillStyle = "#fff"; ctx.fillRect(30, y0 + 36, maxW, 56); ctx.fillStyle = NAVY; ctx.fillText(hl, 46, y0 + 36 + 29);
+    ctx.fillStyle = "#fff"; ctx.fillRect(30, y0 + 36, maxW, 56);
+    ctx.fillStyle = NAVY; ctx.fillText(hl, 46 + (1 - k) * maxW, y0 + 36 + 29);
+    ctx.restore();
   }
 
-  // captions (current line) above the lower-third, inside the safe zone
-  if (seg && !endCard && t >= hookEnd - 0.05) {
+  // KEY POINT card (when no evidence is uploaded): a broadcast graphic sliding in over the studio
+  const kc = o.keyCard;
+  if (kc && kc.alpha > 0.01 && !endCard) {
+    const k = ease(kc.alpha), x0 = 30 + (1 - k) * W, cwid = maxW;
+    ctx.save(); ctx.globalAlpha = Math.min(1, kc.alpha * 1.5);
+    ctx.font = `800 38px ${FONT}`;
+    const lines = wrap(ctx, kc.text, cwid - 50).slice(0, 6), ch = 70 + lines.length * 48 + 24, y0 = 180;
+    ctx.fillStyle = "rgba(11,31,58,0.93)"; rr(ctx, x0, y0, cwid, ch, 12); ctx.fill();
+    ctx.fillStyle = GOLD; ctx.fillRect(x0, y0 + ch - 5, cwid, 5);
+    ctx.font = `900 20px ${FONT}`; const lbl = `KEY POINT ${kc.n}`, lw2 = ctx.measureText(lbl).width + 24;
+    ctx.fillStyle = RED; rr(ctx, x0 + 20, y0 + 20, lw2, 32, 6); ctx.fill(); ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(lbl, x0 + 32, y0 + 37);
+    ctx.font = `800 38px ${FONT}`; ctx.fillStyle = "#fff"; lines.forEach((l, i) => ctx.fillText(l, x0 + 26, y0 + 92 + i * 48));
+    ctx.restore();
+  }
+
+  // live captions above the lower-third: the word being read lights up (hidden while a KEY POINT card shows)
+  if (seg && !endCard && t >= hookEnd - 0.05 && !(kc && kc.alpha > 0.5)) {
     ctx.font = `800 36px ${FONT}`;
-    // long sentences: show them 3 lines at a time, in step with the voice
-    const all = wrap(ctx, seg.text, maxW - 40), pages = Math.ceil(all.length / 3);
-    const pg = Math.min(pages - 1, Math.floor(((t - seg.start) / Math.max(0.1, seg.end - seg.start)) * pages));
-    const lines = all.slice(pg * 3, pg * 3 + 3);
-    const lh = 46, y1 = H - SAFE_BOTTOM - 180 - lines.length * lh;
-    ctx.fillStyle = "rgba(0,0,0,0.55)"; rr(ctx, 30, y1 - 14, maxW, lines.length * lh + 22, 12); ctx.fill();
-    ctx.fillStyle = "#fff"; lines.forEach((l, i) => ctx.fillText(l, 50, y1 + 18 + i * lh));
+    const words = seg.text.split(/\s+/).filter(Boolean);
+    const speak = Math.max(0.3, (seg.end - seg.start) - 0.35); // the pause after a sentence is silent
+    const f = Math.max(0, Math.min(0.999, (t - seg.start) / speak));
+    const total = words.reduce((n, w) => n + w.length + 1, 0); let acc = 0, cur = words.length - 1;
+    for (let i = 0; i < words.length; i++) { acc += words[i].length + 1; if (acc / total > f) { cur = i; break; } }
+    // lines of word indexes, then 3-line pages
+    const sp = ctx.measureText(" ").width, lines: number[][] = [[]]; let lw3 = 0;
+    words.forEach((w, i) => { const ww = ctx.measureText(w).width; if (lines[lines.length - 1].length && lw3 + sp + ww > maxW - 40) { lines.push([]); lw3 = 0; } lines[lines.length - 1].push(i); lw3 += (lw3 ? sp : 0) + ww; });
+    const li = Math.max(0, lines.findIndex((l) => l.includes(cur))), pg = Math.floor(li / 3), show = lines.slice(pg * 3, pg * 3 + 3);
+    const lh = 46, y1 = H - SAFE_BOTTOM - 180 - show.length * lh;
+    ctx.fillStyle = "rgba(0,0,0,0.58)"; rr(ctx, 30, y1 - 14, maxW, show.length * lh + 22, 12); ctx.fill();
+    show.forEach((l, r) => {
+      let x = 50;
+      l.forEach((wi) => {
+        const w = words[wi], ww = ctx.measureText(w).width;
+        if (wi === cur && o.playing) { ctx.fillStyle = "rgba(224,181,58,0.25)"; rr(ctx, x - 5, y1 + 18 + r * lh - 22, ww + 10, 42, 6); ctx.fill(); }
+        ctx.fillStyle = !o.playing || wi < cur ? "#fff" : wi === cur ? GOLD : "rgba(255,255,255,0.72)";
+        ctx.fillText(w, x, y1 + 18 + r * lh); x += ww + sp;
+      });
+    });
   }
 
   // ticker
@@ -155,6 +205,14 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   nameStrip(ctx, a, logo, nameY, maxW);
 }
 
+function sourceTag(ctx: CanvasRenderingContext2D, note: string, x: number, y: number, maxw = 420) {
+  ctx.font = `800 18px ${FONT}`; let lbl = (note ? `SOURCE: ${note}` : "FOOTAGE").toUpperCase();
+  while (lbl.length > 6 && ctx.measureText(lbl).width > maxw - 24) lbl = lbl.slice(0, -2) + "…";
+  const w = ctx.measureText(lbl).width + 24;
+  ctx.fillStyle = "rgba(11,31,58,0.92)"; rr(ctx, x, y, w, 32, 6); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(lbl, x + 12, y + 17);
+}
+
 /** Lower-third name tag: "LIYA HAILE — News Anchor, Mizan Media Global" with the scales logo. */
 function nameStrip(ctx: CanvasRenderingContext2D, a: GlobalAnchor, logo: HTMLImageElement | null, y: number, w: number) {
   ctx.textBaseline = "middle"; ctx.textAlign = "left";
@@ -164,6 +222,10 @@ function nameStrip(ctx: CanvasRenderingContext2D, a: GlobalAnchor, logo: HTMLIma
   ctx.fillStyle = "#fff"; ctx.font = `800 26px ${FONT}`; ctx.fillText(a.name.toUpperCase(), 98, y + 20);
   ctx.fillStyle = GOLD; ctx.font = `600 18px ${FONT}`; ctx.fillText(anchorTitleLine(a), 98, y + 43);
 }
+
+/** headline-bar tags by category (they rotate every 10 s) */
+const tagsFor = (cat: string) => cat === "analysis" ? ["ANALYSIS", "THE BACKGROUND", "WHAT'S NEXT"] : cat === "sports" ? ["SPORTS UPDATE", "BREAKING NEWS", "WHAT WE KNOW"]
+  : cat === "economy" ? ["ECONOMY", "BREAKING NEWS", "WHAT IT MEANS"] : cat === "tech" ? ["TECH NEWS", "BREAKING NEWS", "WHAT WE KNOW"] : ["BREAKING NEWS", "DEVELOPING STORY", "WHAT WE KNOW"];
 
 export default function GlobalStudio() {
   const { toast } = useToast();
@@ -296,17 +358,30 @@ export default function GlobalStudio() {
   const editEv = (id: string, patch: Partial<GlobalEvidence>) => setP((x) => ({ ...x, evidence: x.evidence.map((e) => (e.id === id ? { ...e, ...patch } : e)) }));
   const moveEv = (id: string, d: number) => setP((x) => { const ev = [...x.evidence], i = ev.findIndex((e) => e.id === id), j = i + d; if (i < 0 || j < 0 || j >= ev.length) return x; [ev[i], ev[j]] = [ev[j], ev[i]]; return { ...x, evidence: ev }; });
 
-  /** When each supporting item is on screen: spread evenly over the body of the report (after the hook, before the closing question). */
+  /** Supporting media schedule: the first item previews in a box during the hook (also on the thumbnail); then the
+   *  items keep coming back through the report, alternating full-screen cutaways and over-the-shoulder boxes. */
   function cutawayAt(t: number, L: typeof live.current) {
     const ev = L.evidence; if (!ev.length || !L.segs.length) return null;
     const hookEnd = L.segs.find((s) => s.kind === "hook")?.end ?? 3;
-    const end = L.segs.find((s) => s.kind === "cta")?.start ?? L.dur - 3;
-    const span = end - hookEnd; if (span < 2) return null;
-    const slot = span / ev.length, len = Math.min(slot * 0.75, 7);
-    const i = Math.floor((t - hookEnd) / slot); if (i < 0 || i >= ev.length) return null;
-    const local = t - (hookEnd + i * slot + slot * 0.12); if (local < 0 || local > len) return null;
-    const alpha = Math.min(1, local / 0.35, (len - local) / 0.35);
-    return { i, local, alpha, len };
+    if (t < hookEnd) return { i: 0, local: t, len: hookEnd + 6, alpha: 1, mode: "box" as const };
+    const start = hookEnd + 0.6, end = L.segs.find((s) => s.kind === "cta")?.start ?? L.dur - 3;
+    const span = end - start; if (span < 3) return null;
+    const n = Math.max(ev.length, Math.floor(span / 9)), slot = span / n;
+    const j = Math.floor((t - start) / slot); if (j < 0 || j >= n) return null;
+    const mode = j % 2 === 0 ? ("full" as const) : ("box" as const);
+    const len = Math.min(slot * 0.8, mode === "full" ? 5 : 7);
+    const local = t - (start + j * slot); if (local < 0 || local > len) return null;
+    return { i: j % ev.length, local, len, alpha: Math.min(1, local / 0.35, (len - local) / 0.35), mode };
+  }
+  /** No evidence uploaded: every third sentence of the body becomes a KEY POINT graphic for a few seconds. */
+  function keyCardAt(t: number, L: typeof live.current) {
+    if (L.evidence.length) return null;
+    const body = L.segs.filter((s) => s.kind === "body");
+    for (let i = 1; i < body.length; i += 3) {
+      const s0 = body[i], len = Math.min(5, s0.end - s0.start), local = t - s0.start;
+      if (local >= 0 && local <= len) return { text: s0.text, alpha: Math.min(1, local / 0.35, (len - local) / 0.35), n: (i - 1) / 3 + 1 };
+    }
+    return null;
   }
 
   // ---------- preview + recorder ----------
@@ -316,27 +391,30 @@ export default function GlobalStudio() {
   const run = useRef<{ raf: number; t0: number; rec?: MediaRecorder } | null>(null);
   const [playing, setPlaying] = useState<"" | "play" | "rec">("");
   const [video, setVideo] = useState<{ url: string; ext: string; blob: Blob; name: string; converting?: boolean } | null>(null);
-  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat });
-  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat };
+  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat) });
+  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat) };
   const tickerItems = useMemo(() => (heads.data?.items || []).slice(0, 8).map((h: any) => h.title), [heads.data]);
 
   const paint = (t: number, isPlaying: boolean) => {
     const c = canvas.current?.getContext("2d"); if (!c) return;
     const L = live.current;
     const motion = { t, amp: isPlaying ? ampAt(env.current, t) : 0, live: isPlaying };
-    const progress = L.dur ? Math.min(1, t / L.dur) : 0;
+    const hookEnd = L.segs.find((s) => s.kind === "hook")?.end ?? 3;
+    const ca = cutawayAt(t, L), kc = keyCardAt(t, L);
+    // the camera keeps moving; it eases back to a wider shot while a box or card covers the top of the frame
+    let zoom = cameraZoom(t, L.dur, ZOOM_OF[L.framing] ?? 0.5, isPlaying, hookEnd);
+    if (ca?.mode === "box" && t >= hookEnd) zoom = Math.min(zoom, 0.55);
     const stage = (ctx: CanvasRenderingContext2D) => {
       const av = avatarVid.current;
-      if (av && av.readyState >= 2) { drawVideoScene(ctx, av, L.framing); return; }
-      if (L.rig) { if (L.photoScene) drawPhotoScene(ctx, L.rig, L.framing, motion, progress); else (L.seat && L.bgImg ? drawDeskStudio(ctx, L.rig, L.bgImg, L.seat, L.framing, motion, progress) : drawBackdropScene(ctx, L.rig, L.bgImg, L.logo, L.framing, motion, progress)); return; }
+      if (av && av.readyState >= 2) { drawVideoScene(ctx, av, zoom); return; }
+      if (L.rig) { if (L.photoScene) drawPhotoScene(ctx, L.rig, zoom, motion); else (L.seat && L.bgImg ? drawDeskStudio(ctx, L.rig, L.bgImg, L.seat, zoom, motion) : drawBackdropScene(ctx, L.rig, L.bgImg, L.logo, zoom, motion)); return; }
       ctx.fillStyle = "#050b16"; ctx.fillRect(0, 0, W, H);
       if (!L.photoScene && L.bgImg) { const b = L.bgImg, s = Math.max(W / b.width, H / b.height); ctx.drawImage(b, (W - b.width * s) / 2, (H - b.height * s) / 2, b.width * s, b.height * s); return; }
       const ph = L.fallbackPhoto; if (ph) { const s = W / ph.width; ctx.drawImage(ph, 0, 165, W, ph.height * s); }
     };
-    let cutaway = null as any;
-    const ca = cutawayAt(t, L);
-    if (ca) { const e = L.evidence[ca.i], el = evEls.current.get(e.id); if (el) cutaway = { el, alpha: ca.alpha, z: 1 + 0.06 * (ca.local / ca.len), note: e.note, kind: e.kind }; }
-    drawFrame(c, { t, dur: L.dur, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.pack?.ticker?.length ? L.pack.ticker : tickerItems, playing: isPlaying, stage, cutaway });
+    let cutaway: Cutaway | null = null;
+    if (ca) { const e = L.evidence[ca.i], el = evEls.current.get(e.id); if (el) cutaway = { el, alpha: ca.alpha, z: 1 + 0.08 * (ca.local / ca.len), pan: (ca.i % 2 ? -1 : 1) * (ca.local / ca.len - 0.5), note: e.note, kind: e.kind, mode: ca.mode }; }
+    drawFrame(c, { t, dur: L.dur, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.pack?.ticker?.length ? L.pack.ticker : tickerItems, playing: isPlaying, stage, cutaway, keyCard: kc, tags: L.tags });
   };
   /** keeps the evidence clips and the AI video in step with the voice */
   function syncMedia(t: number, isPlaying: boolean) {
@@ -374,6 +452,7 @@ export default function GlobalStudio() {
     return el;
   }
   function stop() {
+    cancelExport.current = true;
     const r = run.current; if (!r) return;
     cancelAnimationFrame(r.raf); audio.current?.pause(); recAudio.current?.pause(); syncMedia(0, false);
     if (r.rec && r.rec.state !== "inactive") r.rec.stop();
@@ -420,6 +499,66 @@ export default function GlobalStudio() {
     setPlaying(record ? "rec" : "play");
   }
   useEffect(() => () => stop(), []);
+
+  // ---------- fast export: frames are drawn and encoded as fast as the phone can (no real-time recording) ----------
+  const [exportPct, setExportPct] = useState<number | null>(null);
+  const cancelExport = useRef(false);
+  async function pickCodec() {
+    const VE = (window as any).VideoEncoder; if (!VE) return null;
+    for (const codec of ["avc1.4d0028", "avc1.42001f", "avc1.640028", "avc1.42002a"]) {
+      const cfg = { codec, width: W, height: H, bitrate: 6_000_000, framerate: 30, avc: { format: "avc" as const } };
+      try { if ((await VE.isConfigSupported(cfg)).supported) return cfg; } catch { /* try next */ }
+    }
+    return null;
+  }
+  /** seek the evidence clips / AI video to the exact frame time */
+  async function seekMedia(t: number) {
+    const L = live.current, ca = cutawayAt(t, L), waits: Promise<void>[] = [];
+    const seek = (v: HTMLVideoElement, to: number) => { if (!v.duration && v.readyState < 1) return; const tt = v.duration ? to % v.duration : to; if (Math.abs(v.currentTime - tt) < 0.02) return; waits.push(new Promise<void>((ok) => { const done = () => ok(); v.addEventListener("seeked", done, { once: true }); setTimeout(done, 1500); v.currentTime = tt; })); };
+    if (ca) { const el = evEls.current.get(L.evidence[ca.i].id); if (el instanceof HTMLVideoElement) { el.pause(); seek(el, Math.max(0, ca.local)); } }
+    const av = avatarVid.current; if (av) { av.pause(); seek(av, t); }
+    await Promise.all(waits);
+  }
+  async function exportFast(): Promise<boolean> {
+    const cfg = await pickCodec(); if (!cfg || !canvas.current) return false;
+    let url = voiceFresh ? p.audioUrl : "";
+    if (!url) { const v = await makeVoice(); if (!v) return true; url = v.url; }
+    if (!env.current) env.current = await voiceEnvelope(media(url));
+    const total = live.current.dur; if (!total) return false;
+    setExportPct(0); setPlaying("rec"); cancelExport.current = false;
+    try {
+      const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: 30 }, fastStart: "in-memory" });
+      let err: any = null;
+      const enc = new (window as any).VideoEncoder({ output: (chunk: any, meta: any) => muxer.addVideoChunk(chunk, meta), error: (e: any) => { err = e; } });
+      enc.configure(cfg);
+      const fps = 30, frames = Math.ceil(total * fps);
+      for (let i = 0; i < frames; i++) {
+        if (cancelExport.current) throw new Error("cancelled");
+        if (err) throw err;
+        const t = i / fps;
+        await seekMedia(t);
+        paint(t, true);
+        const fr = new VideoFrame(canvas.current, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+        enc.encode(fr, { keyFrame: i % 60 === 0 }); fr.close();
+        while (enc.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 4));
+        if (i % 15 === 0) { setExportPct(Math.round((i / frames) * 90)); await new Promise((r) => setTimeout(r, 0)); }
+      }
+      await enc.flush(); enc.close(); muxer.finalize();
+      const silent = new Blob([muxer.target.buffer], { type: "video/mp4" });
+      setExportPct(93);
+      const r = await fetch(`${API_BASE}/api/global/finish?audio=${encodeURIComponent(url)}`, { method: "POST", headers: { "Content-Type": "video/mp4" }, body: silent });
+      const j = await r.json(); if (!r.ok || !j.converted) throw new Error(j.message || "Could not add the voice");
+      const blob = new Blob([await (await fetch(media(j.url))).blob()], { type: "video/mp4" });
+      setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: "mp4", blob, name: "mizan-media-global.mp4" }; });
+      toast({ title: "Video ready ✅", description: "MP4 with sound — share it or download it below." });
+    } catch (e: any) {
+      if (String(e?.message) !== "cancelled") toast({ title: "Fast export failed — recording in real time instead", description: String(e?.message || e).slice(0, 140) });
+      if (String(e?.message) !== "cancelled") { setExportPct(null); setPlaying(""); paint(0, false); await start(true); return true; }
+    } finally { setExportPct(null); setPlaying((x) => (x === "rec" && !run.current ? "" : x)); paint(0, false); }
+    return true;
+  }
+  /** Export: fast encoder where the phone supports it (most Android Chrome), otherwise real-time recording. */
+  async function exportVideo() { if (!(await exportFast())) await start(true); }
 
   /** Recorder output → server MP4 (H.264 + AAC), the format every platform accepts; keeps the phone file if that fails. */
   async function finishVideo(raw: Blob, mt: string) {
@@ -592,10 +731,13 @@ export default function GlobalStudio() {
               <Button variant="secondary" onClick={() => makeVoice()} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-voice">{busy === "voice" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />} {busy === "voice" ? "Creating voice…" : voiceFresh ? "Voice ✓ (redo)" : "Create voice"}</Button>
               {playing ? <Button variant="destructive" onClick={stop} data-testid="button-global-stop"><Square className="h-4 w-4" /> Stop</Button>
                 : <Button variant="outline" onClick={() => start(false)} disabled={!p.pack || !!busy} data-testid="button-global-play"><Play className="h-4 w-4" /> Preview</Button>}
-              <Button onClick={() => start(true)} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Export video</Button>
+              {exportPct !== null
+                ? <Button variant="destructive" onClick={() => { cancelExport.current = true; }} data-testid="button-global-cancel-export"><Loader2 className="h-4 w-4 animate-spin" /> Exporting {exportPct}% · Cancel</Button>
+                : <Button onClick={exportVideo} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Export video</Button>}
             </div>
             {voiceFresh && <p className="text-center text-xs text-muted-foreground">Voice: {a.voice.replace(/^en-US-|Neural$/g, "").replace("Multilingual", " (natural)")} · {fmtSec(p.duration)}</p>}
-            {playing === "rec" && <p className="text-center text-xs text-muted-foreground">Recording in real time ({fmtSec(dur)}) — keep this tab open and the screen on.</p>}
+            {exportPct !== null && <p className="text-center text-xs text-muted-foreground">Fast export — usually much quicker than the video length. Keep this tab open.</p>}
+            {playing === "rec" && exportPct === null && <p className="text-center text-xs text-muted-foreground">Recording in real time ({fmtSec(dur)}) — keep this tab open and the screen on.</p>}
           </div>
 
           {/* 4. Share / post — same final step as the Amharic page */}
