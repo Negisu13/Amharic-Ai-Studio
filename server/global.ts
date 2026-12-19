@@ -65,6 +65,23 @@ async function sayLines(lines: string[], voice: string, pauses: number[]): Promi
   marks.push(+t.toFixed(3));
   return { audio: Buffer.concat(out), marks, voice: v };
 }
+/** Sentence starts → the end of the nearest real silence (the pause before each sentence) within ±1.2 s. */
+async function snapToPauses(file: string, marks: number[]): Promise<number[]> {
+  const log = await new Promise<string>((ok) => {
+    const p = spawn("ffmpeg", ["-hide_banner", "-i", file, "-af", "silencedetect=noise=-38dB:d=0.18", "-f", "null", "-"]);
+    let e = ""; p.stderr.on("data", (d) => (e += d)); p.on("close", () => ok(e)); p.on("error", () => ok(""));
+  });
+  const ends = Array.from(log.matchAll(/silence_end: ([0-9.]+)/g)).map((m) => Number(m[1]));
+  if (!ends.length) return marks;
+  const out = marks.slice(); let last = 0;
+  for (let i = 1; i < marks.length - 1; i++) {
+    let best = -1, bd = 1.2;
+    for (const e of ends) { const d = Math.abs(e - 0.04 - marks[i]); if (d < bd && e > last + 0.3) { bd = d; best = e; } }
+    if (best > 0) out[i] = +(best - 0.04).toFixed(3);
+    last = out[i];
+  }
+  return out;
+}
 function ffmpeg(args: string[], timeoutMs = 10 * 60 * 1000): Promise<boolean> {
   return new Promise((ok) => {
     const p = spawn("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", ...args]);
@@ -160,7 +177,7 @@ Structure rules:
 5. "title": post title, max 70 characters, factual.
 6. "caption": 2–3 short lines for the post: a one-line summary, one line of context, and the question. No hashtags inside the caption.
 7. "hashtags": exactly 3–5 relevant, high-reach news hashtags (always include #MizanMediaGlobal; no banned or misleading tags).
-8. "ticker": 4 other short neutral headlines (max 9 words each) suitable for a scrolling news ticker.
+8. "ticker": 4 short facts taken from THIS story (max 9 words each) for the scrolling ticker — never invent other news.
 Return JSON: {"title":"","hook":"","body":["",""],"cta":"","banner":"","caption":"","hashtags":["#"],"ticker":["",""]}`;
 
 const NON_LATIN = /[\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F]/; // Ethiopic — the English page must never show it
@@ -213,6 +230,8 @@ export function registerGlobal(app: Express, ctx: Ctx) {
       const duration = (await ctx.audioDuration(file)) || (marks ? marks[marks.length - 1] : 0);
       // scale the byte-based marks to the measured length (tiny MP3 header differences)
       if (marks && duration) { const k = duration / (marks[marks.length - 1] || duration); marks = marks.map((m) => +(m * k).toFixed(3)); }
+      // then lock each sentence start to the real pause heard in the audio, so captions and graphics never drift
+      if (marks && marks.length > 2) marks = await snapToPauses(file, marks);
       res.json({ url: `/api/media/${path.basename(file)}`, duration, engine, voice: used, marks });
     } catch (e) { ctx.fail(res, e); }
   });
@@ -255,7 +274,7 @@ Here is the creator's own news script. Turn it into the video package WITHOUT re
 - "hook": their first sentence (shorten it to 6–12 words only if it is longer).
 - "body": the rest of the script split into one sentence per array item, keeping their wording; only fix obvious typos and make numbers/abbreviations easy to read aloud.
 - "cta": their closing question if they wrote one, otherwise ONE neutral question for comments ending with "?".
-- "banner" (max 8 words, Title Case), "title" (max 70 chars), "caption" (2–3 short lines, no hashtags), "hashtags" (3–5, include #MizanMediaGlobal), "ticker" (4 short neutral headlines related to the topic).
+- "banner" (max 8 words, Title Case), "title" (max 70 chars), "caption" (2–3 short lines, no hashtags), "hashtags" (3–5, include #MizanMediaGlobal), "ticker" (4 short facts from THIS script, 4–9 words each, no new claims).
 Script:
 """${text}"""
 Return JSON: {"title":"","hook":"","body":["",""],"cta":"","banner":"","caption":"","hashtags":["#"],"ticker":["",""]}`));

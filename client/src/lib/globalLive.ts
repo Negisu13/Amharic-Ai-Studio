@@ -168,11 +168,11 @@ const W = 720, H = 1280;
 /** Anchor photo with its own studio (newsroom photo or the Mizan set): the whole picture, person animated in place. */
 export function drawPhotoScene(ctx: CanvasRenderingContext2D, r: Rig, zoom: number, m: Motion) {
   const sw = r.meta.W, sh = r.meta.H, cs = Math.max(W / sw, H / sh), ct = Math.min(W / sw, H / sh);
-  const k = lz(ct, Math.sqrt(ct * cs), cs * (sw / sh < 1 ? 1.15 : 1), zoom);
+  const k = sw / sh < 1 ? lz(cs, cs * 1.3, cs * 1.7, zoom) : lz(cs * 0.62, cs * 0.8, cs * 1.02, zoom); // wide photos: anchor waist-up, soft studio above/below
   const iw = sw * k, ih = sh * k;
   const fx = r.meta.cut[0] + r.face[0], fy = r.meta.cut[1] + r.face[1];
   const x = iw > W ? Math.min(0, Math.max(W - iw, W / 2 - fx * k)) : (W - iw) / 2;
-  const y = ih > H ? Math.min(0, Math.max(H - ih, H * 0.34 - fy * k)) : Math.max(0, Math.min(H - ih, 165));
+  const y = ih > H ? Math.min(0, Math.max(H - ih, H * 0.34 - fy * k)) : Math.max(0, Math.min(H - ih, 110));
   if (ih < H || iw < W) {
     ctx.drawImage(r.soft, 0, 0, r.soft.width, r.soft.height, ...coverRect(r.soft.width, r.soft.height));
     ctx.fillStyle = "rgba(4,10,20,0.45)"; ctx.fillRect(0, 0, W, H);
@@ -182,9 +182,7 @@ export function drawPhotoScene(ctx: CanvasRenderingContext2D, r: Rig, zoom: numb
   ctx.drawImage(r.plate, 0, 0, sw, sh);
   drawRig(ctx, r, r.meta.cut[0], r.meta.cut[1], 1, m);
   ctx.restore();
-  if (ih < H) { // thin gold rules frame the studio picture in the full view
-    ctx.fillStyle = "rgba(224,181,58,0.85)"; ctx.fillRect(0, y - 3, W, 3); ctx.fillRect(0, y + ih, W, 3);
-  }
+  if (ih < H && y > 0) { const g = ctx.createLinearGradient(0, y, 0, y + 50); g.addColorStop(0, "rgba(4,10,20,0.6)"); g.addColorStop(1, "rgba(4,10,20,0)"); ctx.fillStyle = g; ctx.fillRect(0, y, W, 50); }
 }
 function coverRect(w: number, h: number): [number, number, number, number] {
   const s = Math.max(W / w, H / h); return [(W - w * s) / 2, (H - h * s) / 2, w * s, h * s];
@@ -221,8 +219,8 @@ export function drawDeskStudio(ctx: CanvasRenderingContext2D, r: Rig, bg: HTMLIm
   // camera
   const cover = Math.max(W / bw, H / bh);
   // the desk top always lands just above the caption area, so captions and the name strip never cover the anchor
-  const DESK_Y = 600;
-  const s = lz(W / bw, cover * 1.5, cover * 2.4, zoom);
+  const DESK_Y = 790;
+  const s = lz(cover * 1.35, cover * 1.9, cover * 2.6, zoom); // always fills the frame (no empty bands)
   const ox = bw * s <= W ? (W - bw * s) / 2 : Math.min(0, Math.max(W - bw * s, W / 2 - fxI * s));
   const oy = bh * s <= H ? Math.max(0, Math.min(H - bh * s, DESK_Y - deskI * s)) : Math.min(0, Math.max(H - bh * s, DESK_Y - deskI * s));
   const iw = bw * s, ih = bh * s;

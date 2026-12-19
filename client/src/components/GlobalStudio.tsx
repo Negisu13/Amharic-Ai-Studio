@@ -44,15 +44,53 @@ export type KeyCard = { text: string; alpha: number; n: number };
 function mediaSize(el: HTMLImageElement | HTMLVideoElement) { return el instanceof HTMLVideoElement ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight]; }
 
 /** Draws one frame of the English broadcast. */
+const TV = `"Oswald", "Arial Narrow", "Inter", sans-serif`; // condensed broadcast type (loaded by the page)
+/** camera texture: soft vignette + a little film grain, so the studio reads as a camera picture, not a graphic */
+let grain: HTMLCanvasElement | null = null, vignette: HTMLCanvasElement | null = null;
+function cameraLook(ctx: CanvasRenderingContext2D, t: number) {
+  if (!vignette) {
+    vignette = document.createElement("canvas"); vignette.width = W; vignette.height = H;
+    const v = vignette.getContext("2d")!, g = v.createRadialGradient(W / 2, H * 0.42, H * 0.25, W / 2, H * 0.45, H * 0.78);
+    g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.42)"); v.fillStyle = g; v.fillRect(0, 0, W, H);
+  }
+  if (!grain) {
+    grain = document.createElement("canvas"); grain.width = grain.height = 256;
+    const gc = grain.getContext("2d")!, im = gc.createImageData(256, 256);
+    let s = 12345; for (let i = 0; i < im.data.length; i += 4) { s = (s * 1103515245 + 12345) & 0x7fffffff; const v = 110 + ((s >> 8) % 36); im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+    gc.putImageData(im, 0, 0);
+  }
+  ctx.drawImage(vignette, 0, 0);
+  ctx.save(); ctx.globalAlpha = 0.045; ctx.globalCompositeOperation = "overlay";
+  const f = Math.floor(t * 24), ox = (f * 73) % 256, oy = (f * 151) % 256;
+  for (let x = -ox; x < W; x += 256) for (let y = -oy; y < H; y += 256) ctx.drawImage(grain, x, y);
+  ctx.restore();
+}
+/** a light sweep that glides across a bar every few seconds (broadcast "shine") */
+function shine(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, t: number, every = 7) {
+  const u = (t % every) / 0.9; if (u > 1) return;
+  const cx = x - 120 + (w + 240) * u;
+  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  const g = ctx.createLinearGradient(cx - 60, 0, cx + 60, 0); g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(0.5, "rgba(255,255,255,0.35)"); g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g; ctx.transform(1, 0, -0.35, 1, 0, 0); ctx.fillRect(cx - 60 + y * 0.35, y, 120, h); ctx.restore();
+}
+/** slanted block (CNN-style tab) */
+function tab(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string, slant = 14) {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w + slant, y); ctx.lineTo(x + w, y + h); ctx.lineTo(x, y + h); ctx.closePath(); ctx.fill();
+}
+// lower-third geometry (bottom package, TV style)
+const PKG = { tickerY: H - 150, nameH: 50, hlH: 76, logoW: 104, x: 20 };
+
+/** Draws one frame of the English broadcast. */
 export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   t: number; dur: number; logo: HTMLImageElement | null; a: GlobalAnchor; pack: GlobalPack | null; segs: GlobalSeg[]; ticker: string[]; playing: boolean;
   stage: (ctx: CanvasRenderingContext2D) => void; cutaway?: Cutaway | null; keyCard?: KeyCard | null; tags?: string[];
 }) {
   const { t, dur, logo, a, pack, segs } = o;
   ctx.fillStyle = "#050b16"; ctx.fillRect(0, 0, W, H);
-  // studio + animated anchor
   o.stage(ctx);
-  // supporting photo / video (evidence, B-roll): full-frame cutaway, or a picture-in-picture box over the anchor's shoulder
+  cameraLook(ctx, t);
+
+  // supporting photo / video: full-frame cutaway, or a box over the anchor's shoulder
   const cw = o.cutaway;
   if (cw && cw.alpha > 0.01) {
     const [mw, mh] = mediaSize(cw.el);
@@ -60,167 +98,182 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
       ctx.save();
       if (cw.mode === "full") {
         ctx.globalAlpha = cw.alpha;
-        ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-        ctx.save(); ctx.filter = "blur(22px) brightness(0.5)"; const sc = Math.max(W / mw, H / mh); ctx.drawImage(cw.el, (W - mw * sc) / 2, (H - mh * sc) / 2, mw * sc, mh * sc); ctx.restore();
-        // Ken Burns: slow push-in with a gentle pan
-        const fit = Math.min(W / mw, (H - 420) / mh) * cw.z, iw = mw * fit, ih = mh * fit;
-        const bx = (W - iw) / 2 + cw.pan * Math.max(0, iw - W) * 0.5, by = Math.max(150, (H - SAFE_BOTTOM - 180 - ih) / 2 + 60);
-        ctx.drawImage(cw.el, bx, by, iw, ih);
-        sourceTag(ctx, cw.note, 30, 160);
+        const sc = Math.max(W / mw, H / mh) * cw.z, iw = mw * sc, ih = mh * sc; // fills the frame, slow push + pan
+        ctx.drawImage(cw.el, (W - iw) / 2 + cw.pan * Math.max(0, iw - W) * 0.5, (H - ih) / 2 - (ih - H) * 0.15, iw, ih);
+        const g2 = ctx.createLinearGradient(0, H * 0.55, 0, H); g2.addColorStop(0, "rgba(0,0,0,0)"); g2.addColorStop(1, "rgba(0,0,0,0.55)"); ctx.fillStyle = g2; ctx.fillRect(0, H * 0.55, W, H * 0.45);
+        sourceTag(ctx, cw.note, 20, 168);
       } else {
-        // box slides in from the right
-        const bw = 250, bh = Math.max(170, Math.min(330, (bw * mh) / mw)), x0 = W - 20 - bw + (1 - ease(cw.alpha)) * 300, y0 = 178;
+        const bw = 260, bh = Math.max(170, Math.min(330, (bw * mh) / mw)), x0 = W - 20 - bw + (1 - ease(cw.alpha)) * 300, y0 = 176;
         ctx.globalAlpha = Math.min(1, cw.alpha * 1.4);
-        ctx.fillStyle = "rgba(0,0,0,0.45)"; rr(ctx, x0 + 6, y0 + 8, bw, bh, 10); ctx.fill(); // shadow
-        ctx.save(); rr(ctx, x0, y0, bw, bh, 10); ctx.clip();
+        ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(x0 + 6, y0 + 8, bw, bh);
+        ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, bw, bh); ctx.clip();
         const sc = Math.max(bw / mw, bh / mh) * cw.z, iw = mw * sc, ih = mh * sc;
         ctx.drawImage(cw.el, x0 + (bw - iw) / 2 + cw.pan * (iw - bw) * 0.5, y0 + (bh - ih) / 2, iw, ih);
         ctx.restore();
-        ctx.strokeStyle = GOLD; ctx.lineWidth = 3; rr(ctx, x0, y0, bw, bh, 10); ctx.stroke();
-        ctx.font = `900 16px ${FONT}`; ctx.fillStyle = RED; const lt = cw.kind === "video" ? "VIDEO" : "PHOTO", ltw = ctx.measureText(lt).width + 18;
-        rr(ctx, x0 + 10, y0 + 10, ltw, 26, 5); ctx.fill(); ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(lt, x0 + 19, y0 + 24);
-        sourceTag(ctx, cw.note, x0, y0 + bh + 8, bw);
+        ctx.fillStyle = GOLD; ctx.fillRect(x0, y0 + bh - 4, bw, 4);
+        ctx.font = `600 17px ${TV}`; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+        const lt = cw.kind === "video" ? "VIDEO" : "PHOTO"; const ltw = ctx.measureText(lt).width + 18;
+        tab(ctx, x0, y0, ltw, 26, RED, 8); ctx.fillStyle = "#fff"; ctx.fillText(lt, x0 + 9, y0 + 14);
+        sourceTag(ctx, cw.note, x0, y0 + bh + 6, bw);
       }
       ctx.restore();
     }
   }
-  // legibility gradients
-  let g = ctx.createLinearGradient(0, 0, 0, 220); g.addColorStop(0, "rgba(0,0,0,0.65)"); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 220);
-  g = ctx.createLinearGradient(0, H * 0.5, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.75)"); ctx.fillStyle = g; ctx.fillRect(0, H * 0.5, W, H * 0.5);
+  // top + bottom shading for the graphics
+  let g = ctx.createLinearGradient(0, 0, 0, 200); g.addColorStop(0, "rgba(0,0,0,0.55)"); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 200);
+  g = ctx.createLinearGradient(0, H * 0.62, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.6)"); ctx.fillStyle = g; ctx.fillRect(0, H * 0.62, W, H * 0.38);
 
-  // top bug: logo + brand, LIVE + New York time
-  const top = 54;
-  if (logo) ctx.drawImage(logo, 30, top - 6, 78, 78);
+  // ---- top bug: network logo (left), LIVE + city clock (right)
   ctx.textBaseline = "middle"; ctx.textAlign = "left";
-  ctx.fillStyle = "#fff"; ctx.font = `800 30px ${FONT}`; ctx.fillText("MIZAN MEDIA", 120, top + 16);
-  ctx.fillStyle = GOLD; ctx.font = `700 20px ${FONT}`; ctx.fillText("GLOBAL", 120, top + 46);
+  if (logo) { ctx.save(); ctx.globalAlpha = 0.95; ctx.drawImage(logo, 22, 40, 74, 74); ctx.restore(); }
+  ctx.fillStyle = "#fff"; ctx.font = `600 30px ${TV}`; ctx.fillText("MIZAN MEDIA", 106, 66);
+  ctx.fillStyle = GOLD; ctx.font = `500 19px ${TV}`; ctx.fillText("GLOBAL", 106, 95);
   const time = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" }).format(new Date());
-  ctx.font = `800 22px ${FONT}`; const lw = ctx.measureText("LIVE").width + 34;
-  const rx = W - SAFE_RIGHT + 60 - lw; // keep clear of the right-side app buttons
-  ctx.fillStyle = RED; rr(ctx, rx, top, lw, 36, 6); ctx.fill();
-  ctx.fillStyle = `rgba(255,255,255,${o.playing ? 0.45 + 0.55 * Math.abs(Math.sin(t * 3)) : 1})`; ctx.beginPath(); ctx.arc(rx + 14, top + 18, 5, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#fff";
-  ctx.fillText("LIVE", rx + 24, top + 19);
-  ctx.font = `600 18px ${FONT}`; ctx.textAlign = "right"; ctx.fillStyle = "rgba(255,255,255,0.9)"; ctx.fillText(`NEW YORK ${time}`, rx + lw, top + 56); ctx.textAlign = "left";
+  const rx = W - SAFE_RIGHT + 82;
+  ctx.font = `600 22px ${TV}`; const lw = ctx.measureText("LIVE").width + 36;
+  ctx.fillStyle = RED; ctx.fillRect(rx - lw, 44, lw, 34);
+  ctx.fillStyle = `rgba(255,255,255,${o.playing ? 0.45 + 0.55 * Math.abs(Math.sin(t * 3)) : 1})`; ctx.beginPath(); ctx.arc(rx - lw + 14, 61, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.fillText("LIVE", rx - lw + 25, 62);
+  ctx.font = `500 18px ${TV}`; const ct = `NEW YORK  ${time}`, ctw = ctx.measureText(ct).width + 20;
+  ctx.fillStyle = "rgba(11,31,58,0.88)"; ctx.fillRect(rx - ctw, 80, ctw, 28); ctx.fillStyle = "#fff"; ctx.textAlign = "right"; ctx.fillText(ct, rx - 10, 95); ctx.textAlign = "left";
 
-  if (!pack) { ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.font = `600 28px ${FONT}`; ctx.textAlign = "center"; ctx.fillText("Pick a headline to start", W / 2, H * 0.67); ctx.textAlign = "left"; nameStrip(ctx, a, logo, H - SAFE_BOTTOM - 58, W - 60 - SAFE_RIGHT + 40); return; }
+  const { tickerY, nameH, hlH, logoW, x: px } = PKG;
+  const pw = W - px * 2, nameY = tickerY - 6 - nameH, hlY = nameY - hlH;
+  if (!pack) { nameBar(ctx, a, logo, nameY, t, false); tickerBar(ctx, o.ticker, t, tickerY); return; }
 
   const hookEnd = Math.max(3, segs.find((s) => s.kind === "hook")?.end ?? 3);
   const endCard = dur > 6 && t > dur - 2.4;
   const seg = segs.find((s) => t >= s.start && t < s.end) || (t === 0 ? segs[0] : null);
-  const maxW = W - 60 - SAFE_RIGHT + 40;
-
-  const nameY = H - SAFE_BOTTOM - 58; // the anchor name strip sits here for the whole video
-  if (t < hookEnd) {
-    // 0–3 s: BREAKING NEWS banner carries the hook headline (above the name strip)
-    const pop = o.playing ? 1 + 0.045 * (1 - ease(t / 0.3)) : 1;
-    ctx.save(); ctx.translate(30, nameY); ctx.scale(pop, pop); ctx.translate(-30, -nameY);
-    ctx.font = `800 44px ${FONT}`;
-    const lines = wrap(ctx, (pack.banner || pack.title).toUpperCase(), maxW - 40).slice(0, 3);
-    const ph = lines.length * 54 + 30, y0 = nameY - ph - 56;
-    ctx.font = `900 34px ${FONT}`; const bw = ctx.measureText("BREAKING NEWS").width + 40;
-    ctx.fillStyle = o.playing && Math.floor(t * 2.5) % 2 ? "#E3243F" : RED; ctx.fillRect(30, y0, bw, 56); ctx.fillStyle = "#fff"; ctx.fillText("BREAKING NEWS", 50, y0 + 29);
-    ctx.font = `800 44px ${FONT}`;
-    ctx.fillStyle = "#fff"; ctx.fillRect(30, y0 + 56, maxW, ph); ctx.fillStyle = RED; ctx.fillRect(30, y0 + 56, 8, ph);
-    ctx.fillStyle = NAVY; lines.forEach((l, i) => ctx.fillText(l, 56, y0 + 56 + 42 + i * 54));
-    ctx.restore();
-  } else if (!endCard) {
-    // headline bar above the name strip: the tag and headline change every 10 s and slide in, like a news channel
-    const tags = o.tags?.length ? o.tags : ["BREAKING NEWS", "DEVELOPING STORY", "WHAT WE KNOW"];
-    const PER = 10, u = t - hookEnd, n = Math.max(0, Math.floor(u / PER)), lt = u - n * PER;
-    const tag = tags[n % tags.length], text = n % 2 && pack.title && pack.title !== pack.banner ? pack.title : pack.banner || pack.title;
-    const k = o.playing ? ease(lt / 0.4) : 1;
-    const y0 = nameY - 92;
-    ctx.save(); ctx.beginPath(); ctx.rect(30, y0 - 4, maxW, 96); ctx.clip();
-    ctx.font = `900 22px ${FONT}`; const bw = ctx.measureText(tag).width + 28;
-    ctx.fillStyle = RED; ctx.fillRect(30 - (1 - k) * (bw + 40), y0, bw, 36); ctx.fillStyle = "#fff"; ctx.fillText(tag, 44 - (1 - k) * (bw + 40), y0 + 19);
-    ctx.font = `800 30px ${FONT}`;
-    let hl = text;
-    while (hl.length > 4 && ctx.measureText(hl).width > maxW - 32) hl = hl.replace(/\s*\S+…?$/, "…");
-    ctx.fillStyle = "#fff"; ctx.fillRect(30, y0 + 36, maxW, 56);
-    ctx.fillStyle = NAVY; ctx.fillText(hl, 46 + (1 - k) * maxW, y0 + 36 + 29);
-    ctx.restore();
-  }
-
-  // KEY POINT card (when no evidence is uploaded): a broadcast graphic sliding in over the studio
   const kc = o.keyCard;
+
+  // ---- KEY POINT card (no evidence): broadcast graphic over the studio
   if (kc && kc.alpha > 0.01 && !endCard) {
-    const k = ease(kc.alpha), x0 = 30 + (1 - k) * W, cwid = maxW;
+    const k = ease(kc.alpha), x0 = px + (1 - k) * W;
     ctx.save(); ctx.globalAlpha = Math.min(1, kc.alpha * 1.5);
-    ctx.font = `800 38px ${FONT}`;
-    const lines = wrap(ctx, kc.text, cwid - 50).slice(0, 6), ch = 70 + lines.length * 48 + 24, y0 = 180;
-    ctx.fillStyle = "rgba(11,31,58,0.93)"; rr(ctx, x0, y0, cwid, ch, 12); ctx.fill();
-    ctx.fillStyle = GOLD; ctx.fillRect(x0, y0 + ch - 5, cwid, 5);
-    ctx.font = `900 20px ${FONT}`; const lbl = `KEY POINT ${kc.n}`, lw2 = ctx.measureText(lbl).width + 24;
-    ctx.fillStyle = RED; rr(ctx, x0 + 20, y0 + 20, lw2, 32, 6); ctx.fill(); ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(lbl, x0 + 32, y0 + 37);
-    ctx.font = `800 38px ${FONT}`; ctx.fillStyle = "#fff"; lines.forEach((l, i) => ctx.fillText(l, x0 + 26, y0 + 92 + i * 48));
+    ctx.font = `500 40px ${TV}`;
+    const lines = wrap(ctx, kc.text.toUpperCase(), pw - 50).slice(0, 5), ch = 74 + lines.length * 50 + 22, y0 = hlY - 60 - ch; // sits where the captions are, so the anchor stays visible
+    ctx.fillStyle = "rgba(11,31,58,0.94)"; ctx.fillRect(x0, y0, pw, ch);
+    ctx.fillStyle = RED; ctx.fillRect(x0, y0, 8, ch); ctx.fillStyle = GOLD; ctx.fillRect(x0, y0 + ch - 4, pw, 4);
+    ctx.font = `600 22px ${TV}`; const lbl = `KEY POINT ${kc.n}`; const lw2 = ctx.measureText(lbl).width + 26;
+    tab(ctx, x0 + 22, y0 + 18, lw2, 34, RED); ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(lbl, x0 + 35, y0 + 36);
+    ctx.font = `500 40px ${TV}`; ctx.fillStyle = "#fff"; lines.forEach((l, i) => ctx.fillText(l, x0 + 28, y0 + 98 + i * 50));
     ctx.restore();
   }
 
-  // live captions above the lower-third: the word being read lights up (hidden while a KEY POINT card shows)
+  // ---- headline package (lower third)
+  if (!endCard) {
+    const hook = t < hookEnd;
+    const tags = o.tags?.length ? o.tags : ["BREAKING NEWS", "DEVELOPING STORY", "WHAT WE KNOW"];
+    const PER = 10, u = t - hookEnd, n = hook ? 0 : Math.max(0, Math.floor(u / PER)), lt = hook ? t : u - n * PER;
+    const tag = hook ? "BREAKING NEWS" : tags[n % tags.length];
+    let text = (hook ? pack.banner || pack.title : n % 2 && pack.title && pack.title !== pack.banner ? pack.title : pack.banner || pack.title).toUpperCase();
+    const k = o.playing && !hook ? ease(lt / 0.4) : 1;
+    // hook: a taller headline (up to 2 lines, bigger type); body: one line
+    ctx.font = `600 ${hook ? 48 : 40}px ${TV}`;
+    const tx = px + logoW + 18, tw = pw - logoW - 28;
+    let lines = hook ? wrap(ctx, text, tw).slice(0, 2) : [text];
+    if (!hook) { while (lines[0].length > 4 && ctx.measureText(lines[0]).width > tw) lines[0] = lines[0].replace(/\s*\S+…?$/, "…"); }
+    const hh = hook ? 32 + lines.length * 54 : hlH, y0 = nameY - hh;
+    const pop = o.playing && hook ? 1 + 0.04 * (1 - ease(t / 0.3)) : 1;
+    ctx.save(); ctx.translate(px, nameY); ctx.scale(pop, pop); ctx.translate(-px, -nameY);
+    // white headline bar
+    ctx.fillStyle = "#fff"; ctx.fillRect(px, y0, pw, hh);
+    ctx.save(); ctx.beginPath(); ctx.rect(tx - 6, y0, tw + 12, hh); ctx.clip();
+    ctx.fillStyle = "#0a0f1a"; ctx.textBaseline = "middle";
+    lines.forEach((l, i) => ctx.fillText(l, tx + (1 - k) * tw, y0 + hh / 2 + (i - (lines.length - 1) / 2) * 54 + 2));
+    ctx.restore();
+    // red tag on top of the bar (flashing during the hook)
+    ctx.font = `600 ${hook ? 30 : 24}px ${TV}`;
+    const tgw = ctx.measureText(tag).width + 30, tgh = hook ? 46 : 38;
+    tab(ctx, px - (1 - k) * (tgw + 40), y0 - tgh, tgw, tgh, hook && o.playing && Math.floor(t * 2.5) % 2 ? "#E3243F" : RED, 16);
+    ctx.fillStyle = "#fff"; ctx.fillText(tag, px + 14 - (1 - k) * (tgw + 40), y0 - tgh / 2 + 1);
+    shine(ctx, px, y0, pw, hh, t + 2);
+    ctx.restore();
+  }
+  nameBar(ctx, a, logo, nameY, t, !!o.playing);
+  // logo box spanning headline + name (CNN-style corner box)
+  if (!endCard && logo) {
+    const hook = t < hookEnd; ctx.font = `600 48px ${TV}`;
+    const hh = hook ? 32 + Math.min(2, wrap(ctx, (pack.banner || pack.title).toUpperCase(), pw - logoW - 28).length) * 54 : hlH;
+    const y0 = nameY - hh;
+    ctx.fillStyle = NAVY; ctx.fillRect(px, y0, logoW, hh + nameH);
+    const ls = Math.min(logoW - 14, hh + nameH - 14); ctx.drawImage(logo, px + (logoW - ls) / 2, y0 + (hh + nameH - ls) / 2, ls, ls);
+  }
+
+  // ---- live captions above the package: 2 lines, the word being read lights up
   if (seg && !endCard && t >= hookEnd - 0.05 && !(kc && kc.alpha > 0.5)) {
-    ctx.font = `800 36px ${FONT}`;
+    ctx.font = `800 34px ${FONT}`;
     const words = seg.text.split(/\s+/).filter(Boolean);
-    const speak = Math.max(0.3, (seg.end - seg.start) - 0.35); // the pause after a sentence is silent
+    const speak = Math.max(0.3, (seg.end - seg.start) - 0.35);
     const f = Math.max(0, Math.min(0.999, (t - seg.start) / speak));
-    const total = words.reduce((n, w) => n + w.length + 1, 0); let acc = 0, cur = words.length - 1;
+    const total = words.reduce((n2, w) => n2 + w.length + 1, 0); let acc = 0, cur = words.length - 1;
     for (let i = 0; i < words.length; i++) { acc += words[i].length + 1; if (acc / total > f) { cur = i; break; } }
-    // lines of word indexes, then 3-line pages
-    const sp = ctx.measureText(" ").width, lines: number[][] = [[]]; let lw3 = 0;
-    words.forEach((w, i) => { const ww = ctx.measureText(w).width; if (lines[lines.length - 1].length && lw3 + sp + ww > maxW - 40) { lines.push([]); lw3 = 0; } lines[lines.length - 1].push(i); lw3 += (lw3 ? sp : 0) + ww; });
-    const li = Math.max(0, lines.findIndex((l) => l.includes(cur))), pg = Math.floor(li / 3), show = lines.slice(pg * 3, pg * 3 + 3);
-    const lh = 46, y1 = H - SAFE_BOTTOM - 180 - show.length * lh;
-    ctx.fillStyle = "rgba(0,0,0,0.58)"; rr(ctx, 30, y1 - 14, maxW, show.length * lh + 22, 12); ctx.fill();
-    show.forEach((l, r) => {
-      let x = 50;
-      l.forEach((wi) => {
-        const w = words[wi], ww = ctx.measureText(w).width;
-        if (wi === cur && o.playing) { ctx.fillStyle = "rgba(224,181,58,0.25)"; rr(ctx, x - 5, y1 + 18 + r * lh - 22, ww + 10, 42, 6); ctx.fill(); }
-        ctx.fillStyle = !o.playing || wi < cur ? "#fff" : wi === cur ? GOLD : "rgba(255,255,255,0.72)";
-        ctx.fillText(w, x, y1 + 18 + r * lh); x += ww + sp;
+    const maxW = W - 60, sp = ctx.measureText(" ").width, rows: number[][] = [[]]; let rw = 0;
+    words.forEach((w, i) => { const ww = ctx.measureText(w).width; if (rows[rows.length - 1].length && rw + sp + ww > maxW) { rows.push([]); rw = 0; } rows[rows.length - 1].push(i); rw += (rw ? sp : 0) + ww; });
+    const ri = Math.max(0, rows.findIndex((r) => r.includes(cur))), pg = Math.floor(ri / 2), show = rows.slice(pg * 2, pg * 2 + 2);
+    const lh = 44, yb = hlY - 58, y1 = yb - show.length * lh;
+    ctx.lineJoin = "round"; ctx.textBaseline = "middle";
+    show.forEach((r, ri2) => {
+      const rowW = r.reduce((n2, wi) => n2 + ctx.measureText(words[wi]).width, 0) + sp * (r.length - 1);
+      let x = (W - rowW) / 2;
+      r.forEach((wi) => {
+        const w = words[wi], ww = ctx.measureText(w).width, y = y1 + ri2 * lh + lh / 2;
+        ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 7; ctx.strokeText(w, x, y);
+        ctx.fillStyle = !o.playing || wi < cur ? "#fff" : wi === cur ? GOLD : "rgba(255,255,255,0.78)"; ctx.fillText(w, x, y);
+        x += ww + sp;
       });
     });
   }
 
-  // ticker
-  const ty = H - SAFE_BOTTOM + 4, items = o.ticker.length ? o.ticker : pack.ticker;
-  ctx.fillStyle = "rgba(11,31,58,0.95)"; ctx.fillRect(0, ty, W, 44);
-  ctx.save(); ctx.beginPath(); ctx.rect(130, ty, W - 130, 44); ctx.clip();
-  ctx.font = `600 22px ${FONT}`; ctx.fillStyle = "#fff";
-  const str = items.join("   •   ") + "   •   ";
-  const sw = ctx.measureText(str).width || 1, off = (t * 90) % sw;
-  for (let x = 140 - off; x < W; x += sw) ctx.fillText(str, x, ty + 23);
-  ctx.restore();
-  ctx.fillStyle = GOLD; ctx.fillRect(0, ty, 130, 44); ctx.fillStyle = NAVY; ctx.font = `900 20px ${FONT}`; ctx.fillText("LATEST", 22, ty + 23);
+  tickerBar(ctx, o.ticker.length ? o.ticker : pack.ticker, t, tickerY);
 
   if (endCard) {
     const k = ease((t - (dur - 2.4)) / 0.4);
-    ctx.fillStyle = `rgba(5,11,22,${0.78 * k})`; ctx.fillRect(0, 0, W, H);
-    ctx.globalAlpha = k; ctx.textAlign = "center";
-    if (logo) ctx.drawImage(logo, W / 2 - 90, H * 0.3, 180, 180);
-    ctx.fillStyle = "#fff"; ctx.font = `900 50px ${FONT}`; ctx.fillText("MIZAN MEDIA GLOBAL", W / 2, H * 0.3 + 240);
-    ctx.fillStyle = GOLD; ctx.font = `700 26px ${FONT}`; ctx.fillText("Balanced news for a connected world", W / 2, H * 0.3 + 290);
-    ctx.fillStyle = "#fff"; ctx.font = `600 28px ${FONT}`; ctx.fillText("Follow for daily world news", W / 2, H * 0.3 + 350);
+    ctx.fillStyle = `rgba(5,11,22,${0.8 * k})`; ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = k; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    if (logo) ctx.drawImage(logo, W / 2 - 95, H * 0.27, 190, 190);
+    ctx.fillStyle = "#fff"; ctx.font = `600 58px ${TV}`; ctx.fillText("MIZAN MEDIA GLOBAL", W / 2, H * 0.27 + 250);
+    ctx.fillStyle = GOLD; ctx.font = `400 28px ${TV}`; ctx.fillText("BALANCED NEWS FOR A CONNECTED WORLD", W / 2, H * 0.27 + 300);
+    ctx.fillStyle = "#fff"; ctx.font = `500 30px ${TV}`; ctx.fillText("FOLLOW FOR DAILY WORLD NEWS", W / 2, H * 0.27 + 360);
     ctx.textAlign = "left"; ctx.globalAlpha = 1;
   }
-  nameStrip(ctx, a, logo, nameY, maxW);
+}
+
+/** anchor name strip under the headline (navy, gold accent) */
+function nameBar(ctx: CanvasRenderingContext2D, a: GlobalAnchor, logo: HTMLImageElement | null, y: number, t: number, playing: boolean) {
+  const { nameH, logoW, x } = PKG, w = W - x * 2;
+  ctx.fillStyle = "rgba(11,31,58,0.96)"; ctx.fillRect(x, y, w, nameH);
+  ctx.fillStyle = GOLD; ctx.fillRect(x, y + nameH - 3, w, 3);
+  ctx.textBaseline = "middle"; ctx.textAlign = "left";
+  const tx = x + (logo ? logoW + 18 : 16);
+  ctx.font = `600 28px ${TV}`; ctx.fillStyle = "#fff"; const nm = a.name.toUpperCase(); ctx.fillText(nm, tx, y + nameH / 2);
+  const nw = ctx.measureText(nm).width;
+  ctx.fillStyle = GOLD; ctx.fillRect(tx + nw + 12, y + 14, 2, nameH - 28);
+  ctx.font = `400 21px ${TV}`; ctx.fillStyle = "rgba(255,255,255,0.88)";
+  let ttl = anchorTitleLine(a).toUpperCase(); while (ttl.length > 6 && ctx.measureText(ttl).width > w - (tx - x) - nw - 40) ttl = ttl.slice(0, -2) + "…";
+  ctx.fillText(ttl, tx + nw + 26, y + nameH / 2 + 1);
+  if (playing) shine(ctx, x, y, w, nameH, t + 5.5, 9);
+}
+/** scrolling news ticker (white bar, red LATEST tab) */
+function tickerBar(ctx: CanvasRenderingContext2D, items: string[], t: number, y: number) {
+  const h = 44;
+  ctx.fillStyle = "#f2f2f2"; ctx.fillRect(0, y, W, h);
+  ctx.save(); ctx.beginPath(); ctx.rect(120, y, W - 120, h); ctx.clip();
+  ctx.font = `500 24px ${TV}`; ctx.fillStyle = "#0a0f1a"; ctx.textBaseline = "middle";
+  const str = (items.length ? items : ["Mizan Media Global"]).map((s) => s.toUpperCase()).join("   ■   ") + "   ■   ";
+  const sw = ctx.measureText(str).width || 1, off = (t * 85) % sw;
+  for (let x = 132 - off; x < W; x += sw) ctx.fillText(str, x, y + h / 2 + 1);
+  ctx.restore();
+  tab(ctx, 0, y, 104, h, RED, 14); ctx.fillStyle = "#fff"; ctx.font = `600 22px ${TV}`; ctx.fillText("LATEST", 16, y + h / 2 + 1);
+  ctx.fillStyle = NAVY; ctx.fillRect(0, y + h, W, 4);
 }
 
 function sourceTag(ctx: CanvasRenderingContext2D, note: string, x: number, y: number, maxw = 420) {
-  ctx.font = `800 18px ${FONT}`; let lbl = (note ? `SOURCE: ${note}` : "FOOTAGE").toUpperCase();
+  ctx.font = `500 19px ${TV}`; let lbl = (note ? `SOURCE: ${note}` : "FOOTAGE").toUpperCase();
   while (lbl.length > 6 && ctx.measureText(lbl).width > maxw - 24) lbl = lbl.slice(0, -2) + "…";
   const w = ctx.measureText(lbl).width + 24;
-  ctx.fillStyle = "rgba(11,31,58,0.92)"; rr(ctx, x, y, w, 32, 6); ctx.fill();
+  ctx.fillStyle = "rgba(11,31,58,0.92)"; ctx.fillRect(x, y, w, 32);
   ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(lbl, x + 12, y + 17);
-}
-
-/** Lower-third name tag: "LIYA HAILE — News Anchor, Mizan Media Global" with the scales logo. */
-function nameStrip(ctx: CanvasRenderingContext2D, a: GlobalAnchor, logo: HTMLImageElement | null, y: number, w: number) {
-  ctx.textBaseline = "middle"; ctx.textAlign = "left";
-  ctx.fillStyle = NAVY; ctx.fillRect(30, y, w, 58);
-  ctx.fillStyle = GOLD; ctx.fillRect(30, y + 55, w, 3);
-  if (logo) ctx.drawImage(logo, 38, y + 4, 50, 50);
-  ctx.fillStyle = "#fff"; ctx.font = `800 26px ${FONT}`; ctx.fillText(a.name.toUpperCase(), 98, y + 20);
-  ctx.fillStyle = GOLD; ctx.font = `600 18px ${FONT}`; ctx.fillText(anchorTitleLine(a), 98, y + 43);
 }
 
 /** headline-bar tags by category (they rotate every 10 s) */
@@ -233,6 +286,14 @@ export default function GlobalStudio() {
   const [p, setP] = useState<GlobalProject>(() => { const g = loadGlobal(); return /[\u1200-\u139F]/.test(g.topic) ? { ...g, topic: "" } : g; });
   const up = (patch: Partial<GlobalProject>) => setP((x) => ({ ...x, ...patch }));
   useEffect(() => saveGlobal(p), [p]);
+  // broadcast typeface for the video graphics
+  const [fontOk, setFontOk] = useState(false);
+  useEffect(() => {
+    try {
+      const f = new FontFace("Oswald", `url(${API_BASE}/api/assets/global/fonts/Oswald.ttf)`, { weight: "200 700" });
+      f.load().then((ff) => { (document as any).fonts.add(ff); setFontOk(true); }).catch(() => setFontOk(true));
+    } catch { setFontOk(true); }
+  }, []);
   const a = GLOBAL_ANCHORS.find((x) => x.id === p.anchorId) || GLOBAL_ANCHORS[0];
   const [busy, setBusy] = useState("");
   const cat = GLOBAL_CATEGORIES.some((c) => c.id === p.category) ? p.category : "breaking";
@@ -362,7 +423,7 @@ export default function GlobalStudio() {
    *  items keep coming back through the report, alternating full-screen cutaways and over-the-shoulder boxes. */
   function cutawayAt(t: number, L: typeof live.current) {
     const ev = L.evidence; if (!ev.length || !L.segs.length) return null;
-    const hookEnd = L.segs.find((s) => s.kind === "hook")?.end ?? 3;
+    const hookEnd = Math.max(3, L.segs.find((s) => s.kind === "hook")?.end ?? 3);
     if (t < hookEnd) return { i: 0, local: t, len: hookEnd + 6, alpha: 1, mode: "box" as const };
     const start = hookEnd + 0.6, end = L.segs.find((s) => s.kind === "cta")?.start ?? L.dur - 3;
     const span = end - start; if (span < 3) return null;
@@ -378,7 +439,7 @@ export default function GlobalStudio() {
     if (L.evidence.length) return null;
     const body = L.segs.filter((s) => s.kind === "body");
     for (let i = 1; i < body.length; i += 3) {
-      const s0 = body[i], len = Math.min(5, s0.end - s0.start), local = t - s0.start;
+      const s0 = body[i], st = Math.max(s0.start, 3.2), len = Math.min(5, s0.end - st), local = t - st;
       if (local >= 0 && local <= len) return { text: s0.text, alpha: Math.min(1, local / 0.35, (len - local) / 0.35), n: (i - 1) / 3 + 1 };
     }
     return null;
@@ -391,15 +452,21 @@ export default function GlobalStudio() {
   const run = useRef<{ raf: number; t0: number; rec?: MediaRecorder } | null>(null);
   const [playing, setPlaying] = useState<"" | "play" | "rec">("");
   const [video, setVideo] = useState<{ url: string; ext: string; blob: Blob; name: string; converting?: boolean } | null>(null);
-  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat) });
-  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat) };
+  const storyTicker = useMemo(() => {
+    // the ticker follows the story being read (its own facts), then real headlines from the feed — never invented news
+    const facts = (p.pack?.body || []).map((b) => b.trim()).filter(Boolean).map((b) => (b.split(/\s+/).length > 14 ? b.split(/\s+/).slice(0, 14).join(" ") + "…" : b));
+    const real = (heads.data?.items || []).filter((h: any) => h.title && h.title !== p.source?.title).slice(0, 4).map((h: any) => `${h.source}: ${h.title}`);
+    return [p.pack?.banner || "", ...facts, ...real].filter(Boolean);
+  }, [p.pack, heads.data, p.source]);
+  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: [] as string[] });
+  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: storyTicker };
   const tickerItems = useMemo(() => (heads.data?.items || []).slice(0, 8).map((h: any) => h.title), [heads.data]);
 
   const paint = (t: number, isPlaying: boolean) => {
     const c = canvas.current?.getContext("2d"); if (!c) return;
     const L = live.current;
     const motion = { t, amp: isPlaying ? ampAt(env.current, t) : 0, live: isPlaying };
-    const hookEnd = L.segs.find((s) => s.kind === "hook")?.end ?? 3;
+    const hookEnd = Math.max(3, L.segs.find((s) => s.kind === "hook")?.end ?? 3);
     const ca = cutawayAt(t, L), kc = keyCardAt(t, L);
     // the camera keeps moving; it eases back to a wider shot while a box or card covers the top of the frame
     let zoom = cameraZoom(t, L.dur, ZOOM_OF[L.framing] ?? 0.5, isPlaying, hookEnd);
@@ -414,7 +481,7 @@ export default function GlobalStudio() {
     };
     let cutaway: Cutaway | null = null;
     if (ca) { const e = L.evidence[ca.i], el = evEls.current.get(e.id); if (el) cutaway = { el, alpha: ca.alpha, z: 1 + 0.08 * (ca.local / ca.len), pan: (ca.i % 2 ? -1 : 1) * (ca.local / ca.len - 0.5), note: e.note, kind: e.kind, mode: ca.mode }; }
-    drawFrame(c, { t, dur: L.dur, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.pack?.ticker?.length ? L.pack.ticker : tickerItems, playing: isPlaying, stage, cutaway, keyCard: kc, tags: L.tags });
+    drawFrame(c, { t, dur: L.dur, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.ticker, playing: isPlaying, stage, cutaway, keyCard: kc, tags: L.tags });
   };
   /** keeps the evidence clips and the AI video in step with the voice */
   function syncMedia(t: number, isPlaying: boolean) {
@@ -430,7 +497,7 @@ export default function GlobalStudio() {
       else if (!av.paused) av.pause();
     }
   }
-  useEffect(() => { if (!playing) paint(0, false); }, [rig, bgImg, logo, a, p.pack, segs, playing, tickerItems, framing, photoScene, fallbackPhoto, p.evidence, avatarOn]);
+  useEffect(() => { if (!playing) paint(0, false); }, [fontOk, rig, bgImg, logo, a, p.pack, segs, playing, tickerItems, framing, photoScene, fallbackPhoto, p.evidence, avatarOn]);
 
   /** Preview plays through a plain <audio>; export uses its own element routed into the recorder (so a suspended
    *  AudioContext can never silence the preview). */
