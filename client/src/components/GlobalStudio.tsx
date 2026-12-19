@@ -13,7 +13,7 @@ import {
   GLOBAL_ANCHORS, GLOBAL_BRAND, GLOBAL_LENGTHS, GLOBAL_BACKDROPS, GLOBAL_CATEGORIES, lengthLabel, fmtSec, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
   type GlobalAnchor, type GlobalPack, type GlobalProject, type GlobalSeg, type GlobalEvidence,
 } from "@/lib/global";
-import { loadRig, voiceEnvelope, ampAt, drawPhotoScene, drawBackdropScene, drawVideoScene, FRAMINGS, type Rig, type Framing } from "@/lib/globalLive";
+import { loadRig, voiceEnvelope, ampAt, drawPhotoScene, drawBackdropScene, drawDeskStudio, drawVideoScene, FRAMINGS, type Rig, type Framing } from "@/lib/globalLive";
 
 const W = 720, H = 1280;
 const FONT = `"Inter", "Noto Sans", "Helvetica Neue", Arial, sans-serif`;
@@ -228,7 +228,12 @@ export default function GlobalStudio() {
   const photoScene = bd.id === "newsroom" || bd.id === "mizan";
   const rigKey = useSet ? a.set!.key : a.id;
   const [rig, setRig] = useState<Rig | null>(null);
-  useEffect(() => { let on = true; setRig(null); loadRig(rigKey).then((r) => on && setRig(r)); return () => { on = false; }; }, [rigKey]);
+  useEffect(() => {
+    let on = true, tries = 0; setRig(null);
+    const go = () => loadRig(rigKey).then((r) => { if (!on) return; if (r) setRig(r); else if (++tries < 4) setTimeout(go, 2000 * tries); });
+    go();
+    return () => { on = false; };
+  }, [rigKey]);
   const fallbackPhoto = useImg(useSet ? a.set!.photo : a.photo); // shown until the animation layers have loaded
   const bgImg = useImg(bd.file || ""), logo = useImg(LOGO);
   const framing: Framing = (p.framing as Framing) || "full";
@@ -311,8 +316,8 @@ export default function GlobalStudio() {
   const run = useRef<{ raf: number; t0: number; rec?: MediaRecorder } | null>(null);
   const [playing, setPlaying] = useState<"" | "play" | "rec">("");
   const [video, setVideo] = useState<{ url: string; ext: string; blob: Blob; name: string; converting?: boolean } | null>(null);
-  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, deskY: bd.deskY });
-  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, deskY: bd.deskY };
+  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat });
+  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat };
   const tickerItems = useMemo(() => (heads.data?.items || []).slice(0, 8).map((h: any) => h.title), [heads.data]);
 
   const paint = (t: number, isPlaying: boolean) => {
@@ -323,8 +328,9 @@ export default function GlobalStudio() {
     const stage = (ctx: CanvasRenderingContext2D) => {
       const av = avatarVid.current;
       if (av && av.readyState >= 2) { drawVideoScene(ctx, av, L.framing); return; }
-      if (L.rig) { if (L.photoScene) drawPhotoScene(ctx, L.rig, L.framing, motion, progress); else drawBackdropScene(ctx, L.rig, L.bgImg, L.logo, L.framing, motion, progress, L.deskY); return; }
+      if (L.rig) { if (L.photoScene) drawPhotoScene(ctx, L.rig, L.framing, motion, progress); else (L.seat && L.bgImg ? drawDeskStudio(ctx, L.rig, L.bgImg, L.seat, L.framing, motion, progress) : drawBackdropScene(ctx, L.rig, L.bgImg, L.logo, L.framing, motion, progress)); return; }
       ctx.fillStyle = "#050b16"; ctx.fillRect(0, 0, W, H);
+      if (!L.photoScene && L.bgImg) { const b = L.bgImg, s = Math.max(W / b.width, H / b.height); ctx.drawImage(b, (W - b.width * s) / 2, (H - b.height * s) / 2, b.width * s, b.height * s); return; }
       const ph = L.fallbackPhoto; if (ph) { const s = W / ph.width; ctx.drawImage(ph, 0, 165, W, ph.height * s); }
     };
     let cutaway = null as any;
@@ -466,7 +472,7 @@ export default function GlobalStudio() {
               <div className="flex flex-wrap gap-1.5">
                 {GLOBAL_BACKDROPS.map((b) => {
                   const off = b.id === "mizan" && !a.set;
-                  return <button key={b.id} type="button" disabled={off} onClick={() => up({ backdrop: b.id })} className={`${chip(bd.id === b.id)} ${off ? "opacity-40" : ""}`} data-testid={`button-global-bd-${b.id}`}>{b.label}</button>;
+                  return <button key={b.id} type="button" disabled={off} onClick={() => up({ backdrop: b.id, ...(b.seat ? { framing: "medium" as const } : {}) })} className={`${chip(bd.id === b.id)} ${off ? "opacity-40" : ""}`} data-testid={`button-global-bd-${b.id}`}>{b.label}</button>;
                 })}
               </div>
               {bd.id === "mizan" && !a.set && <p className="text-[11px] text-muted-foreground">The Mizan Media Studio photo is available for Bereket Tesfaye and Liya Haile — showing the anchor's newsroom.</p>}

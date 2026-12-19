@@ -177,13 +177,10 @@ function coverRect(w: number, h: number): [number, number, number, number] {
 }
 
 /** Any backdrop: backdrop → anchor (cut-out) → news desk with the logo. */
-export function drawBackdropScene(ctx: CanvasRenderingContext2D, r: Rig, bg: HTMLImageElement | null, logo: HTMLImageElement | null, framing: Framing, m: Motion, progress: number, deskY?: number) {
+export function drawBackdropScene(ctx: CanvasRenderingContext2D, r: Rig, bg: HTMLImageElement | null, logo: HTMLImageElement | null, framing: Framing, m: Motion, progress: number) {
   const z = (framing === "full" ? 1 : framing === "medium" ? 1.22 : 1.45) * (m.live ? 1 + 0.025 * progress : 1);
   const k = (H * 0.112) / r.fh;
-  const cover = bg ? coverRect(bg.width, bg.height) : null;
-  // studio photo with its own desk: the anchor sits behind it (desk top = deskY of the photo)
-  const photoDesk = !!(bg && cover && deskY);
-  const deskTop = photoDesk ? cover![1] + deskY! * cover![3] : H * 0.25 + r.fh * k * 2.75;
+  const deskTop = H * 0.25 + r.fh * k * 2.75;
   const fxS = W / 2, browS = deskTop - r.fh * k * 2.75;
   const x = fxS - r.face[0] * k, y = browS - r.brow * k;
   // zoom about the face, never showing past the backdrop edges
@@ -195,10 +192,39 @@ export function drawBackdropScene(ctx: CanvasRenderingContext2D, r: Rig, bg: HTM
   const sh = ctx.createRadialGradient(W / 2, deskTop, 20, W / 2, deskTop, W * 0.55);
   sh.addColorStop(0, "rgba(0,0,0,0.35)"); sh.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = sh; ctx.fillRect(0, deskTop - W * 0.5, W, W);
   drawRig(ctx, r, x, y, k, m);
-  if (photoDesk) { ctx.save(); ctx.beginPath(); ctx.rect(0, deskTop, W, H - deskTop); ctx.clip(); ctx.drawImage(bg!, ...cover!); ctx.restore(); }
-  else drawDesk(ctx, deskTop, logo);
+  drawDesk(ctx, deskTop, logo);
   ctx.restore();
 }
+export type DeskSeat = { deskY: number; x: number; fh: number }; // desk top, seat centre, anchor face height — fractions of the photo
+/** A studio photo with its own desk (e.g. the Mizan gold studio): the anchor is seated at the desk at true scale,
+ *  behind it. Full studio = the whole photo; Medium = filled frame; Close = the anchor at the desk. */
+export function drawDeskStudio(ctx: CanvasRenderingContext2D, r: Rig, bg: HTMLImageElement, seat: DeskSeat, framing: Framing, m: Motion, progress: number) {
+  const bw = bg.naturalWidth || bg.width, bh = bg.naturalHeight || bg.height;
+  // the seated anchor, in photo pixels
+  const fhI = seat.fh * bh, kI = fhI / r.fh, deskI = seat.deskY * bh;
+  const browI = deskI - fhI * 2.45, fxI = seat.x * bw;
+  const xI = fxI - r.face[0] * kI, yI = browI - r.brow * kI, fyI = browI + fhI * 0.5;
+  // camera
+  const cover = Math.max(W / bw, H / bh), drift = m.live ? 1 + 0.025 * progress : 1;
+  // the desk top always lands just above the caption area, so captions and the name strip never cover the anchor
+  const DESK_Y = 600;
+  const s = (framing === "full" ? W / bw : (framing === "medium" ? cover * 1.5 : cover * 2.3) * drift);
+  const ox = bw * s <= W ? (W - bw * s) / 2 : Math.min(0, Math.max(W - bw * s, W / 2 - fxI * s));
+  const oy = bh * s <= H ? Math.max(0, Math.min(H - bh * s, DESK_Y - deskI * s)) : Math.min(0, Math.max(H - bh * s, DESK_Y - deskI * s));
+  const iw = bw * s, ih = bh * s;
+  if (ih < H - 1) { // whole studio: soft copy fills above/below
+    ctx.save(); ctx.filter = "blur(26px) brightness(0.5)"; ctx.drawImage(bg, ...coverRect(bw, bh)); ctx.restore();
+    ctx.fillStyle = "rgba(224,181,58,0.85)"; ctx.fillRect(0, oy - 3, W, 3); ctx.fillRect(0, oy + ih, W, 3);
+  }
+  ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, iw, ih); ctx.clip();
+  ctx.translate(ox, oy); ctx.scale(s, s);
+  ctx.drawImage(bg, 0, 0, bw, bh);
+  drawRig(ctx, r, xI, yI, kI, m);
+  // the desk in front of the anchor
+  ctx.beginPath(); ctx.rect(0, deskI, bw, bh - deskI); ctx.clip(); ctx.drawImage(bg, 0, 0, bw, bh);
+  ctx.restore();
+}
+
 function drawDesk(ctx: CanvasRenderingContext2D, top: number, logo: HTMLImageElement | null) {
   const inset = 40;
   ctx.beginPath(); ctx.moveTo(inset, top); ctx.lineTo(W - inset, top); ctx.lineTo(W + 30, H); ctx.lineTo(-30, H); ctx.closePath();

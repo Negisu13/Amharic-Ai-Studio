@@ -33,10 +33,10 @@ export const anchorTitleLine = (a: GlobalAnchor) => `${a.title}, ${GLOBAL_BRAND}
 export const globalSignOff = (a: GlobalAnchor) => `I'm ${a.name}, for ${GLOBAL_BRAND}.`;
 
 /** Studio backdrops for the English page (the Amharic page keeps its own list). */
-export const GLOBAL_BACKDROPS: { id: string; label: string; file?: string; deskY?: number }[] = [
+export const GLOBAL_BACKDROPS: { id: string; label: string; file?: string; seat?: { deskY: number; x: number; fh: number } }[] = [
   { id: "newsroom", label: "Anchor's newsroom" },
   { id: "mizan", label: "Mizan Media Studio" },
-  { id: "mizan-desk", label: "Mizan Gold Studio", file: B("mizan-desk.jpg"), deskY: 0.6375 }, // anchor sits behind the studio's own desk
+  { id: "mizan-desk", label: "Mizan Media Gold Studio", file: B("mizan-desk.jpg"), seat: { deskY: 0.6375, x: 0.5, fh: 0.036 } }, // anchor seated at the studio's own desk
   { id: "news-blue", label: "News Blue", file: B("news-blue.jpg") },
   { id: "gold-luxury", label: "Gold Studio", file: B("gold-luxury.jpg") },
   { id: "neon-purple", label: "Neon Studio", file: B("neon-purple.jpg") },
@@ -65,11 +65,12 @@ export type GlobalProject = {
   avatar: { key: string; url: string } | null;
   evidence: GlobalEvidence[];
   myScript: string;             // "text to video": the creator's own script
+  goldStudio?: boolean;
   pack: GlobalPack | null;
   audioUrl: string; duration: number; voiceKey: string;
   marks?: number[] | null; // real start time of each spoken line in the voice (last = end)
 };
-export const emptyGlobal = (): GlobalProject => ({ anchorId: "bereket", topic: "", source: null, seconds: 45, studio: "newsroom", backdrop: "newsroom", framing: "full", category: "breaking", motion: "live", avatar: null, evidence: [], myScript: "", pack: null, audioUrl: "", duration: 0, voiceKey: "" });
+export const emptyGlobal = (): GlobalProject => ({ anchorId: "bereket", topic: "", source: null, seconds: 45, studio: "newsroom", category: "breaking", motion: "live", avatar: null, evidence: [], myScript: "", goldStudio: true, backdrop: "mizan-desk", framing: "medium", pack: null, audioUrl: "", duration: 0, voiceKey: "" });
 
 const KEY = "mizanGlobalProject";
 export const loadGlobal = (): GlobalProject => {
@@ -77,6 +78,7 @@ export const loadGlobal = (): GlobalProject => {
     const raw = JSON.parse(localStorage.getItem(KEY) || "{}");
     const g = { ...emptyGlobal(), ...raw };
     if (!raw.backdrop && raw.studio === "mizan") g.backdrop = "mizan"; // older saves
+    if (!raw.goldStudio) { g.backdrop = "mizan-desk"; g.framing = "medium"; g.goldStudio = true; } // the new Mizan gold studio is the default once
     if (!GLOBAL_BACKDROPS.some((b) => b.id === g.backdrop)) g.backdrop = "newsroom";
     if (!Array.isArray(g.evidence)) g.evidence = [];
     return g;
