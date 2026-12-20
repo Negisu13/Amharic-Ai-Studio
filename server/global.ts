@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { geminiEnabled, geminiTTS } from "./gemini";
 import { registerGlobalAvatar } from "./globalAvatar";
+import { addBumpers } from "./bumpers";
 
 type Ctx = {
   llmJSON: (system: string, prompt: string) => Promise<any>; fail: (res: any, e: unknown) => void; PUB: string;
@@ -258,6 +259,13 @@ export function registerGlobal(app: Express, ctx: Ctx) {
     } catch (e) { ctx.fail(res, e); }
   });
 
+  // Mizan Media intro + outro around every finished English video (kept without them if that step fails)
+  async function withBumpers(name: string) {
+    const b = name.replace(/\.mp4$/, "-io.mp4");
+    if (await addBumpers(path.join(ctx.MEDIA, name), path.join(ctx.MEDIA, b), ctx.PUB)) { try { fs.unlinkSync(path.join(ctx.MEDIA, name)); } catch { /* ignore */ } return { url: `/api/media/${b}`, name: b, converted: true, bumpers: true }; }
+    return { url: `/api/media/${name}`, name, converted: true, bumpers: false };
+  }
+
   // finished video from the phone (WebM/MP4 from the canvas recorder) → H.264/AAC MP4 that every platform accepts
   app.post("/api/global/finish", express.raw({ type: "*/*", limit: "400mb" }), async (req, res) => {
     try {
@@ -276,12 +284,12 @@ export function registerGlobal(app: Express, ctx: Ctx) {
           || await ffmpeg(["-i", src, "-i", vfile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", out]);
         if (!ok2) return res.status(500).json({ message: "Could not add the voice to the video." });
         try { fs.unlinkSync(src); } catch { /* ignore */ }
-        return res.json({ url: `/api/media/${name}`, name, converted: true });
+        return res.json(await withBumpers(name));
       }
       const ok = await ffmpeg(["-i", src, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-movflags", "+faststart", out]);
       if (!ok) return res.json({ url: `/api/media/${path.basename(src)}`, name: path.basename(src), converted: false });
       try { fs.unlinkSync(src); } catch { /* ignore */ }
-      res.json({ url: `/api/media/${name}`, name, converted: true });
+      res.json(await withBumpers(name));
     } catch (e) { ctx.fail(res, e); }
   });
 

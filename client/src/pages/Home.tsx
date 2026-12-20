@@ -675,7 +675,7 @@ export default function Home() {
     try {
       const { blob, ext } = await preview.current.record((p) => setRenderP(p));
       if (!blob || !blob.size) throw new Error("ቪዲዮው ባዶ ሆኖ ወጣ — እንደገና ሞክር (ገጹን ሳትቀይር ጠብቅ)።");
-      const r = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1`, { method: "POST", headers: { "Content-Type": blob.type || "video/webm", ...authHeaders() }, body: blob });
+      const r = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1&bumpers=1`, { method: "POST", headers: { "Content-Type": blob.type || "video/webm", ...authHeaders() }, body: blob });
       if (!r.ok) throw new Error(`ቪዲዮው አልተቀመጠም (${r.status})`);
       const j = await r.json();
       if (!j?.name) throw new Error("ቪዲዮው አልተቀመጠም");

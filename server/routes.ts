@@ -12,6 +12,7 @@ import { insertProjectSchema } from "@shared/schema";
 import { registerAvatar } from "./avatar";
 import { registerGlobal } from "./global";
 import { registerDesk } from "./desk";
+import { addBumpers } from "./bumpers";
 import { registerFeatures, LANGS, scriptJSON, sysFor, speak } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
 
@@ -383,7 +384,12 @@ Return ONE JSON object: {"topic":"...","script":${sb.shape},"check":${cb.shape},
         ff.on("close", () => resolve());
         ff.on("error", () => resolve());
       });
-      const final = fs.existsSync(path.join(MEDIA, out)) && fs.statSync(path.join(MEDIA, out)).size > 1000 ? out : name;
+      let final = fs.existsSync(path.join(MEDIA, out)) && fs.statSync(path.join(MEDIA, out)).size > 1000 ? out : name;
+      // news page only (bumpers=1): Mizan Media intro + outro around the video
+      if (req.query.bumpers === "1" && final === out) {
+        const b = `amharic-studio-${id}-io.mp4`;
+        if (await addBumpers(path.join(MEDIA, out), path.join(MEDIA, b), PUB)) final = b;
+      }
       res.json({ name: final, download: `/api/download/${final}` });
     } catch (e) { fail(res, e); }
   });
