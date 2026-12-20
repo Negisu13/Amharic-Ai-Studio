@@ -48,6 +48,12 @@ const clean = (s: any) => String(s ?? "").replace(/\s+/g, " ").trim();
 const J = (s: string, d: any) => { try { return JSON.parse(s); } catch { return d; } };
 
 // ---------- settings ----------
+function cleanupV2() {
+  const done = db.prepare("SELECT v FROM desk_settings WHERE k='cleanup_v2'").get(); if (done) return;
+  const n = db.prepare("DELETE FROM desk_items WHERE status='Draft' AND created_by='system'").run().changes;
+  db.prepare("INSERT INTO desk_settings(k,v) VALUES('cleanup_v2', ?)").run(now());
+  if (n) log("-", { name: "system", role: "system" }, "auto-cleanup", `${n} automatic drafts collected with the old reader were removed and will be collected again`);
+}
 const DEFAULTS = {
   graceHours: 12,
   leaders: ["Abiy Ahmed", "Donald Trump", "António Guterres", "Xi Jinping", "Vladimir Putin", "Volodymyr Zelensky", "William Ruto", "Emmanuel Macron", "Keir Starmer", "Narendra Modi", "Mohammed bin Salman"],
@@ -104,16 +110,16 @@ function row(r: any) {
 }
 const srcHash = (r: any) => crypto.createHash("sha1").update(`${r.title}\n${r.body}`).digest("hex").slice(0, 12);
 const getItem = (id: string) => row(db.prepare("SELECT * FROM desk_items WHERE id=?").get(id));
-function isBreaking(title: string, body = "") {
-  const s = settings(), t = `${title} ${body}`.toLowerCase();
-  return s.breakingWords.some((w) => t.includes(w.toLowerCase()));
+function isBreaking(title: string, _body = "") {
+  // judged on the headline only, whole words (a word given as a stem, like "evacuat", matches its endings)
+  const s = settings(), t = ` ${title.toLowerCase()} `;
+  return s.breakingWords.some((w) => { const k = w.toLowerCase().trim(); if (!k) return false; const e = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return new RegExp(`(^|[^a-z])${e}${k.length <= 7 && !/(at|ed|es)$/.test(k) ? "(s|es|ed|ing)?" : "[a-z]*"}([^a-z]|$)`).test(t); });
 }
 function quickTags(text: string) {
   const s = settings(), t = text.toLowerCase();
   const tags = new Set<string>();
   s.nations.forEach((n) => t.includes(n.toLowerCase()) && tags.add(n));
   s.leaders.forEach((n) => t.includes(n.toLowerCase().split(" ").slice(-1)[0]) && tags.add(n));
-  (text.match(/\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2}\b/g) || []).slice(0, 6).forEach((x) => tags.add(x));
   return Array.from(tags).slice(0, 12);
 }
 function insert(it: { stream: string; kind?: string; title: string; body?: string; url?: string; source?: string; published_at?: string; media_url?: string; priority?: string; created_by: string; dedupe?: string; analysis?: any }) {
@@ -129,7 +135,8 @@ function insert(it: { stream: string; kind?: string; title: string; body?: strin
 }
 
 // ---------- collection streams ----------
-const unxml = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+const ent = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, "&");
+const unxml = (s: string) => ent(ent(s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")).replace(/<[^>]+>/g, " ")).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 const tag = (x: string, t: string) => { const m = x.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`, "i")); return m ? unxml(m[1]) : ""; };
 async function rss(url: string) {
   const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 MizanDesk" }, signal: AbortSignal.timeout(15000) });
@@ -162,8 +169,15 @@ async function stream1(): Promise<number> {
     if (r.status !== "fulfilled") continue;
     for (const it of r.value.items) {
       if (!it.title || !fresh(it.at)) continue;
-      const src = r.value.f.who ? (it.source || "Google News") : r.value.f.source;
-      const id = insert({ stream: "leaders", title: it.title, body: it.desc, url: it.link, source: src, published_at: it.at ? new Date(it.at).toISOString() : "", created_by: "system", dedupe: `u:${it.link || it.title}`, analysis: r.value.f.who ? { speaker: r.value.f.who } : {} });
+      const w = r.value.f.who as string | undefined;
+      let src = w ? (it.source || "Google News") : r.value.f.source;
+      src = src.split(/\s+[-|–]\s+/)[0].replace(/^Welcome to (the )?/i, "").trim() || src;
+      // Google News titles end with " - Publisher"; its description only repeats the title
+      let title = it.title; const cut = title.lastIndexOf(" - "); if (w && cut > 20) title = title.slice(0, cut).trim();
+      let body = it.desc; if (w || body.replace(/\W/g, "").startsWith(title.replace(/\W/g, "").slice(0, 30))) body = "";
+      // the person must be named in the headline (search results also return unrelated stories)
+      if (w) { const last = w.toLowerCase().split(" ").filter((x) => x.length > 2).slice(-1)[0] || w.toLowerCase(); if (!title.toLowerCase().includes(last)) continue; }
+      const id = insert({ stream: "leaders", title, body, url: it.link, source: src, published_at: it.at ? new Date(it.at).toISOString() : "", created_by: "system", dedupe: `u:${it.link || it.title}`, analysis: r.value.f.who ? { speaker: r.value.f.who } : {} });
       if (id) { n++; log(id, SYSTEM_USER, "ingest", `Stream 1 (${r.value.f.source})`); }
     }
   }
@@ -308,6 +322,7 @@ async function hourly(ctx: Ctx, force = false) {
 const ORDER = `CASE priority WHEN 'breaking' THEN 0 ELSE 1 END, CASE format WHEN 'news' THEN 0 WHEN 'panel' THEN 1 ELSE 2 END`;
 
 export function registerDesk(app: Express, ctx: Ctx) {
+  try { cleanupV2(); } catch (e) { console.error("desk cleanup", e); }
   setTimeout(() => void hourly(ctx).catch(() => {}), 20000);
   setInterval(() => void hourly(ctx).catch(() => {}), 5 * 60 * 1000);
 
