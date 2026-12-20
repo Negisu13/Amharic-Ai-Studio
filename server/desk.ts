@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS desk_settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `);
 // Amharic translation of each item (view aid only — the English original is never changed)
 try { db.exec("ALTER TABLE desk_items ADD COLUMN am TEXT NOT NULL DEFAULT '{}'"); } catch { /* already there */ }
+// full article text (resolved from Google News links), where it came from, and the broadcast script
+for (const c of ["article TEXT NOT NULL DEFAULT ''", "article_url TEXT NOT NULL DEFAULT ''", "article_note TEXT NOT NULL DEFAULT ''", "script TEXT NOT NULL DEFAULT '{}'"]) { try { db.exec(`ALTER TABLE desk_items ADD COLUMN ${c}`); } catch { /* already there */ } }
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomBytes(6).toString("hex");
@@ -106,7 +108,9 @@ function row(r: any) {
   // a translation made before the text was edited is stale
   if (am.src && am.src !== srcHash(r)) { delete am.title; delete am.summary; delete am.tags; }
   if (am.fullSrc && am.fullSrc !== srcHash(r)) delete am.full;
-  return { ...r, analysis: J(r.analysis, {}), tags: J(r.tags, []), checklist: J(r.checklist, {}), am };
+  const script = J(r.script || "{}", {});
+  if (script.am && script.amSrc && script.amSrc !== script.id) delete script.am;
+  return { ...r, analysis: J(r.analysis, {}), tags: J(r.tags, []), checklist: J(r.checklist, {}), am, script, article: undefined, article_len: String(r.article || "").length };
 }
 const srcHash = (r: any) => crypto.createHash("sha1").update(`${r.title}\n${r.body}`).digest("hex").slice(0, 12);
 const getItem = (id: string) => row(db.prepare("SELECT * FROM desk_items WHERE id=?").get(id));
@@ -258,19 +262,146 @@ export async function findSecondary(it: any) {
 }
 
 // ---------- pre-analysis ----------
-async function analyze(ctx: Ctx, it: any) {
+// ---------- full article: resolve Google News links, extract the text ----------
+const BROWSER = { "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36", "Accept-Language": "en-US,en;q=0.9", Accept: "text/html,application/xhtml+xml" };
+/** news.google.com/rss/articles/… → the publisher's real article URL */
+export async function resolveUrl(u: string): Promise<string> {
+  if (!/news\.google\.com\/(rss\/)?articles\//.test(u)) return u;
+  const id = u.split("/articles/")[1].split(/[?#]/)[0];
+  // older links carry the URL inside the id
+  try {
+    const raw = Buffer.from(id.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("latin1");
+    const m = raw.match(/https?:\/\/[\x21-\x7e]+/);
+    if (m && !m[0].includes("news.google.")) return m[0].replace(/[\x00-\x20"]+.*$/, "");
+  } catch { /* new style */ }
+  // newer links: signature + timestamp from Google's article page, then Google's own decoder endpoint
+  try {
+    const page = await (await fetch(`https://news.google.com/articles/${id}`, { headers: BROWSER, signal: AbortSignal.timeout(15000) })).text();
+    const sg = page.match(/data-n-a-sg="([^"]+)"/)?.[1], ts = page.match(/data-n-a-ts="([^"]+)"/)?.[1];
+    if (!sg || !ts) return u;
+    const req = [[["Fbv4je", `["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],"X","X",1,[1,1,1],1,1,null,0,0,null,0],"${id}",${ts},"${sg}"]`, null, "generic"]]];
+    const r = await fetch("https://news.google.com/_/DotsSplashUi/data/batchexecute", { method: "POST", headers: { ...BROWSER, "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" }, body: `f.req=${encodeURIComponent(JSON.stringify(req))}`, signal: AbortSignal.timeout(15000) });
+    const txt = await r.text();
+    for (const line of txt.split("\n")) {
+      if (!line.startsWith("[")) continue;
+      try { const arr = JSON.parse(line); const inner = JSON.parse(arr[0][2]); if (typeof inner?.[1] === "string" && inner[1].startsWith("http")) return inner[1]; } catch { /* next line */ }
+    }
+  } catch { /* keep the Google link */ }
+  return u;
+}
+const BOILER = /(cookie|subscribe|sign up|newsletter|all rights reserved|©|advertisement|click here|follow us|read more:|related:|download the app)/i;
+/** fetch a page and pull the article text (JSON-LD articleBody first, then the main paragraphs) */
+export async function extractArticle(url: string): Promise<{ url: string; text: string; status: string }> {
+  if (!/^https?:\/\//i.test(url)) return { url, text: "", status: "no link" };
+  let r: globalThis.Response;
+  try { r = await fetch(url, { headers: BROWSER, redirect: "follow", signal: AbortSignal.timeout(20000) }); } catch { return { url, text: "", status: "unreachable" }; }
+  const final = r.url || url;
+  if (!r.ok) return { url: final, text: "", status: `HTTP ${r.status}` };
+  const html = (await r.text()).slice(0, 3_000_000);
+  let best = "";
+  for (const m of Array.from(html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi))) {
+    try {
+      const walk = (o: any): void => { if (!o || typeof o !== "object") return; if (typeof o.articleBody === "string" && o.articleBody.length > best.length) best = o.articleBody; Object.values(o).forEach(walk); };
+      walk(JSON.parse(m[1].trim()));
+    } catch { /* bad JSON-LD */ }
+  }
+  best = unxml(best);
+  if (best.length < 800) {
+    let body = html.replace(/<(script|style|noscript|svg|nav|footer|header|aside|form|figure)[\s\S]*?<\/\1>/gi, " ");
+    const art = body.match(/<article[\s\S]*?<\/article>/gi);
+    if (art) body = art.sort((x: string, y: string) => y.length - x.length)[0];
+    const paras = Array.from(body.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)).map((m: RegExpMatchArray) => unxml(m[1])).filter((p) => p.length >= 50 && !BOILER.test(p));
+    const txt = Array.from(new Set(paras)).join("\n\n");
+    if (txt.length > best.length) best = txt;
+  }
+  return { url: final, text: best.slice(0, 20000), status: best.length >= 600 ? "OK" : best.length ? "short (paywall?)" : "no text" };
+}
+/** the facts the desk works from: the primary article, plus the secondary source when the primary is thin/blocked (or always, to combine) */
+async function gather(it: any) {
+  const prim = await extractArticle(await resolveUrl(it.url));
+  let sec = { url: it.secondary_url, text: "", status: "" };
+  if (/^https?:\/\//i.test(it.secondary_url || "")) sec = await extractArticle(await resolveUrl(it.secondary_url));
+  const parts: string[] = [];
+  if (prim.text) parts.push(`PRIMARY SOURCE (${it.source || host(prim.url)} — ${prim.url}):\n${prim.text.slice(0, sec.text ? 11000 : 16000)}`);
+  else if (it.body) parts.push(`PRIMARY SOURCE (summary only — article not readable: ${prim.status}):\n${it.body}`);
+  if (sec.text) parts.push(`SECONDARY SOURCE (${it.analysis?.secondary_outlet || host(sec.url)} — ${sec.url}):\n${sec.text.slice(0, prim.text ? 7000 : 16000)}`);
+  const note = `primary: ${prim.status}${prim.text ? ` (${prim.text.length} chars)` : ""}${it.secondary_url ? ` · secondary: ${sec.status || "—"}${sec.text ? ` (${sec.text.length} chars)` : ""}` : ""}`;
+  return { text: parts.join("\n\n"), primaryUrl: prim.url, note, enough: (prim.text.length + sec.text.length) >= 600 };
+}
+
+async function analyze(ctx: Ctx, it: any, facts: string) {
   const a = await ctx.llmJSON("You are a senior fact-checking editor following international journalism standards (accuracy, attribution, fairness, independence). You never add facts. Output JSON only.", `Analyse this item for the verification desk.
-Title: ${it.title}
-Source: ${it.source} ${it.url}
+Headline: ${it.title}
 Published: ${it.published_at}
-Text: """${String(it.body).slice(0, 8000)}"""
+${facts || `Text: ${it.body}`}
 Return JSON:
-{"summary":"2 neutral sentences","entities":{"people":[],"organizations":[],"places":[],"dates":[]},"tags":["max 8 topical tags"],
+{"summary":"2–3 neutral sentences","entities":{"people":[],"organizations":[],"places":[],"dates":[]},"tags":["max 8 topical tags"],
 "claims":["each factual claim that must be checked"],"quotes":["exact quotes in the text, with speaker"],"numbers":["every number/statistic with what it refers to"],
 "neutrality_issues":["loaded words, speculation, one-sided framing — empty if none"],"secondary_sources":["what kind of credible second source should confirm the core claim"],
 "format":"news|panel","format_reason":"one sentence","balance":"Balanced|Needs Counter-Perspective|Skewed","perspectives":["for a studio panel: 2–4 distinct, fairly stated viewpoints"],"panel_prompts":["3–5 neutral discussion questions"],"background":"3–4 sentences of neutral context"}`);
   return a || {};
 }
+
+// ---------- broadcast script (the text that is copied to the Amharic / English pages) ----------
+const SCRIPT_SYS = `You are a senior international correspondent and analyst writing for broadcast at BBC / Al Jazeera / Reuters standard.
+Rules: every fact must come from the source material given; never invent names, numbers, quotes or events. Your analysis and commentary must be clearly reasoned from those facts (context, meaning, implications) and stated as analysis, not as new facts. Attribute claims ("according to…", "officials said…"). Fair to all sides, no loaded words, no speculation presented as fact.
+Write for the ear: short clear sentences an anchor can read aloud. Never mention "the text", "the article provided", "the source material" or any limitation of it in the script. Output JSON only.`;
+function scriptPrompt(it: any, format: string, facts: string, a: any) {
+  const base = `Headline: ${it.title}
+Published: ${it.published_at}
+Verified facts & analysis notes: ${JSON.stringify({ summary: a.summary, claims: a.claims, quotes: a.quotes, numbers: a.numbers, background: a.background, perspectives: a.perspectives })}
+SOURCE MATERIAL:
+${facts.slice(0, 22000)}
+
+Length: let the substance decide — cover the story fully and meaningfully (a major story may need 600–1,500 words; a small one less). No padding, no repetition.
+If the source material is too thin to write a real report, set "insufficient": true, explain why in "note", and still write only what the facts support.`;
+  if (format === "panel") return `${base}
+Write a STUDIO PANEL brief. Return JSON:
+{"title":"neutral headline","framing":"engaging opening that frames the debate (2–4 sentences)","facts":["the complete factual foundation, one fact per item"],
+"side_a":{"label":"who holds this view","arguments":["strongest arguments, fairly stated"]},"side_b":{"label":"","arguments":[]},
+"stakes":"nuanced commentary on what is really at stake / hidden stakes (a paragraph)","questions":["5–8 sharp, neutral discussion questions"],"takeaway":"a strong closing takeaway (2–3 sentences)","insufficient":false,"note":""}`;
+  return `${base}
+Write a DAILY NEWS broadcast script. Return JSON:
+{"title":"neutral headline","hook":"strong opening (1–2 sentences, the news itself)","happened":["full detailed breakdown of what happened — paragraphs"],"context":["deep context & background — paragraphs"],
+"analysis":["journalistic analysis & implications: what this really means politically / economically / socially — paragraphs"],"perspectives":["balanced perspectives, each side attributed — paragraphs"],"next":"what to watch next (paragraph)","insufficient":false,"note":""}`;
+}
+const FOREIGN_SCRIPT = /[\u0900-\u0DFF\u0E00-\u0FFF\u0400-\u04FF\u0590-\u06FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/;
+const stripForeign = (o: any): any => typeof o === "string" ? o.replace(new RegExp(FOREIGN_SCRIPT.source + "+", "g"), "").replace(/\s{2,}/g, " ") : Array.isArray(o) ? o.map(stripForeign) : o && typeof o === "object" ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, stripForeign(v)])) : o;
+/** Amharic JSON with no stray Bengali/Hindi/Cyrillic/Arabic/CJK letters (one strict retry, then removed) */
+async function amJSON(ctx: Ctx, prompt: string) {
+  let out = await ctx.llmJSON(AM_SYS, prompt);
+  if (FOREIGN_SCRIPT.test(JSON.stringify(out))) out = await ctx.llmJSON(AM_SYS, `${prompt}\n\nSTRICT: your previous answer contained letters from another writing system (e.g. Bengali "আহমেদ"). Use ONLY Ge'ez (Ethiopic) script for Amharic words and names (e.g. "አብይ አሕመድ"), Latin only for URLs/acronyms.`);
+  return FOREIGN_SCRIPT.test(JSON.stringify(out)) ? stripForeign(out) : out;
+}
+async function makeScript(ctx: Ctx, it: any, format: string, facts: string) {
+  const s = await ctx.llmJSON(SCRIPT_SYS, scriptPrompt(it, format, facts, it.analysis || {}));
+  const id = crypto.randomBytes(4).toString("hex");
+  const script = { id, format, en: s || {}, created: now() };
+  db.prepare("UPDATE desk_items SET script=?, updated_at=? WHERE id=?").run(JSON.stringify(script), now(), it.id);
+  return script;
+}
+async function translateScript(ctx: Ctx, it: any) {
+  const sc = it.script || {}; if (!sc.en) return null;
+  const am = await amJSON(ctx, `Translate this broadcast script into natural, broadcast-quality Amharic for an Ethiopian TV anchor. Keep every fact, number and attribution exactly; keep the same JSON keys and structure.
+${JSON.stringify(sc.en)}`);
+  const next = { ...sc, am, amSrc: sc.id };
+  db.prepare("UPDATE desk_items SET script=? WHERE id=?").run(JSON.stringify(next), it.id);
+  return next;
+}
+const paras = (x: any): string[] => (Array.isArray(x) ? x : x ? [x] : []).map((p: any) => String(p).trim()).filter(Boolean);
+/** the script as plain broadcast text (news: narration only — no headings, so the studio pages read it straight) */
+function scriptText(sc: any, format: string, am: boolean) {
+  if (!sc) return "";
+  if (format === "panel") {
+    const L = am ? { f: "መግቢያ", facts: "እውነታዎች", st: "ዋናው ጉዳይ", q: "የውይይት ጥያቄዎች", t: "ማጠቃለያ" } : { f: "Framing", facts: "The facts", st: "What is really at stake", q: "Discussion questions", t: "Closing takeaway" };
+    return [sc.framing && `${L.f}:\n${sc.framing}`, paras(sc.facts).length && `${L.facts}:\n${paras(sc.facts).map((x) => `• ${x}`).join("\n")}`,
+      sc.side_a?.arguments?.length && `${sc.side_a.label || "A"}:\n${paras(sc.side_a.arguments).map((x) => `• ${x}`).join("\n")}`,
+      sc.side_b?.arguments?.length && `${sc.side_b.label || "B"}:\n${paras(sc.side_b.arguments).map((x) => `• ${x}`).join("\n")}`,
+      sc.stakes && `${L.st}:\n${sc.stakes}`, paras(sc.questions).length && `${L.q}:\n${paras(sc.questions).map((x, i) => `${i + 1}. ${x}`).join("\n")}`, sc.takeaway && `${L.t}:\n${sc.takeaway}`].filter(Boolean).join("\n\n");
+  }
+  return [sc.hook, ...paras(sc.happened), ...paras(sc.context), ...paras(sc.analysis), ...paras(sc.perspectives), sc.next].map((x) => String(x || "").trim()).filter(Boolean).join("\n\n");
+}
+
 async function linkCheck(url: string) {
   if (!/^https?:\/\//i.test(url)) return { status: "no link", archive: "" };
   let status = "unreachable";
@@ -297,7 +428,7 @@ function saveAm(id: string, patch: any) {
 async function translateCards(ctx: Ctx, items: any[]) {
   if (!items.length) return;
   const src = items.map((it, i) => ({ i, title: it.title, summary: String(it.analysis?.summary || it.body || "").slice(0, 420), tags: (it.tags || []).slice(0, 6) }));
-  const out = await ctx.llmJSON(AM_SYS, `Translate each item's title, summary (1–2 sentences) and tags into Amharic.
+  const out = await amJSON(ctx, `Translate each item's title, summary (1–2 sentences) and tags into Amharic.
 ${JSON.stringify(src)}
 Return JSON: {"items":[{"i":0,"title":"","summary":"","tags":[""]}]}`);
   for (const t of out?.items || []) {
@@ -307,7 +438,7 @@ Return JSON: {"items":[{"i":0,"title":"","summary":"","tags":[""]}]}`);
 }
 async function translateFull(ctx: Ctx, it: any) {
   const a = it.analysis || {};
-  const out = await ctx.llmJSON(AM_SYS, `Translate this whole news item into Amharic. Keep paragraph breaks.
+  const out = await amJSON(ctx, `Translate this whole news item into Amharic. Keep paragraph breaks.
 ${JSON.stringify({ title: it.title, body: String(it.body || "").slice(0, 9000), summary: a.summary || "", claims: a.claims || [], quotes: a.quotes || [], numbers: a.numbers || [], neutrality_issues: a.neutrality_issues || [], background: a.background || "", perspectives: a.perspectives || [], panel_prompts: a.panel_prompts || [], format_reason: a.format_reason || "", secondary_sources: a.secondary_sources || [] })}
 Return JSON with the same keys: {"title":"","body":"","summary":"","claims":[],"quotes":[],"numbers":[],"neutrality_issues":[],"background":"","perspectives":[],"panel_prompts":[],"format_reason":"","secondary_sources":[]}`);
   saveAm(it.id, { full: out || {}, fullSrc: srcHash(it), title: out?.title || it.am?.title, src: srcHash(it) });
@@ -315,23 +446,24 @@ Return JSON with the same keys: {"title":"","body":"","summary":"","claims":[],"
 }
 
 // ---------- copy text (handoff to the Amharic / English pages) ----------
-function copyTextAm(it: any) {
-  const f = it.am?.full || {}, a = it.analysis || {};
-  const src = [it.source && `ምንጭ፦ ${it.source}`, it.url && `ሊንክ፦ ${it.url}`, it.published_at && `የወጣበት፦ ${it.published_at}`, it.secondary_url && `ያረጋገጠው፦ ${it.secondary_url}`].filter(Boolean).join("\n");
-  if (it.format === "panel") {
-    return [`[ስቱዲዮ ፓነል] ${f.title || it.title}`, f.background ? `\nዳራ፦\n${f.background}` : "", f.perspectives?.length ? `\nአመለካከቶች፦\n${f.perspectives.map((p: string) => `• ${p}`).join("\n")}` : "",
-      f.panel_prompts?.length ? `\nየውይይት ጥያቄዎች፦\n${f.panel_prompts.map((p: string, i: number) => `${i + 1}. ${p}`).join("\n")}` : "", `\nሚዛን፦ ${it.balance || a.balance || "—"}`, `\n${src}`].join("\n").trim();
-  }
-  return [`[ዜና] ${f.title || it.title}`, "", String(f.body || f.summary || "").trim(), "", src].join("\n").trim();
-}
-function copyText(it: any) {
+function sourcesBlock(it: any, am: boolean) {
   const a = it.analysis || {};
-  const src = [it.source && `Source: ${it.source}`, it.url && `Link: ${it.url}`, it.published_at && `Published: ${it.published_at}`, it.secondary_url && `Confirmed by: ${it.secondary_url}`, it.archive_url && `Archive: ${it.archive_url}`].filter(Boolean).join("\n");
-  if (it.format === "panel") {
-    return [`[ስቱዲዮ ፓነል / STUDIO PANEL] ${it.title}`, a.background ? `\nBackground:\n${a.background}` : "", a.perspectives?.length ? `\nPerspectives:\n${a.perspectives.map((p: string) => `• ${p}`).join("\n")}` : "",
-      a.panel_prompts?.length ? `\nDiscussion questions:\n${a.panel_prompts.map((p: string, i: number) => `${i + 1}. ${p}`).join("\n")}` : "", `\nBalance: ${it.balance || a.balance || "—"}`, `\n${src}`].join("\n").trim();
-  }
-  return [`[ዜና / NEWS] ${it.title}`, "", String(it.body || a.summary || "").trim(), "", src].join("\n").trim();
+  const verifier = Object.values(it.checklist || {}).find(Boolean) as any;
+  const prim = it.article_url && !it.article_url.includes("news.google.") ? it.article_url : it.url;
+  const L = am ? { h: "ምንጮች", p: "ዋና ምንጭ", s: "ሁለተኛ ምንጭ", pub: "የወጣበት", v: "ያረጋገጠው", ar: "የማህደር ቅጂ" } : { h: "Sources", p: "Primary", s: "Secondary", pub: "Published", v: "Verified by", ar: "Archive" };
+  return ["————————", `${L.h}:`, (it.source || prim) && `${L.p}: ${[it.source, prim].filter(Boolean).join(" — ")}`, it.published_at && `${L.pub}: ${it.published_at}`,
+    /^https?:/i.test(it.secondary_url || "") && `${L.s}: ${a.secondary_outlet ? `${a.secondary_outlet} — ` : ""}${it.secondary_url}`,
+    it.archive_url && `${L.ar}: ${it.archive_url}`, verifier && `${L.v}: ${verifier.by} · ${String(verifier.at).slice(0, 10)} (Mizan Desk)`].filter(Boolean).join("\n");
+}
+/** handoff text: the full broadcast script, sources at the bottom */
+function copyText(it: any, am = false) {
+  const sc = it.script || {};
+  const body = am ? scriptText(sc.am, it.format, true) : scriptText(sc.en, it.format, false);
+  const f = it.am?.full || {}, a = it.analysis || {};
+  const title = (am ? sc.am?.title || f.title : sc.en?.title) || it.title;
+  const tag = it.format === "panel" ? (am ? "[ስቱዲዮ ፓነል]" : "[STUDIO PANEL]") : am ? "[ዜና]" : "[NEWS]";
+  const fallback = am ? String(f.body || f.summary || it.am?.summary || "") : String(it.body || a.summary || "");
+  return [`${tag} ${title}`, "", (body || fallback).trim(), "", sourcesBlock(it, am)].join("\n").trim();
 }
 
 // ---------- hourly cycle ----------
@@ -439,15 +571,40 @@ export function registerDesk(app: Express, ctx: Ctx) {
   // ----- Auditor workspace -----
   app.post("/api/desk/items/:id/analyze", need("auditor"), async (req, res) => {
     try {
-      const it = getItem(String(req.params.id)); if (!it) return res.status(404).json({ message: "Not found." });
-      const [a, lc] = await Promise.all([analyze(ctx, it), it.url && !it.archive_url ? linkCheck(it.url) : Promise.resolve(null)]);
+      let it = getItem(String(req.params.id)); if (!it) return res.status(404).json({ message: "Not found." });
+      const [g, lc] = await Promise.all([gather(it), it.url && !it.archive_url ? linkCheck(it.url) : Promise.resolve(null)]);
+      const facts = g.text || `${it.title}\n${it.body}`;
+      db.prepare("UPDATE desk_items SET article=?, article_url=?, article_note=? WHERE id=?").run(facts.slice(0, 40000), g.primaryUrl || "", g.note, it.id);
+      const a = await analyze(ctx, it, facts);
       const merged = { ...it.analysis, ...a };
       db.prepare("UPDATE desk_items SET analysis=?, tags=?, balance=?, link_status=COALESCE(?, link_status), archive_url=COALESCE(?, archive_url), updated_at=? WHERE id=?")
         .run(JSON.stringify(merged), JSON.stringify(Array.from(new Set([...(it.tags || []), ...((a.tags as string[]) || [])])).slice(0, 14)), clean(a.balance), lc ? lc.status : null, lc && lc.archive ? lc.archive : null, now(), it.id);
       saveAm(it.id, { full: null, fullSrc: "" }); // the analysis changed: its Amharic version is redone on request
-      log(it.id, who(req), "deep analysis", lc ? `primary link: ${lc.status}${lc.archive ? " · archived" : ""}` : "");
+      it = getItem(it.id)!;
+      // the full broadcast script, in the suggested (or chosen) format
+      const fmt = req.body?.format === "panel" || req.body?.format === "news" ? req.body.format : it.format || a.format || "news";
+      try { await makeScript(ctx, it, fmt, facts); if (req.body?.lang === "am") await translateScript(ctx, getItem(it.id)); } catch (e) { console.error("desk script", e); }
+      log(it.id, who(req), "deep analysis + broadcast script", `${g.note}${lc ? ` · link: ${lc.status}${lc.archive ? " · archived" : ""}` : ""}`);
       res.json(getItem(it.id));
     } catch (e) { ctx.fail(res, e); }
+  });
+  // (re)write the broadcast script — e.g. after choosing another format or adding the secondary source
+  app.post("/api/desk/items/:id/script", need("auditor"), async (req, res) => {
+    try {
+      let it = getItem(String(req.params.id)); if (!it) return res.status(404).json({ message: "Not found." });
+      if (!["Under Review", "Verified", "Uncompleted"].includes(it.status)) return res.status(409).json({ message: "Only items under review or in the queue." });
+      const fmt = req.body?.format === "panel" ? "panel" : req.body?.format === "news" ? "news" : it.format || it.analysis?.format || "news";
+      let facts = String((db.prepare("SELECT article FROM desk_items WHERE id=?").get(it.id) as any)?.article || "");
+      if (!facts || req.body?.refetch) { const g = await gather(it); facts = g.text || `${it.title}\n${it.body}`; db.prepare("UPDATE desk_items SET article=?, article_url=?, article_note=? WHERE id=?").run(facts.slice(0, 40000), g.primaryUrl || "", g.note, it.id); }
+      await makeScript(ctx, it, fmt, facts);
+      if (req.body?.lang === "am") await translateScript(ctx, getItem(it.id));
+      log(it.id, who(req), "broadcast script written", `${fmt === "panel" ? "ስቱዲዮ ፓነል" : "ዜና"}`);
+      res.json(getItem(it.id));
+    } catch (e) { ctx.fail(res, e); }
+  });
+  app.post("/api/desk/items/:id/script/translate", need(), async (req, res) => {
+    try { const it = getItem(String(req.params.id)); if (!it) return res.status(404).json({ message: "Not found." }); if (!it.script?.en) return res.status(400).json({ message: "Write the script first (Deep analysis)." }); await translateScript(ctx, it); res.json(getItem(it.id)); }
+    catch (e) { ctx.fail(res, e); }
   });
   app.post("/api/desk/items/:id/find-sources", need("auditor"), async (req, res) => {
     try {
@@ -461,7 +618,8 @@ export function registerDesk(app: Express, ctx: Ctx) {
     const it = getItem(String(req.params.id)); if (!it) return res.status(404).json({ message: "Not found." });
     if (it.status !== "Under Review") return res.status(409).json({ message: "Only items under review." });
     const sec = clean(req.body?.secondary_url);
-    db.prepare("UPDATE desk_items SET secondary_url=?, updated_at=? WHERE id=?").run(sec, now(), it.id);
+    if (sec && !/^https?:\/\/\S+\.\S+/i.test(sec)) return res.status(400).json({ message: "Paste a full link (https://…) to the secondary source." });
+    db.prepare("UPDATE desk_items SET secondary_url=?, analysis=?, updated_at=? WHERE id=?").run(sec, JSON.stringify({ ...it.analysis, secondary_outlet: req.body?.outlet ? clean(req.body.outlet).slice(0, 80) : "" }), now(), it.id);
     log(it.id, who(req), "source link update", `secondary: ${sec}${req.body?.outlet ? ` (${clean(req.body.outlet)}, selected from search)` : ""}`);
     res.json(getItem(it.id));
   });
@@ -476,7 +634,7 @@ export function registerDesk(app: Express, ctx: Ctx) {
     log(it.id, who(req), `checklist ${v ? "signed" : "cleared"}: ${k}`, clean(req.body?.note));
     res.json(getItem(it.id));
   });
-  app.post("/api/desk/items/:id/verify", need("auditor"), (req, res) => {
+  app.post("/api/desk/items/:id/verify", need("auditor"), async (req, res) => {
     const it = getItem(String(req.params.id)); if (!it) return res.status(404).json({ message: "Not found." });
     if (it.status !== "Under Review") return res.status(409).json({ message: "Only items under review can be verified." });
     const missing = CHECKS.filter((c) => !it.checklist?.[c]);
@@ -485,6 +643,10 @@ export function registerDesk(app: Express, ctx: Ctx) {
     if (!format) return res.status(400).json({ message: "Choose ዜና (Daily News) or ስቱዲዮ ፓነል (Studio Panel)." });
     // breaking news goes straight to the active queue; the rest joins it at the next hourly run
     const st = it.priority === "breaking" ? "Uncompleted" : "Verified";
+    if (!it.script?.en || it.script.format !== format) {
+      try { let facts = String((db.prepare("SELECT article FROM desk_items WHERE id=?").get(it.id) as any)?.article || ""); if (!facts) facts = (await gather(it)).text || `${it.title}\n${it.body}`; await makeScript(ctx, it, format, facts); }
+      catch (e) { console.error("desk script on verify", e); }
+    }
     db.prepare("UPDATE desk_items SET status=?, format=?, verified_at=?, queued_at=?, updated_at=? WHERE id=?").run(st, format, now(), st === "Uncompleted" ? now() : "", now(), it.id);
     log(it.id, who(req), `status Under Review → Verified (${format === "news" ? "ዜና" : "ስቱዲዮ ፓነል"})`, clean(req.body?.note));
     if (st === "Uncompleted") log(it.id, who(req), "status Verified → Uncompleted", "breaking: queued immediately");
@@ -503,8 +665,11 @@ export function registerDesk(app: Express, ctx: Ctx) {
     let it = getItem(String(req.params.id)); if (!it) return res.status(404).json({ message: "Not found." });
     const grace = settings().graceHours, am = req.body?.lang === "am";
     const ready = it.status === "Uncompleted" || (it.status === "Published" && it.hidden_until > now());
-    if (am && ready && !it.am?.full) { try { await translateFull(ctx, it); it = getItem(it.id)!; } catch (e) { return ctx.fail(res, e); } }
-    const copyText2 = (x: any) => (am ? copyTextAm(x) : copyText(x));
+    if (am && ready) {
+      try { if (it.script?.en && !it.script?.am) await translateScript(ctx, it); else if (!it.script?.en && !it.am?.full) await translateFull(ctx, it); it = getItem(it.id)!; }
+      catch (e) { return ctx.fail(res, e); }
+    }
+    const copyText2 = (x: any) => copyText(x, am);
     if (it.status === "Uncompleted") {
       const until = new Date(Date.now() + grace * 3600e3).toISOString();
       db.prepare("UPDATE desk_items SET status='Published', copied_at=?, hidden_until=?, updated_at=? WHERE id=?").run(now(), until, now(), it.id);

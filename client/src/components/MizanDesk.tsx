@@ -14,6 +14,7 @@ type Item = {
   secondary_url: string; media_url: string; status: string; priority: string; format: string; balance: string; analysis: any; tags: string[]; checklist: Record<string, { by: string; at: string } | null>;
   created_by: string; created_at: string; updated_at: string; copied_at: string; hidden_until: string; copyReady?: boolean;
   am?: { title?: string; summary?: string; tags?: string[]; full?: any };
+  script?: { id?: string; format?: string; en?: any; am?: any; created?: string }; article_note?: string; article_url?: string; article_len?: number;
 };
 type View = "queue" | "review" | "drafts" | "trends" | "new" | "archive" | "log" | "settings";
 const TOKEN = "mizanDeskToken";
@@ -304,7 +305,7 @@ function ItemCard({ it, me, api, toast, onChange, onGone, transl }: { it: Item; 
           {/* Auditor workspace */}
           {auditor && it.status === "Under Review" && (
             <div className="space-y-2 rounded-lg border border-border p-2">
-              <Button size="sm" variant="secondary" onClick={async () => { const r = await act("an", `/items/${it.id}/analyze`); if (r) { onChange(r); if (!format && r.analysis?.format) setFormat(r.analysis.format); } }} disabled={!!busy} data-testid={`button-desk-analyze-${it.id}`}>{busy === "an" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} {t("ጥልቅ ትንተና", "Deep analysis")}</Button>
+              <Button size="sm" variant="secondary" onClick={async () => { const r = await act("an", `/items/${it.id}/analyze`, { lang, format: format || undefined }); if (r) { onChange(r); if (!format && r.analysis?.format) setFormat(r.analysis.format); } }} disabled={!!busy} data-testid={`button-desk-analyze-${it.id}`}>{busy === "an" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} {t("ጥልቅ ትንተና", "Deep analysis")}</Button>
               {lang === "am" && a.summary && !fam && <Button size="sm" variant="secondary" onClick={translateFull} disabled={!!busy} className="ml-2">{busy === "tr" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Languages className="h-4 w-4" />} ትንተናውን ተርጉም</Button>}
               {a.summary && (
                 <div className="space-y-1 rounded bg-secondary/50 p-2 text-xs">
@@ -319,6 +320,7 @@ function ItemCard({ it, me, api, toast, onChange, onGone, transl }: { it: Item; 
                   {!!a.perspectives?.length && <div><b>{t("አመለካከቶች", "Perspectives")}:</b> <Badge tone={balanceTone(a.balance) as any}>⚖ {balanceLabel(a.balance, t)}</Badge><ul className="ml-4 list-disc">{(fam?.perspectives?.length ? fam.perspectives : a.perspectives).map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></div>}
                 </div>
               )}
+              <ScriptPanel it={it} busy={busy} canRewrite onTranslate={async () => { const r = await act("str", `/items/${it.id}/script/translate`); if (r) onChange(r); }} onRewrite={async () => { const r = await act("script", `/items/${it.id}/script`, { format: format || it.analysis?.format || "news", lang, refetch: true }); if (r) onChange(r); }} />
               <div className="space-y-1.5">
                 <Button size="sm" variant="secondary" onClick={async () => { const r = await act("find", `/items/${it.id}/find-sources`); if (r) setFound(r.results); }} disabled={!!busy} data-testid={`button-desk-find-${it.id}`}>{busy === "find" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />} {t("ሁለተኛ ምንጭ ፈልግ", "Find Secondary Source")}</Button>
                 {found && !found.length && <p className="text-xs text-muted-foreground">{t("ተመሳሳይ ዜና የዘገበ ሌላ ሚዲያ አልተገኘም። ሊንኩን በእጅ ለጥፍ።", "No other outlet reporting this story was found. Paste a link by hand.")}</p>}
@@ -362,8 +364,9 @@ function ItemCard({ it, me, api, toast, onChange, onGone, transl }: { it: Item; 
             </div>
           )}
 
+          {(it.status === "Uncompleted" || it.status === "Published" || it.status === "Verified") && <ScriptPanel it={it} busy={busy} canRewrite={auditor && it.status !== "Published"} onTranslate={async () => { const r = await act("str", `/items/${it.id}/script/translate`); if (r) onChange(r); }} onRewrite={async () => { const r = await act("script", `/items/${it.id}/script`, { format: it.format, lang, refetch: true }); if (r) onChange(r); }} />}
           {/* panel content preview in queue */}
-          {it.format === "panel" && (it.status === "Uncompleted" || it.status === "Published") && a.background && (
+          {it.format === "panel" && !it.script?.en && (it.status === "Uncompleted" || it.status === "Published") && a.background && (
             <div className="rounded bg-secondary/50 p-2 text-xs"><b>{t("ዳራ", "Background")}:</b> {fam?.background || a.background}{!!a.panel_prompts?.length && <ol className="ml-4 mt-1 list-decimal">{(fam?.panel_prompts?.length ? fam.panel_prompts : a.panel_prompts).map((c: string, i: number) => <li key={i}>{c}</li>)}</ol>}</div>
           )}
 
@@ -388,6 +391,43 @@ function ItemCard({ it, me, api, toast, onChange, onGone, transl }: { it: Item; 
         </>)}
         <Button size="sm" variant="ghost" onClick={async () => { if (log) { setLog(null); return; } const r = await act("log", `/log?item=${it.id}`, undefined, "GET"); if (r) { setLog(r.items); setOpen(true); } }}><History className="h-4 w-4" /> {t("ታሪክ", "Log")}</Button>
       </div>
+    </div>
+  );
+}
+
+const plist = (x: any): string[] => (Array.isArray(x) ? x : x ? [x] : []).map((p: any) => String(p).trim()).filter(Boolean);
+/** the full broadcast script, shown with section headings (the copied text is the narration itself) */
+function ScriptPanel({ it, busy, onTranslate, onRewrite, canRewrite }: { it: Item; busy: string; onTranslate: () => void; onRewrite: () => void; canRewrite: boolean }) {
+  const t = useT(), lang = useContext(LangCtx);
+  const [full, setFull] = useState(it.status === "Under Review");
+  const sc = it.script || {};
+  const useAm = lang === "am" && !!sc.am, s0 = useAm ? sc.am : sc.en;
+  if (!sc.en) return canRewrite ? <Button size="sm" variant="secondary" onClick={onRewrite} disabled={!!busy}>{busy === "script" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} {t("የብሮድካስት ስክሪፕት አዘጋጅ", "Write broadcast script")}</Button> : null;
+  const panel = sc.format === "panel";
+  const blocks: [string, string[]][] = panel
+    ? [[t("መግቢያ", "Framing"), plist(s0.framing)], [t("እውነታዎች", "The facts"), plist(s0.facts)], [s0.side_a?.label || "A", plist(s0.side_a?.arguments)], [s0.side_b?.label || "B", plist(s0.side_b?.arguments)], [t("ዋናው ጉዳይ", "What is at stake"), plist(s0.stakes)], [t("የውይይት ጥያቄዎች", "Discussion questions"), plist(s0.questions)], [t("ማጠቃለያ", "Closing takeaway"), plist(s0.takeaway)]]
+    : [[t("መክፈቻ", "Opening"), plist(s0.hook)], [t("ምን ተፈጠረ", "What happened"), plist(s0.happened)], [t("ዳራ", "Context & background"), plist(s0.context)], [t("ትንተና እና አንድምታ", "Analysis & implications"), plist(s0.analysis)], [t("የተለያዩ አመለካከቶች", "Perspectives"), plist(s0.perspectives)], [t("ቀጥሎ የሚጠበቀው", "What to watch next"), plist(s0.next)]];
+  const words = blocks.flatMap((b) => b[1]).join(" ").split(/\s+/).filter(Boolean).length;
+  const mins = Math.max(1, Math.round(words / (useAm ? 110 : 150)));
+  return (
+    <div className="space-y-1.5 rounded-lg border border-primary/40 bg-primary/5 p-2" data-testid={`panel-desk-script-${it.id}`}>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <b>📰 {t("የብሮድካስት ስክሪፕት", "Broadcast script")}</b>
+        <Badge tone="green">{panel ? t("ስቱዲዮ ፓነል", "Studio Panel") : t("ዜና", "News")}</Badge>
+        <span className="text-muted-foreground">{words} {t("ቃላት", "words")} · ≈ {mins} {t("ደቂቃ", "min")}</span>
+        {lang === "am" && !sc.am && <Button size="sm" variant="secondary" className="h-7 px-2 text-xs" onClick={onTranslate} disabled={!!busy}>{busy === "str" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Languages className="h-3 w-3" />} ወደ አማርኛ ተርጉም</Button>}
+        {canRewrite && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onRewrite} disabled={!!busy}>{busy === "script" ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />} {t("እንደገና ጻፍ", "Rewrite")}</Button>}
+      </div>
+      {it.article_note && <p className="text-[10px] text-muted-foreground">{t("የተነበበው ጽሑፍ", "Article text read")}: {it.article_note}</p>}
+      {s0.insufficient && <p className="rounded bg-amber-100 p-1.5 text-[11px] text-amber-900">⚠ {t("ምንጩ በቂ መረጃ የለውም፤ ሁለተኛ ምንጭ ጨምረህ \"እንደገና ጻፍ\" ን ተጫን።", "The source is thin — add a secondary source and tap Rewrite.")} {s0.note}</p>}
+      <div className={`space-y-1.5 text-sm ${full ? "" : "max-h-40 overflow-hidden"}`}>
+        {s0.title && <div className="font-semibold">{s0.title}</div>}
+        {blocks.filter((b) => b[1].length).map(([h, ps]) => (
+          <div key={h}><div className="text-[11px] font-bold uppercase text-primary">{h}</div>
+            {ps.map((p, i) => (panel && !["Framing", "መግቢያ", "What is at stake", "ዋናው ጉዳይ", "Closing takeaway", "ማጠቃለያ"].includes(h) ? <div key={i} className="ml-3">• {p}</div> : <p key={i} className="mb-1 whitespace-pre-wrap">{p}</p>))}</div>
+        ))}
+      </div>
+      <button type="button" onClick={() => setFull(!full)} className="text-xs font-medium text-primary">{full ? t("አሳንስ", "Show less") : t("ሙሉውን አሳይ", "Show full script")}</button>
     </div>
   );
 }
