@@ -13,6 +13,7 @@ import { registerAvatar } from "./avatar";
 import { registerGlobal } from "./global";
 import { registerDesk } from "./desk";
 import { addBumpers } from "./bumpers";
+import { registerReward } from "./reward";
 import { registerFeatures, LANGS, scriptJSON, sysFor, speak } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
 
@@ -165,6 +166,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerAvatar(app, { MEDIA, fail, PUB });
   registerGlobal(app, { llmJSON, fail, PUB, MEDIA, audioDuration }); // English "Mizan Media Global" page (separate routes)
   registerDesk(app, { llmJSON, fail, MEDIA }); // "Mizan Desk / ሚዛን ዴስክ" editorial & verification desk (separate routes + desk.db)
+  registerReward(app, { fail }); // "Mizan Reward / ሚዛን ሪዋርድ" giveaway: /reward + hidden admin (separate routes + reward.db)
 
   app.get("/api/trends", async (_req, res) => {
     try { res.json(await fetchTrends()); } catch (e) { fail(res, e); }
