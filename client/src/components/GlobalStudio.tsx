@@ -452,7 +452,7 @@ export default function GlobalStudio() {
   const actx = useRef<{ ac: AudioContext; dest: MediaStreamAudioDestinationNode } | null>(null);
   const run = useRef<{ raf: number; t0: number; rec?: MediaRecorder } | null>(null);
   const [playing, setPlaying] = useState<"" | "play" | "rec">("");
-  const [video, setVideo] = useState<{ url: string; ext: string; blob: Blob; name: string; converting?: boolean } | null>(null);
+  const [video, setVideo] = useState<{ url: string; ext: string; blob: Blob; name: string; converting?: boolean; server?: string; share?: Blob | null; sharePrep?: boolean } | null>(null);
   const storyTicker = useMemo(() => {
     // the ticker follows the story being read (its own facts), then real headlines from the feed — never invented news
     const facts = (p.pack?.body || []).map((b) => b.trim()).filter(Boolean).map((b) => (b.split(/\s+/).length > 14 ? b.split(/\s+/).slice(0, 14).join(" ") + "…" : b));
@@ -617,8 +617,9 @@ export default function GlobalStudio() {
       const r = await fetch(`${API_BASE}/api/global/finish?audio=${encodeURIComponent(url)}`, { method: "POST", headers: { "Content-Type": "video/mp4" }, body: silent });
       const j = await r.json(); if (!r.ok || !j.converted) throw new Error(j.message || "Could not add the voice");
       const blob = new Blob([await (await fetch(media(j.url))).blob()], { type: "video/mp4" });
-      setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: "mp4", blob, name: "mizan-media-global.mp4" }; });
+      setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: "mp4", blob, name: "mizan-media-global.mp4", server: j.url }; });
       toast({ title: "Video ready ✅", description: "MP4 with sound — share it or download it below." });
+      void prepareShare(blob, j.url);
     } catch (e: any) {
       if (String(e?.message) !== "cancelled") toast({ title: "Fast export failed — recording in real time instead", description: String(e?.message || e).slice(0, 140) });
       if (String(e?.message) !== "cancelled") { setExportPct(null); setPlaying(""); paint(0, false); await start(true); return true; }
@@ -635,17 +636,32 @@ export default function GlobalStudio() {
       const j = await r.json(); if (!r.ok || !j.converted) throw new Error(j.message || "conversion failed");
       const mp4 = await (await fetch(media(j.url))).blob();
       const blob = new Blob([mp4], { type: "video/mp4" });
-      setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: "mp4", blob, name: "mizan-media-global.mp4" }; });
+      setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: "mp4", blob, name: "mizan-media-global.mp4", server: j.url }; });
       toast({ title: "Video ready ✅", description: "MP4 with sound — share it or download it below." });
+      void prepareShare(blob, j.url);
     } catch {
       setVideo((v) => (v ? { ...v, converting: false } : v));
       toast({ title: "Video ready ✅", description: "Saved as recorded on this phone — share it or download it below." });
+      void prepareShare(raw, "");
     }
+  }
+  /** Android's share sheet refuses files over ~50 MB, so a lighter copy (same picture, smaller file) is made for sharing.
+   *  Download always gives the full-quality file. */
+  const SHARE_MAX = 45 * 1024 * 1024;
+  async function prepareShare(blob: Blob, server: string) {
+    if (blob.size <= SHARE_MAX) { setVideo((v) => (v ? { ...v, share: blob, sharePrep: false } : v)); return; }
+    setVideo((v) => (v ? { ...v, sharePrep: true } : v));
+    try {
+      const r = await fetch(`${API_BASE}/api/global/sharecopy${server ? `?name=${encodeURIComponent(server)}` : ""}`, server ? { method: "POST" } : { method: "POST", headers: { "Content-Type": blob.type || "video/webm" }, body: blob });
+      const j = await r.json(); if (!r.ok) throw new Error(j.message);
+      const small = new Blob([await (await fetch(media(j.url))).blob()], { type: "video/mp4" });
+      setVideo((v) => (v ? { ...v, share: small, sharePrep: false } : v));
+    } catch { setVideo((v) => (v ? { ...v, share: null, sharePrep: false } : v)); }
   }
   const post = p.pack ? `${p.pack.title}\n\n${p.pack.caption}\n\n${p.pack.hashtags.filter(Boolean).join(" ")}` : "";
   const postCaption = p.pack ? `${p.pack.caption}\n\n${p.pack.hashtags.filter(Boolean).join(" ")}`.trim() : "";
   // the File is made before the tap, so the share sheet opens inside the tap itself (no lost permission)
-  const shareFile = useMemo(() => (video && !video.converting ? new File([video.blob], video.name, { type: video.blob.type || "video/mp4" }) : null), [video]);
+  const shareFile = useMemo(() => (video && !video.converting && video.share ? new File([video.share], video.name.replace(/\.webm$/, ".mp4"), { type: video.share.type || "video/mp4" }) : null), [video]);
   const shareVideo = () => {
     if (!video) return;
     shareGlobalVideo(shareFile, video.url, video.name, postCaption).then((r) => toast({ title: r.ok ? "Share" : r.fallback ? "Saved for posting" : "Sharing cancelled", description: r.message }));
@@ -807,8 +823,9 @@ export default function GlobalStudio() {
               <h3 className="text-sm font-semibold">4 · Share & post</h3>
               <video src={video.url} controls playsInline className="w-full rounded" />
               {video.converting && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> Making the MP4 for all platforms…</p>}
+              {video.sharePrep && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> Making a lighter copy for the phone's share menu (Android allows up to ~50 MB)…</p>}
               <div className="grid grid-cols-2 gap-2">
-                <Button onClick={shareVideo} disabled={video.converting} data-testid="button-global-share"><Send className="h-4 w-4" /> Share</Button>
+                <Button onClick={shareVideo} disabled={video.converting || video.sharePrep} data-testid="button-global-share">{video.sharePrep ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} {video.sharePrep ? "Preparing…" : "Share"}</Button>
                 <a href={video.url} download={video.name} className="block"><Button variant="secondary" className="w-full" data-testid="button-global-download"><Download className="h-4 w-4" /> Download</Button></a>
               </div>
               <p className="text-[11px] text-muted-foreground">Share opens your phone's menu (TikTok, YouTube, Instagram, Facebook, WhatsApp…). The caption and hashtags are copied automatically — just paste.</p>

@@ -236,6 +236,28 @@ export function registerGlobal(app: Express, ctx: Ctx) {
     } catch (e) { ctx.fail(res, e); }
   });
 
+  // smaller copy for the phone's share sheet: Android's share refuses files over ~50 MB ("Permission denied")
+  app.post("/api/global/sharecopy", express.raw({ type: "*/*", limit: "400mb" }), async (req, res) => {
+    try {
+      const id = crypto.randomBytes(6).toString("hex");
+      let src = "";
+      const name = String(req.query.name || "").split("?")[0];
+      if (name) src = path.join(ctx.MEDIA, path.basename(name));
+      else if ((req.body as Buffer)?.length) { src = path.join(ctx.MEDIA, `global-share-src-${id}.${String(req.headers["content-type"] || "").includes("mp4") ? "mp4" : "webm"}`); fs.writeFileSync(src, req.body as Buffer); }
+      if (!src || !fs.existsSync(src)) return res.status(400).json({ message: "Video not found — export it again." });
+      const dur = (await ctx.audioDuration(src).catch(() => 0)) || 60;
+      const out = path.join(ctx.MEDIA, `mizan-media-global-share-${id}.mp4`);
+      const LIMIT = 44 * 1024 * 1024;
+      for (const f of [1, 0.8, 0.6]) {
+        const v = Math.round(Math.max(450_000, Math.min(4_000_000, ((LIMIT * 8) / dur - 128_000) * f)));
+        const ok = await ffmpeg(["-i", src, "-c:v", "libx264", "-preset", "veryfast", "-b:v", String(v), "-maxrate", String(Math.round(v * 1.25)), "-bufsize", String(v * 2), "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-movflags", "+faststart", out]);
+        if (!ok) return res.status(500).json({ message: "Could not prepare the video for sharing." });
+        if (fs.statSync(out).size <= LIMIT * 1.08) break;
+      }
+      res.json({ url: `/api/media/${path.basename(out)}`, size: fs.statSync(out).size });
+    } catch (e) { ctx.fail(res, e); }
+  });
+
   // finished video from the phone (WebM/MP4 from the canvas recorder) → H.264/AAC MP4 that every platform accepts
   app.post("/api/global/finish", express.raw({ type: "*/*", limit: "400mb" }), async (req, res) => {
     try {
