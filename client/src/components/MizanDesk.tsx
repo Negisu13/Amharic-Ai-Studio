@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { API_BASE } from "@/lib/queryClient";
-import { Loader2, ShieldCheck, PenLine, LogOut, RefreshCw, Copy, ExternalLink, Archive, History, Send, Undo2, Trash2, Sparkles, CheckSquare, Square, Upload, Settings, Languages } from "lucide-react";
+import { Loader2, ShieldCheck, PenLine, LogOut, RefreshCw, Copy, ExternalLink, Archive, History, Send, Undo2, Trash2, Sparkles, CheckSquare, Square, Upload, Settings, Languages, Search } from "lucide-react";
 
 type Role = "editor" | "auditor";
 type Item = {
@@ -224,6 +224,7 @@ function ItemCard({ it, me, api, toast, onChange, onGone, transl }: { it: Item; 
   const [busy, setBusy] = useState("");
   const [edit, setEdit] = useState(false), [draft, setDraft] = useState({ title: it.title, body: it.body, url: it.url, source: it.source, published_at: it.published_at, priority: it.priority });
   const [sec, setSec] = useState(it.secondary_url), [note, setNote] = useState("");
+  const [found, setFound] = useState<any[] | null>(null);
   const [format, setFormat] = useState<string>(it.format || it.analysis?.format || "");
   const [log, setLog] = useState<any[] | null>(null);
   const a = it.analysis || {};
@@ -313,11 +314,25 @@ function ItemCard({ it, me, api, toast, onChange, onGone, transl }: { it: Item; 
                   {!!a.quotes?.length && <div><b>{t("ጥቅሶች", "Quotes")}:</b><ul className="ml-4 list-disc">{(fam?.quotes?.length ? fam.quotes : a.quotes).map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></div>}
                   {!!a.numbers?.length && <div><b>{t("ቁጥሮች", "Numbers")}:</b><ul className="ml-4 list-disc">{(fam?.numbers?.length ? fam.numbers : a.numbers).map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></div>}
                   {!!a.neutrality_issues?.length && <div className="text-red-700"><b>{t("የገለልተኝነት ማስጠንቀቂያ", "Neutrality flags")}:</b><ul className="ml-4 list-disc">{(fam?.neutrality_issues?.length ? fam.neutrality_issues : a.neutrality_issues).map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></div>}
-                  {!!a.secondary_sources?.length && <p><b>{t("የሚያረጋግጡ ምንጮች", "Confirm with")}:</b> {a.secondary_sources.join("; ")}</p>}
-                  {a.format && <p><b>{t("የሚመከረው ቅርጸት", "Suggested format")}:</b> {a.format === "panel" ? t("ስቱዲዮ ፓነል", "Studio Panel") : t("ዜና", "News")} — {a.format_reason}</p>}
+                  {!!a.secondary_sources?.length && <p><b>{t("የሚያረጋግጡ ምንጮች", "Confirm with")}:</b> {(fam?.secondary_sources?.length ? fam.secondary_sources : a.secondary_sources).join("; ")}</p>}
+                  {a.format && <p><b>{t("የሚመከረው ቅርጸት", "Suggested format")}:</b> {a.format === "panel" ? t("ስቱዲዮ ፓነል", "Studio Panel") : t("ዜና", "News")} — {fam?.format_reason || a.format_reason}</p>}
                   {!!a.perspectives?.length && <div><b>{t("አመለካከቶች", "Perspectives")}:</b> <Badge tone={balanceTone(a.balance) as any}>⚖ {balanceLabel(a.balance, t)}</Badge><ul className="ml-4 list-disc">{(fam?.perspectives?.length ? fam.perspectives : a.perspectives).map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></div>}
                 </div>
               )}
+              <div className="space-y-1.5">
+                <Button size="sm" variant="secondary" onClick={async () => { const r = await act("find", `/items/${it.id}/find-sources`); if (r) setFound(r.results); }} disabled={!!busy} data-testid={`button-desk-find-${it.id}`}>{busy === "find" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />} {t("ሁለተኛ ምንጭ ፈልግ", "Find Secondary Source")}</Button>
+                {found && !found.length && <p className="text-xs text-muted-foreground">{t("ተመሳሳይ ዜና የዘገበ ሌላ ሚዲያ አልተገኘም። ሊንኩን በእጅ ለጥፍ።", "No other outlet reporting this story was found. Paste a link by hand.")}</p>}
+                {found?.map((r) => (
+                  <div key={r.url} className={`rounded border p-2 text-xs ${it.secondary_url === r.url ? "border-green-600 bg-green-50" : "border-border"}`} data-testid="card-desk-found">
+                    <div className="flex items-center gap-1"><b>{r.outlet}</b>{r.credible && <Badge tone="green">✓ {t("ታዋቂ ሚዲያ", "Known outlet")}</Badge>}<span className="ml-auto text-[10px] text-muted-foreground">{r.published ? fmtT(r.published) : ""}</span></div>
+                    <div className="mt-0.5">{r.title}</div>
+                    <div className="mt-1 flex gap-2">
+                      <a href={r.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded border border-border px-2 py-1"><ExternalLink className="h-3 w-3" /> {t("ክፈት / አረጋግጥ", "Open / verify")}</a>
+                      <Button size="sm" className="h-7 px-2 text-xs" onClick={async () => { setSec(r.url); const x = await act("sec", `/items/${it.id}/sources`, { secondary_url: r.url, outlet: r.outlet }); if (x) { onChange(x); toast({ title: t("ሁለተኛ ምንጭ ተቀምጧል", "Secondary source saved"), description: t("ዜናውን ከፍተህ አረጋግጥ፤ ከዚያ ሳጥን ቁ.2ን ምልክት አድርግ።", "Open and verify it, then tick box 2.") }); } }} disabled={!!busy || it.secondary_url === r.url} data-testid="button-desk-select-source">{it.secondary_url === r.url ? t("✓ ተመርጧል", "✓ Selected") : t("ምረጥ", "Select")}</Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
               <div className="flex gap-1.5">
                 <Input value={sec} onChange={(e) => setSec(e.target.value)} placeholder={t("ሁለተኛ ታማኝ ምንጭ (ሊንክ)", "Secondary credible source (URL)")} className="h-8 text-xs" data-testid={`input-desk-secondary-${it.id}`} />
                 <Button size="sm" variant="secondary" onClick={async () => { const r = await act("sec", `/items/${it.id}/sources`, { secondary_url: sec }); if (r) onChange(r); }} disabled={!!busy || sec === it.secondary_url}>{t("አስቀምጥ", "Save")}</Button>

@@ -145,7 +145,7 @@ async function rss(url: string) {
   return (x.match(/<item[\s\S]*?<\/item>|<entry[\s\S]*?<\/entry>/gi) || []).map((it) => ({
     title: tag(it, "title"), link: tag(it, "link") || (it.match(/<link[^>]*href="([^"]+)"/i)?.[1] ?? ""),
     at: tag(it, "pubDate") || tag(it, "updated") || tag(it, "published"), desc: tag(it, "description") || tag(it, "summary"),
-    source: tag(it, "source"), traffic: tag(it, "ht:approx_traffic"), news: (it.match(/<ht:news_item_url>([\s\S]*?)<\/ht:news_item_url>/gi) || []).map((m) => unxml(m.replace(/<\/?ht:news_item_url>/g, ""))),
+    source: tag(it, "source"), sourceUrl: it.match(/<source[^>]*url="([^"]+)"/i)?.[1] ?? "", traffic: tag(it, "ht:approx_traffic"), news: (it.match(/<ht:news_item_url>([\s\S]*?)<\/ht:news_item_url>/gi) || []).map((m) => unxml(m.replace(/<\/?ht:news_item_url>/g, ""))),
   }));
 }
 const GN = (q: string) => `https://news.google.com/rss/search?q=${encodeURIComponent(q)}+when:1d&hl=en-US&gl=US&ceid=US:en`;
@@ -222,6 +222,41 @@ Return JSON: {"items":[{"id":"T0","news":true,"sentiment":"neutral","demand":7,"
   return n;
 }
 
+// ---------- secondary-source finder ----------
+const CREDIBLE = ["reuters.com", "apnews.com", "bbc.co.uk", "bbc.com", "aljazeera.com", "theguardian.com", "nytimes.com", "washingtonpost.com", "cnn.com", "npr.org", "france24.com", "dw.com", "bloomberg.com", "ft.com", "afp.com", "lemonde.fr", "wsj.com", "economist.com", "cbsnews.com", "nbcnews.com", "abcnews.go.com", "politico.com", "axios.com", "voanews.com", "un.org", "africanews.com", "theeastafrican.co.ke", "addisstandard.com", "thereporterethiopia.com", "fanabc.com", "ena.et", "aa.com.tr", "euronews.com", "independent.co.uk", "telegraph.co.uk", "skynews.com", "time.com", "cnbc.com", "forbes.com", "nikkei.com", "scmp.com", "thehindu.com", "abc.net.au"];
+const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, "").toLowerCase(); } catch { return ""; } };
+const STOP = new Set("the a an and or of to in on for at by with from as is are was were be been has have had it its this that after over into says said say new will would could about amid against than more most".split(" "));
+const words = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9\u00c0-\u024f ]+/g, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)));
+export async function findSecondary(it: any) {
+  const a = it.analysis || {};
+  const primaryHost = host(it.url).includes("news.google.") ? "" : host(it.url);
+  const primaryName = String(it.source || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const tw = words(it.title);
+  const ents = [...(a.entities?.people || []), ...(a.entities?.places || []), ...(a.entities?.organizations || [])].slice(0, 4);
+  const queries = [Array.from(tw).slice(0, 9).join(" "), ents.length ? `${ents.join(" ")} ${Array.from(tw).slice(0, 4).join(" ")}` : ""].filter(Boolean);
+  const seen = new Set<string>(), out: any[] = [];
+  for (const q of queries) {
+    let items: any[] = [];
+    try { items = await rss(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}+when:7d&hl=en-US&gl=US&ceid=US:en`); } catch { continue; }
+    for (const r of items) {
+      const cut = r.title.lastIndexOf(" - ");
+      const title = cut > 20 ? r.title.slice(0, cut).trim() : r.title;
+      const outlet = (r.source || (cut > 20 ? r.title.slice(cut + 3) : "")).trim();
+      const h = host(r.sourceUrl);
+      // a different outlet only (not the primary source)
+      if (!outlet || (primaryHost && h && (h === primaryHost || h.endsWith(`.${primaryHost}`))) || (primaryName && outlet.toLowerCase().replace(/\s+/g, " ").includes(primaryName.split(/[.\s]/)[0]))) continue;
+      const key = `${outlet.toLowerCase()}`; if (seen.has(key)) continue;
+      const rw = words(title); let inter = 0; tw.forEach((w) => rw.has(w) && inter++);
+      const score = inter / Math.max(1, Math.min(tw.size, rw.size));
+      if (score < 0.3) continue; // must be the same story
+      seen.add(key);
+      out.push({ outlet, title, url: r.link, site: h, published: r.at ? new Date(r.at).toISOString() : "", score: +score.toFixed(2), credible: CREDIBLE.some((d) => h === d || h.endsWith(`.${d}`)) });
+    }
+    if (out.filter((x) => x.credible).length >= 3) break;
+  }
+  return out.sort((x, y) => Number(y.credible) - Number(x.credible) || y.score - x.score).slice(0, 3);
+}
+
 // ---------- pre-analysis ----------
 async function analyze(ctx: Ctx, it: any) {
   const a = await ctx.llmJSON("You are a senior fact-checking editor following international journalism standards (accuracy, attribution, fairness, independence). You never add facts. Output JSON only.", `Analyse this item for the verification desk.
@@ -273,8 +308,8 @@ Return JSON: {"items":[{"i":0,"title":"","summary":"","tags":[""]}]}`);
 async function translateFull(ctx: Ctx, it: any) {
   const a = it.analysis || {};
   const out = await ctx.llmJSON(AM_SYS, `Translate this whole news item into Amharic. Keep paragraph breaks.
-${JSON.stringify({ title: it.title, body: String(it.body || "").slice(0, 9000), summary: a.summary || "", claims: a.claims || [], quotes: a.quotes || [], numbers: a.numbers || [], neutrality_issues: a.neutrality_issues || [], background: a.background || "", perspectives: a.perspectives || [], panel_prompts: a.panel_prompts || [] })}
-Return JSON with the same keys: {"title":"","body":"","summary":"","claims":[],"quotes":[],"numbers":[],"neutrality_issues":[],"background":"","perspectives":[],"panel_prompts":[]}`);
+${JSON.stringify({ title: it.title, body: String(it.body || "").slice(0, 9000), summary: a.summary || "", claims: a.claims || [], quotes: a.quotes || [], numbers: a.numbers || [], neutrality_issues: a.neutrality_issues || [], background: a.background || "", perspectives: a.perspectives || [], panel_prompts: a.panel_prompts || [], format_reason: a.format_reason || "", secondary_sources: a.secondary_sources || [] })}
+Return JSON with the same keys: {"title":"","body":"","summary":"","claims":[],"quotes":[],"numbers":[],"neutrality_issues":[],"background":"","perspectives":[],"panel_prompts":[],"format_reason":"","secondary_sources":[]}`);
   saveAm(it.id, { full: out || {}, fullSrc: srcHash(it), title: out?.title || it.am?.title, src: srcHash(it) });
   return out;
 }
@@ -409,8 +444,17 @@ export function registerDesk(app: Express, ctx: Ctx) {
       const merged = { ...it.analysis, ...a };
       db.prepare("UPDATE desk_items SET analysis=?, tags=?, balance=?, link_status=COALESCE(?, link_status), archive_url=COALESCE(?, archive_url), updated_at=? WHERE id=?")
         .run(JSON.stringify(merged), JSON.stringify(Array.from(new Set([...(it.tags || []), ...((a.tags as string[]) || [])])).slice(0, 14)), clean(a.balance), lc ? lc.status : null, lc && lc.archive ? lc.archive : null, now(), it.id);
+      saveAm(it.id, { full: null, fullSrc: "" }); // the analysis changed: its Amharic version is redone on request
       log(it.id, who(req), "deep analysis", lc ? `primary link: ${lc.status}${lc.archive ? " · archived" : ""}` : "");
       res.json(getItem(it.id));
+    } catch (e) { ctx.fail(res, e); }
+  });
+  app.post("/api/desk/items/:id/find-sources", need("auditor"), async (req, res) => {
+    try {
+      const it = getItem(String(req.params.id)); if (!it) return res.status(404).json({ message: "Not found." });
+      const results = await findSecondary(it);
+      log(it.id, who(req), "secondary-source search", `${results.length} result(s): ${results.map((r) => r.outlet).join(", ")}`);
+      res.json({ results });
     } catch (e) { ctx.fail(res, e); }
   });
   app.post("/api/desk/items/:id/sources", need("auditor"), (req, res) => {
@@ -418,7 +462,7 @@ export function registerDesk(app: Express, ctx: Ctx) {
     if (it.status !== "Under Review") return res.status(409).json({ message: "Only items under review." });
     const sec = clean(req.body?.secondary_url);
     db.prepare("UPDATE desk_items SET secondary_url=?, updated_at=? WHERE id=?").run(sec, now(), it.id);
-    log(it.id, who(req), "source link update", `secondary: ${sec}`);
+    log(it.id, who(req), "source link update", `secondary: ${sec}${req.body?.outlet ? ` (${clean(req.body.outlet)}, selected from search)` : ""}`);
     res.json(getItem(it.id));
   });
   app.post("/api/desk/items/:id/check", need("auditor"), (req, res) => {
