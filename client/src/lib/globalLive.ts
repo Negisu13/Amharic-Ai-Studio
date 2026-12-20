@@ -207,6 +207,15 @@ export function drawBackdropScene(ctx: CanvasRenderingContext2D, r: Rig, bg: HTM
   drawDesk(ctx, deskTop, logo);
   ctx.restore();
 }
+const softs = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
+function softOf(bg: HTMLImageElement) {
+  let c = softs.get(bg);
+  if (!c) {
+    c = document.createElement("canvas"); c.width = 72; c.height = Math.max(2, Math.round((72 * bg.height) / bg.width));
+    const x = c.getContext("2d")!; x.filter = "blur(2px) brightness(0.45)"; x.drawImage(bg, 0, 0, c.width, c.height); softs.set(bg, c);
+  }
+  return c;
+}
 export type DeskSeat = { deskY: number; x: number; fh: number }; // desk top, seat centre, anchor face height — fractions of the photo
 /** A studio photo with its own desk (e.g. the Mizan gold studio): the anchor is seated at the desk at true scale,
  *  behind it. Full studio = the whole photo; Medium = filled frame; Close = the anchor at the desk. */
@@ -220,13 +229,12 @@ export function drawDeskStudio(ctx: CanvasRenderingContext2D, r: Rig, bg: HTMLIm
   const cover = Math.max(W / bw, H / bh);
   // the desk top always lands just above the caption area, so captions and the name strip never cover the anchor
   const DESK_Y = 790;
-  const s = lz(cover * 1.35, cover * 1.9, cover * 2.6, zoom); // always fills the frame (no empty bands)
+  const s = lz(W / bw, cover * 1.1, cover * 1.6, zoom); // 0 = the whole studio, edge to edge
   const ox = bw * s <= W ? (W - bw * s) / 2 : Math.min(0, Math.max(W - bw * s, W / 2 - fxI * s));
   const oy = bh * s <= H ? Math.max(0, Math.min(H - bh * s, DESK_Y - deskI * s)) : Math.min(0, Math.max(H - bh * s, DESK_Y - deskI * s));
   const iw = bw * s, ih = bh * s;
-  if (ih < H - 1) { // whole studio: soft copy fills above/below
-    ctx.save(); ctx.filter = "blur(26px) brightness(0.5)"; ctx.drawImage(bg, ...coverRect(bw, bh)); ctx.restore();
-    ctx.fillStyle = "rgba(224,181,58,0.85)"; ctx.fillRect(0, oy - 3, W, 3); ctx.fillRect(0, oy + ih, W, 3);
+  if (ih < H - 1) { // whole studio: a soft, darkened copy of the studio fills above/below (made once, cheap per frame)
+    ctx.drawImage(softOf(bg), ...coverRect(bw, bh));
   }
   ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, iw, ih); ctx.clip();
   ctx.translate(ox, oy); ctx.scale(s, s);

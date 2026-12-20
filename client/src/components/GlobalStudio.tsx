@@ -20,7 +20,7 @@ const W = 720, H = 1280;
 const FONT = `"Inter", "Noto Sans", "Helvetica Neue", Arial, sans-serif`;
 const RED = "#C8102E", NAVY = "#0B1F3A", GOLD = "#E0B53A";
 const SAFE_BOTTOM = 300, SAFE_RIGHT = 120; // TikTok / Reels UI zones
-const LOGO = "./brand/mizan-media-logo.png";
+const LOGO = `${API_BASE}/api/assets/global/brand-logo.png`; // English page logo (the Amharic page keeps its own)
 
 function useImg(src: string) {
   const [img, setImg] = useState<HTMLImageElement | null>(null);
@@ -39,6 +39,7 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
   if (line) out.push(line); return out;
 }
 const ease = (x: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+const smoothstep = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
 export type Cutaway = { el: HTMLImageElement | HTMLVideoElement; alpha: number; z: number; pan: number; note: string; kind: "image" | "video"; mode: "full" | "box" };
 export type KeyCard = { text: string; alpha: number; n: number };
 function mediaSize(el: HTMLImageElement | HTMLVideoElement) { return el instanceof HTMLVideoElement ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight]; }
@@ -103,8 +104,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
         const g2 = ctx.createLinearGradient(0, H * 0.55, 0, H); g2.addColorStop(0, "rgba(0,0,0,0)"); g2.addColorStop(1, "rgba(0,0,0,0.55)"); ctx.fillStyle = g2; ctx.fillRect(0, H * 0.55, W, H * 0.45);
         sourceTag(ctx, cw.note, 20, 168);
       } else {
-        const bw = 260, bh = Math.max(170, Math.min(330, (bw * mh) / mw)), x0 = W - 20 - bw + (1 - ease(cw.alpha)) * 300, y0 = 176;
-        ctx.globalAlpha = Math.min(1, cw.alpha * 1.4);
+        const bw = 260, bh = Math.max(170, Math.min(330, (bw * mh) / mw)), x0 = W - 20 - bw + (1 - ease(cw.alpha)) * 24, y0 = 176;
+        ctx.globalAlpha = ease(cw.alpha);
         ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(x0 + 6, y0 + 8, bw, bh);
         ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, bw, bh); ctx.clip();
         const sc = Math.max(bw / mw, bh / mh) * cw.z, iw = mw * sc, ih = mh * sc;
@@ -148,11 +149,11 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
 
   // ---- KEY POINT card (no evidence): broadcast graphic over the studio
   if (kc && kc.alpha > 0.01 && !endCard) {
-    const k = ease(kc.alpha), x0 = px + (1 - k) * W;
-    ctx.save(); ctx.globalAlpha = Math.min(1, kc.alpha * 1.5);
+    const k = ease(kc.alpha), x0 = px;
+    ctx.save(); ctx.globalAlpha = k; ctx.translate(0, (1 - k) * 18);
     ctx.font = `500 40px ${TV}`;
     const lines = wrap(ctx, kc.text.toUpperCase(), pw - 50).slice(0, 5), ch = 74 + lines.length * 50 + 22, y0 = hlY - 60 - ch; // sits where the captions are, so the anchor stays visible
-    ctx.fillStyle = "rgba(11,31,58,0.94)"; ctx.fillRect(x0, y0, pw, ch);
+    ctx.fillStyle = "rgba(11,31,58,0.86)"; ctx.fillRect(x0, y0, pw, ch);
     ctx.fillStyle = RED; ctx.fillRect(x0, y0, 8, ch); ctx.fillStyle = GOLD; ctx.fillRect(x0, y0 + ch - 4, pw, 4);
     ctx.font = `600 22px ${TV}`; const lbl = `KEY POINT ${kc.n}`; const lw2 = ctx.measureText(lbl).width + 26;
     tab(ctx, x0 + 22, y0 + 18, lw2, 34, RED); ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(lbl, x0 + 35, y0 + 36);
@@ -167,26 +168,25 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
     const PER = 10, u = t - hookEnd, n = hook ? 0 : Math.max(0, Math.floor(u / PER)), lt = hook ? t : u - n * PER;
     const tag = hook ? "BREAKING NEWS" : tags[n % tags.length];
     let text = (hook ? pack.banner || pack.title : n % 2 && pack.title && pack.title !== pack.banner ? pack.title : pack.banner || pack.title).toUpperCase();
-    const k = o.playing && !hook ? ease(lt / 0.4) : 1;
+    const k = o.playing && !hook ? Math.min(1, 0.15 + ease(lt / 0.8) * 0.85) : 1; // gentle fade when the headline changes
     // hook: a taller headline (up to 2 lines, bigger type); body: one line
     ctx.font = `600 ${hook ? 48 : 40}px ${TV}`;
     const tx = px + logoW + 18, tw = pw - logoW - 28;
     let lines = hook ? wrap(ctx, text, tw).slice(0, 2) : [text];
     if (!hook) { while (lines[0].length > 4 && ctx.measureText(lines[0]).width > tw) lines[0] = lines[0].replace(/\s*\S+…?$/, "…"); }
     const hh = hook ? 32 + lines.length * 54 : hlH, y0 = nameY - hh;
-    const pop = o.playing && hook ? 1 + 0.04 * (1 - ease(t / 0.3)) : 1;
-    ctx.save(); ctx.translate(px, nameY); ctx.scale(pop, pop); ctx.translate(-px, -nameY);
+    ctx.save();
     // white headline bar
     ctx.fillStyle = "#fff"; ctx.fillRect(px, y0, pw, hh);
     ctx.save(); ctx.beginPath(); ctx.rect(tx - 6, y0, tw + 12, hh); ctx.clip();
     ctx.fillStyle = "#0a0f1a"; ctx.textBaseline = "middle";
-    lines.forEach((l, i) => ctx.fillText(l, tx + (1 - k) * tw, y0 + hh / 2 + (i - (lines.length - 1) / 2) * 54 + 2));
+    ctx.globalAlpha = k; lines.forEach((l, i) => ctx.fillText(l, tx, y0 + hh / 2 + (i - (lines.length - 1) / 2) * 54 + 2)); ctx.globalAlpha = 1;
     ctx.restore();
     // red tag on top of the bar (flashing during the hook)
     ctx.font = `600 ${hook ? 30 : 24}px ${TV}`;
     const tgw = ctx.measureText(tag).width + 30, tgh = hook ? 46 : 38;
-    tab(ctx, px - (1 - k) * (tgw + 40), y0 - tgh, tgw, tgh, hook && o.playing && Math.floor(t * 2.5) % 2 ? "#E3243F" : RED, 16);
-    ctx.fillStyle = "#fff"; ctx.fillText(tag, px + 14 - (1 - k) * (tgw + 40), y0 - tgh / 2 + 1);
+    ctx.globalAlpha = k; tab(ctx, px, y0 - tgh, tgw, tgh, RED, 16);
+    ctx.fillStyle = "#fff"; ctx.fillText(tag, px + 14, y0 - tgh / 2 + 1); ctx.globalAlpha = 1;
     shine(ctx, px, y0, pw, hh, t + 2);
     ctx.restore();
   }
@@ -346,7 +346,8 @@ export default function GlobalStudio() {
   const editPack = (patch: Partial<GlobalPack>) => setP((x) => (x.pack ? { ...x, pack: { ...x.pack, ...patch } } : x));
 
   // ---------- studio scene: backdrop, framing, animated anchor ----------
-  const bd = GLOBAL_BACKDROPS.find((b) => b.id === p.backdrop) || GLOBAL_BACKDROPS[0];
+  // one studio only: the Mizan Media gold studio, full view
+  const bd = GLOBAL_BACKDROPS.find((b) => b.id === "mizan-desk")!;
   const useSet = bd.id === "mizan" && !!a.set;
   const photoScene = bd.id === "newsroom" || bd.id === "mizan";
   const rigKey = useSet ? a.set!.key : a.id;
@@ -359,7 +360,7 @@ export default function GlobalStudio() {
   }, [rigKey]);
   const fallbackPhoto = useImg(useSet ? a.set!.photo : a.photo); // shown until the animation layers have loaded
   const bgImg = useImg(bd.file || ""), logo = useImg(LOGO);
-  const framing: Framing = (p.framing as Framing) || "full";
+  const framing: Framing = "full";
   const env = useRef<Float32Array | null>(null);
   useEffect(() => { env.current = null; if (p.audioUrl) voiceEnvelope(media(p.audioUrl)).then((e) => { env.current = e; }); }, [p.audioUrl]);
 
@@ -432,7 +433,7 @@ export default function GlobalStudio() {
     const mode = j % 2 === 0 ? ("full" as const) : ("box" as const);
     const len = Math.min(slot * 0.8, mode === "full" ? 5 : 7);
     const local = t - (start + j * slot); if (local < 0 || local > len) return null;
-    return { i: j % ev.length, local, len, alpha: Math.min(1, local / 0.35, (len - local) / 0.35), mode };
+    return { i: j % ev.length, local, len, alpha: Math.min(1, local / 0.7, (len - local) / 0.7), mode };
   }
   /** No evidence uploaded: every third sentence of the body becomes a KEY POINT graphic for a few seconds. */
   function keyCardAt(t: number, L: typeof live.current) {
@@ -440,7 +441,7 @@ export default function GlobalStudio() {
     const body = L.segs.filter((s) => s.kind === "body");
     for (let i = 1; i < body.length; i += 3) {
       const s0 = body[i], st = Math.max(s0.start, 3.2), len = Math.min(5, s0.end - st), local = t - st;
-      if (local >= 0 && local <= len) return { text: s0.text, alpha: Math.min(1, local / 0.35, (len - local) / 0.35), n: (i - 1) / 3 + 1 };
+      if (local >= 0 && local <= len) return { text: s0.text, alpha: Math.min(1, local / 0.7, (len - local) / 0.7), n: (i - 1) / 3 + 1 };
     }
     return null;
   }
@@ -462,15 +463,14 @@ export default function GlobalStudio() {
   live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: storyTicker };
   const tickerItems = useMemo(() => (heads.data?.items || []).slice(0, 8).map((h: any) => h.title), [heads.data]);
 
-  const paint = (t: number, isPlaying: boolean) => {
-    const c = canvas.current?.getContext("2d"); if (!c) return;
+  const paint = (t: number, isPlaying: boolean, target?: HTMLCanvasElement) => {
+    const c = (target || canvas.current)?.getContext("2d"); if (!c) return;
     const L = live.current;
     const motion = { t, amp: isPlaying ? ampAt(env.current, t) : 0, live: isPlaying };
     const hookEnd = Math.max(3, L.segs.find((s) => s.kind === "hook")?.end ?? 3);
     const ca = cutawayAt(t, L), kc = keyCardAt(t, L);
-    // the camera keeps moving; it eases back to a wider shot while a box or card covers the top of the frame
-    let zoom = cameraZoom(t, L.dur, ZOOM_OF[L.framing] ?? 0.5, isPlaying, hookEnd);
-    if (ca?.mode === "box" && t >= hookEnd) zoom = Math.min(zoom, 0.55);
+    // full studio in view; the camera only drifts in very slowly (no cuts, no jumps)
+    const zoom = L.seat ? (isPlaying && L.dur ? 0.07 * smoothstep(t / L.dur) : 0) : (() => { let z = cameraZoom(t, L.dur, ZOOM_OF[L.framing] ?? 0.5, isPlaying, hookEnd); if (ca?.mode === "box" && t >= hookEnd) z = Math.min(z, 0.55); return z; })();
     const stage = (ctx: CanvasRenderingContext2D) => {
       const av = avatarVid.current;
       if (av && av.readyState >= 2) { drawVideoScene(ctx, av, zoom); return; }
@@ -588,6 +588,7 @@ export default function GlobalStudio() {
   }
   async function exportFast(): Promise<boolean> {
     const cfg = await pickCodec(); if (!cfg || !canvas.current) return false;
+    const off = document.createElement("canvas"); off.width = W; off.height = H; // frames are drawn here, not on the preview
     let url = voiceFresh ? p.audioUrl : "";
     if (!url) { const v = await makeVoice(); if (!v) return true; url = v.url; }
     if (!env.current) env.current = await voiceEnvelope(media(url));
@@ -604,8 +605,8 @@ export default function GlobalStudio() {
         if (err) throw err;
         const t = i / fps;
         await seekMedia(t);
-        paint(t, true);
-        const fr = new VideoFrame(canvas.current, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+        paint(t, true, off);
+        const fr = new VideoFrame(off, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
         enc.encode(fr, { keyFrame: i % 60 === 0 }); fr.close();
         while (enc.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 4));
         if (i % 15 === 0) { setExportPct(Math.round((i / frames) * 90)); await new Promise((r) => setTimeout(r, 0)); }
@@ -643,10 +644,11 @@ export default function GlobalStudio() {
   }
   const post = p.pack ? `${p.pack.title}\n\n${p.pack.caption}\n\n${p.pack.hashtags.filter(Boolean).join(" ")}` : "";
   const postCaption = p.pack ? `${p.pack.caption}\n\n${p.pack.hashtags.filter(Boolean).join(" ")}`.trim() : "";
-  const shareVideo = async () => {
+  // the File is made before the tap, so the share sheet opens inside the tap itself (no lost permission)
+  const shareFile = useMemo(() => (video && !video.converting ? new File([video.blob], video.name, { type: video.blob.type || "video/mp4" }) : null), [video]);
+  const shareVideo = () => {
     if (!video) return;
-    const r = await shareGlobalVideo(video.blob, video.name, postCaption);
-    toast({ title: r.ok ? "Share" : "Could not share", description: r.message, variant: r.ok ? undefined : "destructive" });
+    shareGlobalVideo(shareFile, video.url, video.name, postCaption).then((r) => toast({ title: r.ok ? "Share" : r.fallback ? "Saved for posting" : "Sharing cancelled", description: r.message }));
   };
   const [copied, setCopied] = useState(false);
   const copyPost = async () => { try { await navigator.clipboard.writeText(post); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked */ } };
@@ -654,8 +656,14 @@ export default function GlobalStudio() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5 px-4 py-5" lang="en" data-testid="page-global">
+      <div className="flex justify-end">
+        <div className="inline-flex overflow-hidden rounded-full border border-border text-xs" data-testid="toggle-global-lang">
+          <button type="button" onClick={() => { try { localStorage.setItem("mizanPage", "am"); } catch { /* ignore */ } location.reload(); }} className="px-3 py-1" data-testid="button-global-to-amharic">አማርኛ</button>
+          <button type="button" className="bg-primary px-3 py-1 text-primary-foreground" aria-current="page">English</button>
+        </div>
+      </div>
       <div className="flex items-center gap-3">
-        <Globe2 className="h-7 w-7 text-primary" />
+        <img src={LOGO} alt="Mizan Media" className="h-12 w-12 rounded-full" />
         <div><h1 className="text-xl font-bold">{GLOBAL_BRAND}</h1><p className="text-sm text-muted-foreground">English news for US & global audiences · TikTok · YouTube · Instagram · Facebook</p></div>
       </div>
 
@@ -673,20 +681,6 @@ export default function GlobalStudio() {
               ))}
             </div>
             <p className="text-sm"><b>{a.name}</b> — {anchorTitleLine(a)} <span className="text-xs text-muted-foreground">· voice: {a.voice.replace(/^en-US-|Neural$/g, "").replace("Multilingual", " (natural)")}</span></p>
-            <div className="space-y-1.5">
-              <div className="text-xs font-medium">Studio backdrop</div>
-              <div className="flex flex-wrap gap-1.5">
-                {GLOBAL_BACKDROPS.map((b) => {
-                  const off = b.id === "mizan" && !a.set;
-                  return <button key={b.id} type="button" disabled={off} onClick={() => up({ backdrop: b.id, ...(b.seat ? { framing: "medium" as const } : {}) })} className={`${chip(bd.id === b.id)} ${off ? "opacity-40" : ""}`} data-testid={`button-global-bd-${b.id}`}>{b.label}</button>;
-                })}
-              </div>
-              {bd.id === "mizan" && !a.set && <p className="text-[11px] text-muted-foreground">The Mizan Media Studio photo is available for Bereket Tesfaye and Liya Haile — showing the anchor's newsroom.</p>}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium">Framing:</span>
-              {FRAMINGS.map((f) => <button key={f.id} type="button" onClick={() => up({ framing: f.id })} className={chip(framing === f.id)} data-testid={`button-global-framing-${f.id}`}>{f.label}</button>)}
-            </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium">Anchor motion:</span>
               <button type="button" onClick={() => up({ motion: "live" })} className={chip(p.motion !== "hedra")} data-testid="button-global-motion-live">Natural animation (free)</button>
