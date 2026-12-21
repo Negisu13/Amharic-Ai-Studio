@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS reward_settings (k TEXT PRIMARY KEY, v TEXT NOT NULL)
 CREATE TABLE IF NOT EXISTS reward_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '');
 CREATE TRIGGER IF NOT EXISTS reward_log_ro_u BEFORE UPDATE ON reward_log BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 `);
+if (!(db.prepare("PRAGMA table_info(participants)").all() as any[]).some((c) => c.name === "dev_hash")) db.exec("ALTER TABLE participants ADD COLUMN dev_hash TEXT NOT NULL DEFAULT ''");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS participants_phone_uq ON participants(phone_number); CREATE UNIQUE INDEX IF NOT EXISTS participants_profile_uq ON participants(profile_url); CREATE INDEX IF NOT EXISTS participants_ip ON participants(ip_hash); CREATE INDEX IF NOT EXISTS participants_dev ON participants(dev_hash);");
 const now = () => new Date().toISOString();
 const J = (s: string, d: any) => { try { return JSON.parse(s); } catch { return d; } };
 const rlog = (action: string, notes = "") => db.prepare("INSERT INTO reward_log(at,action,notes) VALUES (?,?,?)").run(now(), action, notes.slice(0, 1000));
@@ -85,22 +87,36 @@ function normPhone(raw: string) {
   let d = String(raw || "").trim().replace(/[^\d+]/g, "");
   const intl = d.startsWith("+") || d.startsWith("00");
   d = d.replace(/^\+/, "").replace(/^00/, "");
-  if (/^251[79]\d{8}$/.test(d)) return `+${d}`;
-  if (!intl) return /^0?[79]\d{8}$/.test(d) ? `+251${d.replace(/^0/, "")}` : "";
-  return /^[1-9]\d{7,14}$/.test(d) && !d.startsWith("251") ? `+${d}` : "";
+  if (/^2510?[79]\d{8}$/.test(d)) return `+251${d.slice(-9)}`; // 251911…, +251911…, +2510911… → one number
+  if (!intl && /^0?[79]\d{8}$/.test(d)) return `+251${d.slice(-9)}`; // 0911… / 911… (Ethiopia)
+  if (d.startsWith("251")) return "";
+  if (intl) return /^[1-9]\d{7,14}$/.test(d) ? `+${d}` : "";
+  return /^[1-9]\d{10,14}$/.test(d) ? `+${d}` : ""; // international written without "+" (country code + number, 11–15 digits)
 }
 function normProfile(raw: string) {
   const s = String(raw || "").trim();
   let u: URL; try { u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`); } catch { return ""; }
-  if (!/(^|\.)(facebook\.com|fb\.com|fb\.me)$/i.test(u.hostname)) return "";
+  if (!/(^|\.)(facebook\.com|fb\.com|fb\.me)$/i.test(u.hostname)) return ""; // www./m./mbasic./web. all accepted; the host is dropped below
   const id = u.searchParams.get("id");
-  if (/profile\.php$/i.test(u.pathname) && id && /^\d{5,20}$/.test(id)) return `facebook.com/profile.php?id=${id}`;
+  if (/profile\.php\/?$/i.test(u.pathname)) return id && /^\d{5,20}$/.test(id) ? `facebook.com/profile.php?id=${id}` : ""; // keep only ?id= (drops mibextid, ref, rdid…)
   const seg = u.pathname.split("/").filter(Boolean);
   if (seg[0] === "share" || seg[0] === "people") return `facebook.com/${seg.join("/").toLowerCase()}`.slice(0, 200);
   const name = (seg[0] || "").toLowerCase();
   return /^[a-z0-9.]{3,80}$/.test(name) && !["home.php", "login", "watch", "groups", "pages", "events"].includes(name) ? `facebook.com/${name}` : "";
 }
+// one-time: bring rows saved before the stricter normalisation to the same form (never merges two rows)
+(() => {
+  if (db.prepare("SELECT 1 FROM reward_settings WHERE k='norm_v2'").get()) return;
+  db.transaction(() => {
+    for (const r of db.prepare("SELECT ticket_number, phone_number, profile_url FROM participants").all() as any[]) {
+      const ph = normPhone(r.phone_number) || r.phone_number, pr = normProfile(r.profile_url) || r.profile_url;
+      if (ph !== r.phone_number || pr !== r.profile_url) try { db.prepare("UPDATE participants SET phone_number=?, profile_url=? WHERE ticket_number=?").run(ph, pr, r.ticket_number); } catch { /* would collide with another row: keep as is, admin sees it */ }
+    }
+    db.prepare("INSERT INTO reward_settings(k,v) VALUES('norm_v2','1')").run();
+  })();
+})();
 const clip = (s: any, n: number) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, n);
+const DUP_MSG = "ይህ ስልክ ቁጥር ወይም የፌስቡክ ፕሮፋይል ቀድሞ ተመዝግቧል። አንድ ሰው አንድ ጊዜ ብቻ መመዝገብ ይችላል።";
 const GENDERS = ["ወንድ", "ሴት", "አልተገለጸም"], AGES = ["18-24", "25-34", "35-44", "45-54", "55+"];
 function maskPhone(p: string) { const d = p.startsWith("+251") ? p.replace(/^\+251/, "0") : p; return `${d.slice(0, d.startsWith("+") ? 5 : 4)}***${d.slice(-3)}`; }
 function maskName(n: string) { const w = n.split(/\s+/).filter(Boolean); return w.length > 1 ? `${w[0]} ${Array.from(w[1])[0]}.` : w[0] || ""; }
@@ -224,17 +240,22 @@ export function registerReward(app: Express, ctx: Ctx) {
       if (!profile) return res.status(400).json({ message: "የፌስቡክ ፕሮፋይል ሊንክዎን ያስገቡ (ለምሳሌ facebook.com/your.name)።", code: "profile" });
       if (!(b.c1 && b.c2 && b.c3 && b.c4 && b.c5)) return res.status(400).json({ message: "አምስቱንም ማረጋገጫዎች ምልክት ያድርጉ።", code: "checks" });
       const gender = GENDERS.includes(b.gender) ? b.gender : null, age = AGES.includes(b.age_group) ? b.age_group : null, loc = clip(b.location, 40) || null;
+      const dev = /^[A-Za-z0-9-]{16,64}$/.test(String(b.dev || "")) ? ipHash(`dev:${b.dev}`) : "";
+      // check + insert in one SQLite transaction; the UNIQUE indexes on phone_number and profile_url are the final guard against double-clicks / parallel requests
       const result = db.transaction(() => {
-        const ex = db.prepare("SELECT ticket_number FROM participants WHERE profile_url=? OR phone_number=?").get(profile, phone) as any;
-        if (ex) return { existing: true, ticket: ex.ticket_number };
+        if (db.prepare("SELECT 1 FROM participants WHERE profile_url=? OR phone_number=?").get(profile, phone)) return { dup: true };
         const st = state();
         if (!st.registration_open || st.frozen_at) return { closed: true };
-        const r = db.prepare("INSERT INTO participants(full_name, phone_number, gender, age_group, location, profile_url, ip_hash) VALUES (?,?,?,?,?,?,?)").run(name, phone, gender, age, loc, profile, ipHash(ipOf(req)));
+        const r = db.prepare("INSERT INTO participants(full_name, phone_number, gender, age_group, location, profile_url, ip_hash, dev_hash) VALUES (?,?,?,?,?,?,?,?)").run(name, phone, gender, age, loc, profile, ipHash(ipOf(req)), dev);
         return { ticket: Number(r.lastInsertRowid) };
       })();
+      if ((result as any).dup) return res.status(409).json({ message: DUP_MSG, code: "dup" });
       if ((result as any).closed) return res.status(409).json({ message: "ምዝገባው ተዘግቷል — ዕጣው በቀጥታ ስርጭት ይወጣል።", code: "closed" });
-      res.json({ ticket: (result as any).ticket, existing: !!(result as any).existing, name: maskName(name) });
-    } catch { res.status(500).json({ message: "ምዝገባው አልተሳካም — እንደገና ይሞክሩ።", code: "server" }); }
+      res.json({ ticket: (result as any).ticket, name: maskName(name) });
+    } catch (e: any) {
+      if (String(e?.code || "").startsWith("SQLITE_CONSTRAINT")) return res.status(409).json({ message: DUP_MSG, code: "dup" });
+      res.status(500).json({ message: "ምዝገባው አልተሳካም — እንደገና ይሞክሩ።", code: "server" });
+    }
   });
 
   if (!adminOn) return; // no admin until REWARD_ADMIN_PATH (12+ characters) and REWARD_ADMIN_PASSWORD are set
@@ -271,12 +292,15 @@ export function registerReward(app: Express, ctx: Ctx) {
     const rows = db.prepare("SELECT * FROM participants ORDER BY ticket_number").all() as any[];
     const st = state(), by = (k: string) => rows.reduce((m: any, r) => { const v = r[k] || "አልተገለጸም"; m[v] = (m[v] || 0) + 1; return m; }, {});
     const daily = rows.reduce((m: any, r) => { const d = String(r.timestamp).slice(0, 10); m[d] = (m[d] || 0) + 1; return m; }, {});
-    res.json({ rows, state: { ...st, seed: st.lottery_drawn ? st.seed : undefined }, settings: settings(), forfeits: forfeits(), stats: { total: rows.filter((r) => r.status === "active").length, gender: by("gender"), age: by("age_group"), location: by("location"), daily } });
+    const ipN: any = {}, devN: any = {}; for (const r of rows) { if (r.ip_hash) ipN[r.ip_hash] = (ipN[r.ip_hash] || 0) + 1; if (r.dev_hash) devN[r.dev_hash] = (devN[r.dev_hash] || 0) + 1; }
+    for (const r of rows) { r.same_ip = r.ip_hash ? ipN[r.ip_hash] : 0; r.same_dev = r.dev_hash ? devN[r.dev_hash] : 0; r.flag = r.same_ip > 1 || r.same_dev > 1; r.net = r.ip_hash.slice(0, 6); delete r.ip_hash; delete r.dev_hash; }
+    res.json({ rows, state: { ...st, seed: st.lottery_drawn ? st.seed : undefined }, settings: settings(), forfeits: forfeits(), stats: { flagged: rows.filter((r) => r.flag).length, total: rows.filter((r) => r.status === "active").length, gender: by("gender"), age: by("age_group"), location: by("location"), daily } });
   });
   app.get(`${A}/export.csv`, need, (_req, res) => {
     const rows = db.prepare("SELECT * FROM participants ORDER BY ticket_number").all() as any[];
     const esc = (v: any) => `"${String(v ?? "").replace(/"/g, '""').replace(/^[=+\-@]/, "'$&")}"`;
-    const csv = "\ufeff" + ["ticket_number,full_name,phone_number,gender,age_group,location,profile_url,timestamp,is_winner,status", ...rows.map((r) => [r.ticket_number, r.full_name, r.phone_number, r.gender, r.age_group, r.location, r.profile_url, r.timestamp, r.is_winner, r.status].map(esc).join(","))].join("\r\n");
+    const ipN: any = {}, devN: any = {}; for (const r of rows) { if (r.ip_hash) ipN[r.ip_hash] = (ipN[r.ip_hash] || 0) + 1; if (r.dev_hash) devN[r.dev_hash] = (devN[r.dev_hash] || 0) + 1; }
+    const csv = "\ufeff" + ["ticket_number,full_name,phone_number,gender,age_group,location,profile_url,timestamp,is_winner,status,same_network,same_device", ...rows.map((r) => [r.ticket_number, r.full_name, r.phone_number, r.gender, r.age_group, r.location, r.profile_url, r.timestamp, r.is_winner, r.status, r.ip_hash ? ipN[r.ip_hash] : 0, r.dev_hash ? devN[r.dev_hash] : 0].map(esc).join(","))].join("\r\n");
     rlog("export csv", `${rows.length} rows`);
     res.setHeader("Content-Type", "text/csv; charset=utf-8"); res.setHeader("Content-Disposition", `attachment; filename="mizan-reward-${now().slice(0, 10)}.csv"`); res.send(csv);
   });
@@ -380,13 +404,13 @@ h1{font-size:34px;margin:14px 0 2px;letter-spacing:.5px}.sub{font-size:13px;lett
 .links{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.links a{text-align:center;padding:11px;border-radius:12px;border:1px solid rgba(224,181,58,.35);text-decoration:none;color:#f4efe2;font-weight:700;font-size:14px;background:#0b1730}
 .ov{position:fixed;inset:0;background:rgba(3,7,15,.86);backdrop-filter:blur(6px);display:none;z-index:9;overflow:auto}.ov.on{display:block;animation:fade .25s}
 @keyframes fade{from{opacity:0}}.sheet{max-width:520px;margin:0 auto;min-height:100%;padding:20px 18px 40px;background:#081224}
-.x{float:right;background:none;border:0;color:#f4efe2;font-size:28px;line-height:1}.f{display:grid;gap:12px;margin-top:14px}
+.sheet h2{margin-top:34px}.x{float:right;margin-top:34px;background:none;border:0;color:#f4efe2;font-size:28px;line-height:1}.f{display:grid;gap:12px;margin-top:14px}
 .chk{display:flex;gap:10px;align-items:flex-start;padding:12px;border-radius:12px;background:#0b1730;border:1px solid rgba(224,181,58,.2)}.chk input{width:22px;height:22px;flex:none;margin-top:2px;accent-color:#e0b53a}
 .chk span{font-size:14px;line-height:1.5}.err{color:#ff8a8a;font-size:14px;min-height:20px}.hp{position:absolute;left:-9999px;height:0;overflow:hidden}
 .ticket{margin-top:18px;text-align:center;padding:26px 16px;border-radius:22px;background:linear-gradient(135deg,#1c3566,#0b1730);border:2px dashed #e0b53a}
 .ticket b{display:block;font-size:56px;margin:6px 0}.list{max-height:340px;overflow:auto;font-size:13px;font-family:ui-monospace,monospace}.list div{padding:6px 0;border-bottom:1px solid rgba(255,255,255,.06)}
 .win{font-size:30px;font-weight:900}.rules li{margin:0 0 8px 18px;line-height:1.55;font-size:14px}footer{text-align:center;margin-top:28px}
-.langsw{position:fixed;top:10px;right:10px;z-index:8;display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;background:rgba(8,18,36,.9);border:1px solid rgba(224,181,58,.45);backdrop-filter:blur(6px);font-size:13px}
+.langsw{position:fixed;top:10px;right:10px;z-index:20;display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;background:rgba(8,18,36,.9);border:1px solid rgba(224,181,58,.45);backdrop-filter:blur(6px);font-size:13px}
 .langsw button{background:none;border:0;color:#cfc4a6;font-weight:800;padding:6px 10px;border-radius:999px;cursor:pointer;font-family:inherit}.langsw button.on{background:#e0b53a;color:#1b1406}.langsw span{color:#6d6656}
 .legal{margin-top:12px;padding-top:12px;border-top:1px solid rgba(224,181,58,.2);font-size:13px;color:#cfc4a6;line-height:1.55}.legal p{margin:0 0 6px}
 </style></head><body><div class="langsw" role="group" aria-label="Language"><button type="button" id="l_am" class="on">አማርኛ</button><span>|</span><button type="button" id="l_en">EN</button></div><div class="wrap">
@@ -460,19 +484,19 @@ winT:["🏆 አሸናፊዎች","🏆 Winners"],w1:["🥇 1ኛ · 100,000 ብር
 ticket:["ቲኬት","Ticket"],forf:["ሽልማቱ ወደ ሚዛን ሚዲያ ተመላሽ ሆኗል (መስፈርቱ አልተሟላም)","Prize returned to Mizan Media (requirements not met)"],
 proof:["ማረጋገጫ፦ seed = {s} (SHA-256 = commitment)። ምርጫ k = HMAC-SHA256(seed, \\"pick-k\\") mod ቀሪ ቲኬቶች ብዛት።","Verification: seed = {s} (SHA-256 = commitment). Pick k = HMAC-SHA256(seed, \\"pick-k\\") mod the number of remaining tickets."],
 tkOld:["ቀድመው ተመዝግበዋል — የእርስዎ ቲኬት፦","You are already registered — your ticket:"],tkNew:["እንኳን ደስ አለዎት {n}! የእርስዎ የዕጣ ቲኬት ቁጥር፦","Congratulations {n}! Your draw ticket number:"],
-tkNote:["ይህንን ገጽ በስክሪንሾት ያስቀምጡ። አራቱም መድረኮች 100,000 ተከታይ ሲሞሉ ዕጣው በቀጥታ ስርጭት ይወጣል፤ ቀኑ በቴሌግራም ይገለጻል።","Save this page with a screenshot. The draw will be held live once all 4 platforms reach 100,000 followers; the date will be announced on Telegram."]};
-const E={forbidden:"Request not allowed.",rate:"Too many attempts — please try again in a minute.",fail:"Registration failed.",captcha:"Human verification failed — refresh the page and try again.",
+mine:["🎟️ የእርስዎ ቲኬት፦ #{t}","🎟️ Your ticket: #{t}"],tkNote:["ይህንን ገጽ በስክሪንሾት ያስቀምጡ። አራቱም መድረኮች 100,000 ተከታይ ሲሞሉ ዕጣው በቀጥታ ስርጭት ይወጣል፤ ቀኑ በቴሌግራም ይገለጻል።","Save this page with a screenshot. The draw will be held live once all 4 platforms reach 100,000 followers; the date will be announced on Telegram."]};
+const E={dup:"This phone number or Facebook profile is already registered. Only one entry per person is allowed.",forbidden:"Request not allowed.",rate:"Too many attempts — please try again in a minute.",fail:"Registration failed.",captcha:"Human verification failed — refresh the page and try again.",
 name:"Please enter your full name (first and last name) correctly.",phone:"Enter a valid phone number — in Ethiopia 09…/07… (e.g. 0912345678); outside Ethiopia include your country code (e.g. +1 480 555 1234).",
 profile:"Enter your Facebook profile link (e.g. facebook.com/your.name).",checks:"Please tick all five confirmations.",closed:"Registration is closed — the draw will be held live.",server:"Registration failed — please try again.",net:"Connection problem — please try again."};
 const tr=k=>(T[k]||[k,k])[LANG==="en"?1:0];
 function applyLang(){document.documentElement.lang=LANG==="en"?"en":"am";document.title=LANG==="en"?"Mizan Reward · Mizan Media Giveaway":"ሚዛን ሪዋርድ · Mizan Reward";
 document.querySelectorAll("[data-i]").forEach(e=>e.textContent=tr(e.dataset.i));document.querySelectorAll("[data-h]").forEach(e=>e.innerHTML=tr(e.dataset.h));document.querySelectorAll("[data-p]").forEach(e=>e.placeholder=tr(e.dataset.p));
-$("l_am").classList.toggle("on",LANG!=="en");$("l_en").classList.toggle("on",LANG==="en");if(!$("submit").dataset.busy)$("submit").textContent=tr("sub2");if(S)render(S);if(TK)ticket(TK)}
+$("l_am").classList.toggle("on",LANG!=="en");$("l_en").classList.toggle("on",LANG==="en");if(!$("submit").dataset.busy)$("submit").textContent=tr("sub2");if(S)render(S);if(TK)ticket(TK);mine()}
 function setLang(l){LANG=l==="en"?"en":"am";try{localStorage.setItem("mr_lang",LANG)}catch(e){}applyLang()}
 $("l_am").onclick=()=>setLang("am");$("l_en").onclick=()=>setLang("en");
 function render(s){S=s;const en=LANG==="en"&&s.en;$("title").textContent=en?"Mizan Reward":s.title;$("tagline").textContent=en?s.en.tagline:s.tagline;
 $("statusline").textContent=tr(s.drawn?"stDrawn":s.frozen?"stFrozen":s.open?"stOpen":"stPaused");
-$("open").disabled=!s.open;const L=$("links");L.textContent="";[["fb","Facebook",s.links.facebook],["tt","TikTok",s.links.tiktok],["yt","YouTube",s.links.youtube],["tg","Telegram",s.links.telegram]].forEach(([c,e,u])=>{if(u&&/^https:/.test(u))L.appendChild(el("a",LANG==="en"?e:tr(c)+" · "+e,{href:u,target:"_blank",rel:"noopener",class:c}))});
+$("open").disabled=!s.open&&!MINE;mine();const L=$("links");L.textContent="";[["fb","Facebook",s.links.facebook],["tt","TikTok",s.links.tiktok],["yt","YouTube",s.links.youtube],["tg","Telegram",s.links.telegram]].forEach(([c,e,u])=>{if(u&&/^https:/.test(u))L.appendChild(el("a",LANG==="en"?e:tr(c)+" · "+e,{href:u,target:"_blank",rel:"noopener",class:c}))});
 const set=(id,u)=>{const a=$(id);if(u&&/^https:/.test(u))a.href=u;else a.removeAttribute("href")};set("lfb",s.links.facebook);set("ltt",s.links.tiktok);set("lyt",s.links.youtube);set("ltg",s.links.telegram);
 const R=$("rules");R.textContent="";(en?s.en.rules:s.rules).forEach(r=>R.appendChild(el("li",r)));$("privacy").textContent=en?s.en.privacy:s.privacy;
 if(s.frozen&&s.list){$("listCard").style.display="";$("commit").textContent=s.commitment;const li=$("list");li.textContent="";s.list.forEach(p=>li.appendChild(el("div",(p.p||"")+" | "+p.n+" | "+tr("ticket")+" #"+String(p.t).padStart(3,"0"))))}
@@ -481,15 +505,19 @@ s.result.winners.forEach(w=>{const d=el("div",null,{class:"tier"+(w.place===1?" 
 c.appendChild(el("p",tr("proof").replace("{s}",s.result.seed),{class:"muted",style:"word-break:break-all;margin-top:8px"}))}}
 function ticket(j){TK=j;const o=$("done");o.textContent="";const k=el("div",null,{class:"ticket"});
 k.appendChild(el("div",j.existing?tr("tkOld"):tr("tkNew").replace("{n}",j.name||"")));k.appendChild(el("b","#"+String(j.ticket).padStart(3,"0"),{class:"gold"}));k.appendChild(el("div",tr("tkNote"),{class:"muted"}));o.appendChild(k)}
+const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let DEV=ls.get("mr_dev");if(!DEV||!/^[A-Za-z0-9-]{16,64}$/.test(DEV)){DEV=(crypto.randomUUID?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join(""));ls.set("mr_dev",DEV)}
+let MINE=null;try{MINE=JSON.parse(ls.get("mr_ticket")||"null")}catch(e){}
+function mine(){if(!MINE)return;$("open").textContent=tr("mine").replace("{t}",String(MINE.ticket).padStart(3,"0"));if(!TK){f.style.display="none";ticket({...MINE,existing:true})}}
 async function load(){try{const r=await fetch("/api/reward/state",{credentials:"same-origin"});if(r.ok)render(await r.json())}catch(e){}}
 try{const q=new URLSearchParams(location.search).get("lang");LANG=q==="en"||q==="am"?q:(localStorage.getItem("mr_lang")==="en"?"en":"am")}catch(e){}
 applyLang();load();setInterval(load,30000);
 $("open").onclick=()=>{ov.classList.add("on");document.body.style.overflow="hidden"};$("close").onclick=()=>{ov.classList.remove("on");document.body.style.overflow=""};
 const chk=()=>{$("submit").disabled=!["c1","c2","c3","c4","c5"].every(n=>f[n].checked)};f.addEventListener("change",chk);
-f.onsubmit=async e=>{e.preventDefault();$("err").textContent="";const b=$("submit");b.disabled=true;b.dataset.busy="1";b.textContent=tr("busy");
-const d=Object.fromEntries(new FormData(f).entries());["c1","c2","c3","c4","c5"].forEach(n=>d[n]=f[n].checked);const ts=f.querySelector("[name='cf-turnstile-response']");if(ts)d.ts=ts.value;
+f.onsubmit=async e=>{e.preventDefault();const b=$("submit");if(b.dataset.busy)return;$("err").textContent="";b.disabled=true;b.dataset.busy="1";b.textContent=tr("busy");
+const d=Object.fromEntries(new FormData(f).entries());["c1","c2","c3","c4","c5"].forEach(n=>d[n]=f[n].checked);d.dev=DEV;const ts=f.querySelector("[name='cf-turnstile-response']");if(ts)d.ts=ts.value;
 try{let r;try{r=await fetch("/api/reward/register",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d),credentials:"same-origin"})}catch(x){throw new Error(LANG==="en"?E.net:"የኔትዎርክ ችግር — እንደገና ይሞክሩ።")}
-const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(LANG==="en"?(E[j.code]||E.server):(j.message||"ምዝገባው አልተሳካም"));f.style.display="none";ticket(j);load()}
+const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(LANG==="en"?(E[j.code]||E.server):(j.message||"ምዝገባው አልተሳካም"));MINE={ticket:j.ticket,name:j.name};ls.set("mr_ticket",JSON.stringify(MINE));f.style.display="none";ticket(j);load()}
 catch(err){$("err").textContent=err.message;delete b.dataset.busy;b.textContent=tr("sub2");chk()}}})();</script></body></html>`;
 }
 
@@ -507,11 +535,11 @@ function adminPage(nonce: string, A: string) {
 <div id="login" class="card" style="max-width:380px;margin:12vh auto"><h2 class="gold">ሚዛን ሪዋርድ · አስተዳዳሪ</h2><div class="f" style="display:grid;gap:10px;margin-top:12px"><input id="pw" type="password" placeholder="የይለፍ ቃል" autocomplete="current-password"><button class="btn" id="go">ግባ</button><div id="lerr" class="muted"></div></div></div>
 <div id="app" class="hide"><div style="display:flex;align-items:center;gap:10px"><img src="/reward/logo.png" width="44" height="44" style="border-radius:50%"><h2 class="gold" style="flex:1">ሚዛን ሪዋርድ · ዳሽቦርድ</h2><button class="btn small" id="out">ውጣ</button></div>
 <div class="tabs" id="tabs"><button data-t="dash" class="on">ዳሽቦርድ</button><button data-t="people">ተሳታፊዎች</button><button data-t="draw">ዕጣ</button><button data-t="set">ቅንብሮች</button><button data-t="log">ታሪክ</button></div>
-<section id="t-dash"><div class="grid"><div class="card"><div class="muted">ጠቅላላ ተሳታፊዎች</div><div class="k gold" id="total">0</div><div class="muted" id="tgt"></div></div><div class="card"><div class="muted">ሁኔታ</div><div class="k" id="st" style="font-size:22px"></div></div></div>
+<section id="t-dash"><div class="grid"><div class="card"><div class="muted">ጠቅላላ ተሳታፊዎች</div><div class="k gold" id="total">0</div><div class="muted" id="tgt"></div></div><div class="card"><div class="muted">ሁኔታ</div><div class="k" id="st" style="font-size:22px"></div></div><div class="card"><div class="muted">⚠ ለግምገማ (ተመሳሳይ ኔትዎርክ/መሣሪያ)</div><div class="k" id="flagged" style="color:#ffb35a">0</div><div class="muted">አይታገዱም — ሽልማት ከመስጠትዎ በፊት ይመርምሩ</div></div></div>
 <div class="grid" style="margin-top:12px"><div class="card"><b>ጾታ</b><div id="gpie"></div></div><div class="card"><b>የእድሜ ክልል</b><div id="ages"></div></div><div class="card"><b>አካባቢ (ከፍተኛ 8)</b><div id="locs"></div></div></div>
 <div class="card" style="margin-top:12px"><b>የዕለት ምዝገባ</b><div id="daily"></div></div></section>
-<section id="t-people" class="hide"><div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="q" placeholder="ፈልግ (ስም፣ ስልክ፣ ቲኬት)" style="flex:1;min-width:200px"><select id="fs" style="width:auto"><option value="">ሁሉም</option><option value="active">active</option><option value="removed">removed</option><option value="disqualified">disqualified</option></select><a class="btn small" id="csv">CSV / Excel አውርድ</a></div>
-<div style="overflow:auto;margin-top:10px"><table><thead><tr><th>#</th><th>ስም</th><th>ስልክ</th><th>ፌስቡክ</th><th>ጾታ</th><th>እድሜ</th><th>አካባቢ</th><th>ሰዓት (UTC)</th><th>ሁኔታ</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div></section>
+<section id="t-people" class="hide"><div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="q" placeholder="ፈልግ (ስም፣ ስልክ፣ ቲኬት)" style="flex:1;min-width:200px"><select id="fs" style="width:auto"><option value="">ሁሉም</option><option value="active">active</option><option value="removed">removed</option><option value="disqualified">disqualified</option><option value="flag">⚠ ለግምገማ</option></select><a class="btn small" id="csv">CSV / Excel አውርድ</a></div>
+<div style="overflow:auto;margin-top:10px"><table><thead><tr><th>#</th><th>ስም</th><th>ስልክ</th><th>ፌስቡክ</th><th>ጾታ</th><th>እድሜ</th><th>አካባቢ</th><th>ሰዓት (UTC)</th><th>ሁኔታ</th><th>⚠</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div></section>
 <section id="t-draw" class="hide"><div class="card"><p id="dinfo" class="muted"></p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn small" id="freeze">ምዝገባውን አሁን ዝጋ</button><button class="btn" id="livebtn">🎥 የቀጥታ ስርጭት ዕጣ ጀምር</button><button class="btn small danger" id="disq">ሽልማት ሰርዝ → ወደ ሚዛን ሚዲያ ተመላሽ</button></div><div id="dres" style="margin-top:14px"></div></div></section>
 <section id="t-set" class="hide"><div class="card" style="display:grid;gap:10px"><label>ርዕስ<input id="s_title"></label><label>ሽልማት<input id="s_prize"></label><label>መግለጫ<input id="s_tag"></label>
 <label><input type="checkbox" id="s_open" style="width:auto"> ምዝገባ ክፍት</label><label>Facebook<input id="s_fb"></label><label>TikTok<input id="s_tt"></label><label>Telegram<input id="s_tg"></label><label>YouTube<input id="s_yt"></label>
@@ -529,9 +557,9 @@ Object.entries(obj).forEach(([k,v],i)=>{const a1=a0+2*Math.PI*v/tot,x0=60+50*Mat
 Object.entries(obj).forEach(([k,v],i)=>box.appendChild(el("div","● "+k+" · "+v,{style:"color:"+C[i%4]+";font-size:13px"})))}
 function render(){const d=D,s=d.state;$("total").textContent=d.stats.total;$("tgt").textContent="ዕጣ፦ 4ቱም መድረኮች 100,000 ሲሞሉ";$("st").textContent=s.lottery_drawn?"ዕጣ ወጥቷል":s.frozen_at?"ምዝገባ ተዘግቷል":s.registration_open?"ምዝገባ ክፍት":"ቆሟል";
 pie($("gpie"),d.stats.gender);bars($("ages"),d.stats.age);bars($("locs"),d.stats.location,8);bars($("daily"),d.stats.daily,60);
-const q=$("q").value.trim().toLowerCase(),fs=$("fs").value,tb=$("tb");tb.textContent="";d.rows.filter(r=>(!fs||r.status===fs)&&(!q||(r.full_name+" "+r.phone_number+" "+r.ticket_number+" "+r.profile_url).toLowerCase().includes(q))).forEach(r=>{const tr=el("tr");
+const q=$("q").value.trim().toLowerCase(),fs=$("fs").value,tb=$("tb");tb.textContent="";$("flagged").textContent=d.stats.flagged;d.rows.filter(r=>(!fs||(fs==="flag"?r.flag:r.status===fs))&&(!q||(r.full_name+" "+r.phone_number+" "+r.ticket_number+" "+r.profile_url).toLowerCase().includes(q))).forEach(r=>{const tr=el("tr");
 [pad(r.ticket_number)+(r.is_winner?" 🏆":""),r.full_name,r.phone_number].forEach(x=>tr.appendChild(el("td",x)));const td=el("td");const a=el("a","ፕሮፋይል",{href:"https://www."+r.profile_url,target:"_blank",rel:"noopener noreferrer"});td.appendChild(a);tr.appendChild(td);
-[r.gender||"",r.age_group||"",r.location||"",String(r.timestamp).replace("T"," ").slice(0,19),r.status].forEach(x=>tr.appendChild(el("td",x)));const tdb=el("td");if(!s.frozen_at){const b=el("button",r.status==="active"?"አስወግድ":"መልስ",{class:"btn small"});b.onclick=async()=>{const why=r.status==="active"?prompt("ምክንያት?"):"";if(why===null)return;await call("/participant/"+r.ticket_number,{status:r.status==="active"?"removed":"active",reason:why});load()};tdb.appendChild(b)}tr.appendChild(tdb);tb.appendChild(tr)});
+[r.gender||"",r.age_group||"",r.location||"",String(r.timestamp).replace("T"," ").slice(0,19),r.status,(r.same_ip>1?"ኔትዎርክ ×"+r.same_ip+" ("+r.net+") ":"")+(r.same_dev>1?"መሣሪያ ×"+r.same_dev:"")].forEach(x=>tr.appendChild(el("td",x)));if(r.flag)tr.style.background="rgba(255,179,90,.08)";const tdb=el("td");if(!s.frozen_at){const b=el("button",r.status==="active"?"አስወግድ":"መልስ",{class:"btn small"});b.onclick=async()=>{const why=r.status==="active"?prompt("ምክንያት?"):"";if(why===null)return;await call("/participant/"+r.ticket_number,{status:r.status==="active"?"removed":"active",reason:why});load()};tdb.appendChild(b)}tr.appendChild(tdb);tb.appendChild(tr)});
 $("dinfo").textContent=s.frozen_at?"ምዝገባ የተዘጋው፦ "+s.frozen_at+" · commitment፦ "+s.commitment:"ምዝገባ ገና ክፍት ነው ("+d.stats.total+" ተሳታፊዎች)። 4ቱም መድረኮች (ፌስቡክ፣ ቲክቶክ፣ ዩቲዩብ፣ ቴሌግራም) እያንዳንዳቸው 100,000 ሲሞሉ ብቻ 'ምዝገባውን አሁን ዝጋ' ይጫኑ፤ ከዚያ ዕጣውን በቀጥታ ስርጭት ያውጡ።";
 $("freeze").disabled=!!s.frozen_at;$("livebtn").disabled=!s.frozen_at;$("disq").disabled=!s.lottery_drawn;const R=$("dres");R.textContent="";
 if(s.lottery_drawn){const p=JSON.parse(s.picks||"[]"),ff=d.forfeits||[];["🥇 1ኛ","🥈 2ኛ","🥉 3ኛ"].forEach((m,i)=>{if(p[i])R.appendChild(el("div",m+"፦ "+pad(p[i])+(ff.includes(p[i])?" — ተመላሽ ሆኗል":""),{class:"gold",style:"font-size:22px;font-weight:900"}))});R.appendChild(el("div","seed፦ "+(s.seed||""),{class:"muted",style:"word-break:break-all"}))}
