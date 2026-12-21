@@ -168,6 +168,16 @@ export function registerReward(app: Express, ctx: Ctx) {
   const TS_SITE = process.env.TURNSTILE_SITE_KEY || "", TS_SECRET = process.env.TURNSTILE_SECRET || "";
   const PUB = [path.resolve(process.cwd(), "dist/public"), path.resolve(process.cwd(), "client/public")].find((d) => fs.existsSync(path.join(d, "reward"))) || "";
 
+  // ----- reward.<domain> host: show only the giveaway (studio pages redirect to /reward) -----
+  app.use((req, res, next) => {
+    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").toLowerCase();
+    if (!host.startsWith("reward.")) return next();
+    const p = req.path;
+    if (p === "/reward" || p.startsWith("/reward/") || p.startsWith("/api/") || (adminOn && (p === ADMIN || p.startsWith(ADMIN + "/")))) return next();
+    if (req.method === "GET" || req.method === "HEAD") return res.redirect(302, "/reward");
+    next();
+  });
+
   // ----- public page -----
   app.get(["/reward", "/reward/"], (req, res) => {
     const nonce = crypto.randomBytes(16).toString("base64");
