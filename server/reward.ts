@@ -36,7 +36,7 @@ const now = () => new Date().toISOString();
 const J = (s: string, d: any) => { try { return JSON.parse(s); } catch { return d; } };
 const rlog = (action: string, notes = "") => db.prepare("INSERT INTO reward_log(at,action,notes) VALUES (?,?,?)").run(now(), action, notes.slice(0, 1000));
 
-const SETTINGS_V = 2; // v2: 3-tier prize, 4-platform draw condition, global eligibility
+const SETTINGS_V = 3; // v2: 3-tier prize, 4-platform draw; v3: registration-close note, tier promotion (rule 5), right to modify (rule 8)
 const DEFAULTS = {
   title: "ሚዛን ሪዋርድ", prize: "180,000 ብር",
   tagline: "ሚዛን ሚዲያን በ4ቱም መድረኮች ይከተሉ፣ ይመዝገቡ፣ የ180,000 ብር (ወይም $1,000) ሽልማት ዕጣ ተሳታፊ ይሁኑ!",
@@ -45,10 +45,11 @@ const DEFAULTS = {
     "ማንም ሰው ከየትኛውም የዓለም ክፍል (በኢትዮጵያ ውስጥም ሆነ ከኢትዮጵያ ውጭ) መሳተፍ ይችላል። ዕድሜው 18 ዓመትና ከዚያ በላይ መሆን አለበት።",
     "ሚዛን ሚዲያ ለዚህ ሽልማት ማንኛውንም ዓይነት ገንዘብ፣ ክፍያ ወይም የባንክ ሚስጥር ቁጥር ፈጽሞ አይጠይቅም፣ አይቀበልምም! የተሳታፊዎች ብቸኛ ሥራ 4ቱን መድረኮቻችንን (ፌስቡክ፣ ቲክቶክ፣ ዩቲዩብ እና ቴሌግራም) Follow/Join ማድረግ ብቻ ነው። በሚዛን ሚዲያ ስም ገንዘብ ከሚጠይቁ አጭበርባሪዎች ይጠንቀቁ!",
     "አራቱንም መድረኮች (ፌስቡክ፣ ቲክቶክ፣ ዩቲዩብ እና ቴሌግራም) መከተል (Follow/Join) ግዴታ ነው።",
-    "ዕጣው የሚወጣው አራቱም መድረኮች እያንዳንዳቸው 100,000 ተከታይ ሲሞሉ ብቻ ነው። 3ቱ ሞልተው 1ዱ ካልሞላ፣ የቀረው 100,000 እስኪሞላ ድረስ ይጠበቃል። የቀጥታ ስርጭቱ (Live) ቀንና ሰዓት በቴሌግራም ቻናላችን ይገለጻል።",
-    "አሸናፊ ሆኖ የተገኘ ሰው አራቱንም መድረኮች Follow እና Join አድርጎ መገኘት አለበት (በስክሪንሾትና በሕጋዊ መታወቂያ ይረጋገጣል)። ይህንን ሳያሟላ ከተገኘ ወይም በ48 ሰዓት ውስጥ ምላሽ ካልሰጠ፣ ሽልማቱ (ብሩ ወይም ዶላሩ) ወደ ሚዛን ሚዲያ ተመላሽ ይሆናል እንጂ ቀጥሎ ለወጣም ሆነ ለሌላ ሰው አይተላለፍም።",
+    "ዕጣው የሚወጣው አራቱም መድረኮች እያንዳንዳቸው 100,000 ተከታይ ሲሞሉ ብቻ ነው። 3ቱ ሞልተው 1ዱ ካልሞላ፣ የቀረው 100,000 እስኪሞላ ድረስ ይጠበቃል። የቀጥታ ስርጭቱ (Live) ቀንና ሰዓት በቴሌግራም ቻናላችን ይገለጻል። ምዝገባው ከቀጥታ ስርጭቱ በፊት ይዘጋል።",
+    "አሸናፊ ሆኖ የተገኘ ሰው አራቱንም መድረኮች Follow እና Join አድርጎ መገኘት አለበት (በስክሪንሾትና በሕጋዊ መታወቂያ ይረጋገጣል)። ይህንን ሳያሟላ ከተገኘ ወይም በ48 ሰዓት ውስጥ ምላሽ ካልሰጠ፣ ከእርሱ በታች ያሉ አሸናፊዎች ወደ ላይ ያድጋሉ (ለምሳሌ 1ኛው ቢሰረዝ 2ኛው ወደ 1ኛ፣ 3ኛው ወደ 2ኛ ያድጋል)፣ ተጠባባቂውም 3ኛውን ቦታ ይይዛል። ክፍያ የሚፈጸመው የማረጋገጫው ሂደት ከተጠናቀቀ በኋላ ነው።",
     "አሸናፊዎች የሚገናኙት በሚዛን ሚዲያ ይፋዊ አድራሻ ብቻ ሲሆን፣ ሽልማቱ በኢትዮጵያ ውስጥ ላሉ በባንክ/ቴሌብር፣ ከኢትዮጵያ ውጭ ላሉ ደግሞ በዓለም አቀፍ የገንዘብ ማስተላለፊያ (Bank/Zelle/PayPal/Wise) ይሰጣል።",
     "አንድ ሰው (አንድ የፌስቡክ ፕሮፋይል እና አንድ ስልክ ቁጥር) አንድ ቲኬት ብቻ ያገኛል። ሐሰተኛ መረጃ የሰጠ ይሰረዛል።",
+    "ሚዛን ሚዲያ አስፈላጊ ሆኖ ሲገኝ ዕጣውን የመቀየር፣ የማራዘም ወይም የማቋረጥ መብት አለው፤ ማንኛውም ለውጥ በይፋዊ ገጾቻችን ይገለጻል።",
   ],
   privacy: "ያስገቡት መረጃ (ስም፣ ስልክ፣ የፌስቡክ ፕሮፋይል) ለዚህ ዕጣ እና አሸናፊዎችን ለማግኘት ብቻ ይውላል፤ ለሌላ አካል አይሰጥም፤ ዕጣው ከተጠናቀቀ በኋላ ይሰረዛል።",
 };
@@ -59,10 +60,11 @@ const EN = {
     "Anyone from anywhere in the world (inside or outside Ethiopia) can participate. Participants must be 18 years of age or older.",
     "Mizan Media will NEVER ask for or accept any money, payment, or bank PIN/password for this giveaway! The only thing participants need to do is follow/join our 4 platforms (Facebook, TikTok, YouTube and Telegram). Beware of scammers asking for money in Mizan Media's name!",
     "Following/joining all four platforms (Facebook, TikTok, YouTube and Telegram) is mandatory.",
-    "The draw will take place only when all four platforms each reach 100,000 followers. If 3 platforms reach 100,000 and 1 has not, we will wait until the remaining one also reaches 100,000. The date and time of the live draw will be announced on our Telegram channel.",
-    "A winner must be found following and joined on all four platforms (verified by screenshots and a valid government ID). If a winner does not meet this requirement, or does not respond within 48 hours, the prize (ETB or USD) returns to Mizan Media and is NOT passed on to the next person drawn or to anyone else.",
+    "The draw will take place only when all four platforms each reach 100,000 followers. If 3 platforms reach 100,000 and 1 has not, we will wait until the remaining one also reaches 100,000. The date and time of the live draw will be announced on our Telegram channel. Registration closes before the live draw begins.",
+    "Winners must prove they followed/joined all 4 platforms (verified via screenshot and valid ID). If a winner fails verification or does not respond within 48 hours, lower-ranked winners move up one tier (e.g., if 1st is disqualified, 2nd moves to 1st and 3rd moves to 2nd), and the next backup ticket drawn takes 3rd place. Prizes are paid out only after verification is complete.",
     "Winners will be contacted only through Mizan Media's official channels. Prizes are paid by bank transfer/telebirr for winners in Ethiopia, and by international money transfer (Bank/Zelle/PayPal/Wise) for winners outside Ethiopia.",
     "One person (one Facebook profile and one phone number) gets one ticket only. Anyone who gives false information will be disqualified.",
+    "Mizan Media reserves the right to modify, postpone, or cancel this giveaway if necessary; any changes will be announced on our official pages.",
   ],
   privacy: "The information you submit (name, phone, Facebook profile) is used only for this giveaway and to contact the winners; it is not shared with anyone else and is deleted after the giveaway ends.",
 };
@@ -75,6 +77,8 @@ const settings = (): Settings => {
   return { ...base, links };
 };
 const saveSettings = (s: Settings) => db.prepare("INSERT INTO reward_settings(k,v) VALUES('main',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(JSON.stringify({ ...s, v: SETTINGS_V }));
+/** current 1st/2nd/3rd: the drawn order minus disqualified tickets — so lower places move up and the next backup fills 3rd */
+const standing = (picks: number[], dq: number[]) => { const live = picks.filter((t) => !dq.includes(t)); return { winners: live.slice(0, 3), backups: live.slice(3) }; };
 const forfeits = () => { const r = db.prepare("SELECT v FROM reward_settings WHERE k='forfeits'").get() as any; return (r ? J(r.v, []) : []) as number[]; };
 const state = () => db.prepare("SELECT * FROM lottery_state WHERE id=1").get() as any;
 const count = () => (db.prepare("SELECT COUNT(*) n FROM participants WHERE status='active'").get() as any).n as number;
@@ -196,8 +200,8 @@ function publicState() {
   if (st.lottery_drawn) {
     const picks = J(st.picks, []) as number[];
     const who = (t: number) => { const p = db.prepare("SELECT full_name, phone_number FROM participants WHERE ticket_number=?").get(t) as any; return p ? { t, n: maskName(p.full_name), p: maskPhone(p.phone_number) } : { t }; };
-    const ff = forfeits();
-    out.result = { winners: picks.slice(0, 3).map((t, i) => ({ ...who(t), place: i + 1, forfeited: ff.includes(t) })), seed: st.seed, listHash: st.list_hash, drawnAt: st.drawn_at };
+    const ff = forfeits(), sd = standing(picks, ff);
+    out.result = { winners: sd.winners.map((t, i) => ({ ...who(t), place: i + 1 })), disqualified: ff.map(who), backups: sd.backups.slice(0, 3).map(who), seed: st.seed, listHash: st.list_hash, drawnAt: st.drawn_at };
   }
   return out;
 }
@@ -331,26 +335,30 @@ export function registerReward(app: Express, ctx: Ctx) {
     if (st.lottery_drawn) return res.json(publicState());
     const tickets = frozenTickets();
     if (crypto.createHash("sha256").update(tickets.join(",")).digest("hex") !== st.list_hash) return res.status(409).json({ message: "ዝርዝሩ ከተዘጋ በኋላ ተቀይሯል — ዕጣ አይወጣም።" });
-    const picks = drawPicks(st.seed, tickets, Math.min(tickets.length, 3)); // 1st, 2nd, 3rd prize — no backups
+    const picks = drawPicks(st.seed, tickets, Math.min(tickets.length, 30)); // 1st, 2nd, 3rd, then backups in order (all from the committed seed)
     db.transaction(() => {
       db.prepare("UPDATE lottery_state SET lottery_drawn=1, drawn_at=?, picks=?, winner_ticket_number=?, backup1=?, backup2=? WHERE id=1").run(now(), JSON.stringify(picks), picks[0], picks[1] ?? null, picks[2] ?? null);
-      for (const t of picks) db.prepare("UPDATE participants SET is_winner=1 WHERE ticket_number=?").run(t);
+      for (const t of picks.slice(0, 3)) db.prepare("UPDATE participants SET is_winner=1 WHERE ticket_number=?").run(t);
     })();
-    rlog("draw", `1st #${picks[0]} · 2nd #${picks[1]} · 3rd #${picks[2]} · seed ${st.seed}`);
+    rlog("draw", `1st #${picks[0]} · 2nd #${picks[1]} · 3rd #${picks[2]} · backups ${picks.slice(3).map((t) => "#" + t).join(" ")} · seed ${st.seed}`);
     void notifyAdmin(`ሚዛን ሪዋርድ፦ ዕጣው ወጥቷል። 1ኛ ቲኬት #${picks[0]}፣ 2ኛ #${picks[1]}፣ 3ኛ #${picks[2]}።`);
     res.json(publicState());
   });
-  // winner not verified (no reply in 48 h / not following all 4 / no ID) → that prize returns to Mizan Media; it is NOT passed on
+  // winner not verified (no reply in 48 h / not following all 4 / no ID) → removed; lower places move up one tier and the next backup takes 3rd
   app.post(`${A}/disqualify`, need, (req, res) => {
     const st = state(); if (!st.lottery_drawn) return res.status(400).json({ message: "ዕጣው ገና አልወጣም።" });
-    const picks = J(st.picks, []) as number[], place = Math.floor(Number(req.body?.place)), t = picks[place - 1];
+    const picks = J(st.picks, []) as number[], ff = forfeits(), cur = standing(picks, ff).winners, place = Math.floor(Number(req.body?.place)), t = cur[place - 1];
     if (!(place >= 1 && place <= 3) || !t) return res.status(400).json({ message: "ደረጃውን (1፣ 2 ወይም 3) ይምረጡ።" });
-    const ff = forfeits(); if (ff.includes(t)) return res.json({ ok: true });
+    const next = standing(picks, [...ff, t]).winners;
     db.transaction(() => {
       db.prepare("INSERT INTO reward_settings(k,v) VALUES('forfeits',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(JSON.stringify([...ff, t]));
       db.prepare("UPDATE participants SET is_winner=0 WHERE ticket_number=?").run(t);
+      for (const w of next) db.prepare("UPDATE participants SET is_winner=1 WHERE ticket_number=?").run(w);
+      db.prepare("UPDATE lottery_state SET winner_ticket_number=?, backup1=?, backup2=? WHERE id=1").run(next[0] ?? null, next[1] ?? null, next[2] ?? null);
     })();
-    rlog("prize forfeited", `${place} place #${t} → returned to Mizan Media: ${clip(req.body?.reason, 300)}`); res.json({ ok: true, place, ticket: t });
+    rlog("winner disqualified", `${place} place #${t}: ${clip(req.body?.reason, 300)} → now 1st #${next[0] ?? "-"} · 2nd #${next[1] ?? "-"} · 3rd #${next[2] ?? "-"}`);
+    void notifyAdmin(`ሚዛን ሪዋርድ፦ ${place}ኛ ቲኬት #${t} ተሰርዟል። አሁን 1ኛ #${next[0] ?? "-"}፣ 2ኛ #${next[1] ?? "-"}፣ 3ኛ #${next[2] ?? "-"}።`);
+    res.json({ ok: true, place, ticket: t, winners: next });
   });
   app.get(`${A}/log`, need, (_req, res) => res.json({ items: db.prepare("SELECT * FROM reward_log ORDER BY seq DESC LIMIT 300").all() }));
   // end of campaign: erase personal data (keeps the anonymous draw record)
@@ -404,16 +412,17 @@ h1{font-size:34px;margin:14px 0 2px;letter-spacing:.5px}.sub{font-size:13px;lett
 .links{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.links a{text-align:center;padding:11px;border-radius:12px;border:1px solid rgba(224,181,58,.35);text-decoration:none;color:#f4efe2;font-weight:700;font-size:14px;background:#0b1730}
 .ov{position:fixed;inset:0;background:rgba(3,7,15,.86);backdrop-filter:blur(6px);display:none;z-index:9;overflow:auto}.ov.on{display:block;animation:fade .25s}
 @keyframes fade{from{opacity:0}}.sheet{max-width:520px;margin:0 auto;min-height:100%;padding:20px 18px 40px;background:#081224}
-.sheet h2{margin-top:34px}.x{float:right;margin-top:34px;background:none;border:0;color:#f4efe2;font-size:28px;line-height:1}.f{display:grid;gap:12px;margin-top:14px}
+.x{float:right;background:none;border:0;color:#f4efe2;font-size:28px;line-height:1}.f{display:grid;gap:12px;margin-top:14px}
 .chk{display:flex;gap:10px;align-items:flex-start;padding:12px;border-radius:12px;background:#0b1730;border:1px solid rgba(224,181,58,.2)}.chk input{width:22px;height:22px;flex:none;margin-top:2px;accent-color:#e0b53a}
 .chk span{font-size:14px;line-height:1.5}.err{color:#ff8a8a;font-size:14px;min-height:20px}.hp{position:absolute;left:-9999px;height:0;overflow:hidden}
 .ticket{margin-top:18px;text-align:center;padding:26px 16px;border-radius:22px;background:linear-gradient(135deg,#1c3566,#0b1730);border:2px dashed #e0b53a}
 .ticket b{display:block;font-size:56px;margin:6px 0}.list{max-height:340px;overflow:auto;font-size:13px;font-family:ui-monospace,monospace}.list div{padding:6px 0;border-bottom:1px solid rgba(255,255,255,.06)}
 .win{font-size:30px;font-weight:900}.rules li{margin:0 0 8px 18px;line-height:1.55;font-size:14px}footer{text-align:center;margin-top:28px}
-.langsw{position:fixed;top:10px;right:10px;z-index:20;display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;background:rgba(8,18,36,.9);border:1px solid rgba(224,181,58,.45);backdrop-filter:blur(6px);font-size:13px}
+.topbar{background:#040a15;border-bottom:1px solid rgba(224,181,58,.25);padding:8px 14px;display:flex;justify-content:flex-end}
+.langsw{position:static;display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;background:rgba(8,18,36,.9);border:1px solid rgba(224,181,58,.45);backdrop-filter:blur(6px);font-size:13px}
 .langsw button{background:none;border:0;color:#cfc4a6;font-weight:800;padding:6px 10px;border-radius:999px;cursor:pointer;font-family:inherit}.langsw button.on{background:#e0b53a;color:#1b1406}.langsw span{color:#6d6656}
 .legal{margin-top:12px;padding-top:12px;border-top:1px solid rgba(224,181,58,.2);font-size:13px;color:#cfc4a6;line-height:1.55}.legal p{margin:0 0 6px}
-</style></head><body><div class="langsw" role="group" aria-label="Language"><button type="button" id="l_am" class="on">አማርኛ</button><span>|</span><button type="button" id="l_en">EN</button></div><div class="wrap">
+</style></head><body><div class="topbar"><div class="langsw" role="group" aria-label="Language"><button type="button" id="l_am" class="on">አማርኛ</button><span>|</span><button type="button" id="l_en">EN</button></div></div><div class="wrap">
 <section class="hero"><img class="logo" src="/reward/logo.png" alt="Mizan Reward" width="150" height="150">
 <h1 class="gold" id="title">ሚዛን ሪዋርድ</h1><div class="sub" data-i="sub">Mizan Reward</div>
 <div class="prize gold">180,000 <span data-i="etb">ብር</span><small data-i="inEt">ለኢትዮጵያ ውስጥ</small></div><div class="usd gold">$1,000 <small data-i="outEt">ለውጭ ሀገር</small></div><p class="tag" id="tagline"></p></section>
@@ -481,7 +490,7 @@ c5:["ህጎቹን አንብቤ መስፈርቶቹን ማሟላቴን፣ ዕድ�
 sub2:["ተመዝገብ","Register"],busy:["በመመዝገብ ላይ…","Registering…"],
 stOpen:["ምዝገባ ክፍት ነው","Registration is open"],stFrozen:["ምዝገባ ተዘግቷል — ዕጣው በቀጥታ ስርጭት ይወጣል","Registration is closed — the draw will be held live"],stDrawn:["ዕጣው ወጥቷል","The draw has taken place"],stPaused:["ምዝገባ ለጊዜው ቆሟል","Registration is paused"],
 winT:["🏆 አሸናፊዎች","🏆 Winners"],w1:["🥇 1ኛ · 100,000 ብር / $555.55","🥇 1st · 100,000 ETB / $555.55"],w2:["🥈 2ኛ · 50,000 ብር / $277.77","🥈 2nd · 50,000 ETB / $277.77"],w3:["🥉 3ኛ · 30,000 ብር / $166.68","🥉 3rd · 30,000 ETB / $166.68"],
-ticket:["ቲኬት","Ticket"],forf:["ሽልማቱ ወደ ሚዛን ሚዲያ ተመላሽ ሆኗል (መስፈርቱ አልተሟላም)","Prize returned to Mizan Media (requirements not met)"],
+ticket:["ቲኬት","Ticket"],dq:["የተሰረዙ (መስፈርቱን ያላሟሉ)፦ ","Disqualified (requirements not met): "],bk:["ቀጣይ ተጠባባቂዎች (በቅደም ተከተል)፦ ","Next backups (in order): "],
 proof:["ማረጋገጫ፦ seed = {s} (SHA-256 = commitment)። ምርጫ k = HMAC-SHA256(seed, \\"pick-k\\") mod ቀሪ ቲኬቶች ብዛት።","Verification: seed = {s} (SHA-256 = commitment). Pick k = HMAC-SHA256(seed, \\"pick-k\\") mod the number of remaining tickets."],
 tkOld:["ቀድመው ተመዝግበዋል — የእርስዎ ቲኬት፦","You are already registered — your ticket:"],tkNew:["እንኳን ደስ አለዎት {n}! የእርስዎ የዕጣ ቲኬት ቁጥር፦","Congratulations {n}! Your draw ticket number:"],
 mine:["🎟️ የእርስዎ ቲኬት፦ #{t}","🎟️ Your ticket: #{t}"],tkNote:["ይህንን ገጽ በስክሪንሾት ያስቀምጡ። አራቱም መድረኮች 100,000 ተከታይ ሲሞሉ ዕጣው በቀጥታ ስርጭት ይወጣል፤ ቀኑ በቴሌግራም ይገለጻል።","Save this page with a screenshot. The draw will be held live once all 4 platforms reach 100,000 followers; the date will be announced on Telegram."]};
@@ -501,7 +510,8 @@ const set=(id,u)=>{const a=$(id);if(u&&/^https:/.test(u))a.href=u;else a.removeA
 const R=$("rules");R.textContent="";(en?s.en.rules:s.rules).forEach(r=>R.appendChild(el("li",r)));$("privacy").textContent=en?s.en.privacy:s.privacy;
 if(s.frozen&&s.list){$("listCard").style.display="";$("commit").textContent=s.commitment;const li=$("list");li.textContent="";s.list.forEach(p=>li.appendChild(el("div",(p.p||"")+" | "+p.n+" | "+tr("ticket")+" #"+String(p.t).padStart(3,"0"))))}
 if(s.result){const c=$("resultCard");c.style.display="";c.textContent="";c.appendChild(el("b",tr("winT")));
-s.result.winners.forEach(w=>{const d=el("div",null,{class:"tier"+(w.place===1?" t1":""),style:"margin-top:8px"}),box=el("div");box.appendChild(el("div",tr("w"+w.place),{class:"muted"}));box.appendChild(el("div",tr("ticket")+" #"+String(w.t).padStart(3,"0")+" · "+(w.n||""),{class:"win gold",style:"font-size:22px"}));if(w.forfeited)box.appendChild(el("div",tr("forf"),{class:"muted"}));d.appendChild(box);c.appendChild(d)});
+s.result.winners.forEach(w=>{const d=el("div",null,{class:"tier"+(w.place===1?" t1":""),style:"margin-top:8px"}),box=el("div");box.appendChild(el("div",tr("w"+w.place),{class:"muted"}));box.appendChild(el("div",tr("ticket")+" #"+String(w.t).padStart(3,"0")+" · "+(w.n||""),{class:"win gold",style:"font-size:22px"}));d.appendChild(box);c.appendChild(d)});
+const pt=x=>"#"+String(x.t).padStart(3,"0")+" "+(x.n||"");if(s.result.disqualified&&s.result.disqualified.length)c.appendChild(el("p",tr("dq")+s.result.disqualified.map(pt).join(" · "),{class:"muted",style:"margin-top:8px"}));if(s.result.backups&&s.result.backups.length)c.appendChild(el("p",tr("bk")+s.result.backups.map(pt).join(" → "),{class:"muted"}));
 c.appendChild(el("p",tr("proof").replace("{s}",s.result.seed),{class:"muted",style:"word-break:break-all;margin-top:8px"}))}}
 function ticket(j){TK=j;const o=$("done");o.textContent="";const k=el("div",null,{class:"ticket"});
 k.appendChild(el("div",j.existing?tr("tkOld"):tr("tkNew").replace("{n}",j.name||"")));k.appendChild(el("b","#"+String(j.ticket).padStart(3,"0"),{class:"gold"}));k.appendChild(el("div",tr("tkNote"),{class:"muted"}));o.appendChild(k)}
@@ -540,7 +550,7 @@ function adminPage(nonce: string, A: string) {
 <div class="card" style="margin-top:12px"><b>የዕለት ምዝገባ</b><div id="daily"></div></div></section>
 <section id="t-people" class="hide"><div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="q" placeholder="ፈልግ (ስም፣ ስልክ፣ ቲኬት)" style="flex:1;min-width:200px"><select id="fs" style="width:auto"><option value="">ሁሉም</option><option value="active">active</option><option value="removed">removed</option><option value="disqualified">disqualified</option><option value="flag">⚠ ለግምገማ</option></select><a class="btn small" id="csv">CSV / Excel አውርድ</a></div>
 <div style="overflow:auto;margin-top:10px"><table><thead><tr><th>#</th><th>ስም</th><th>ስልክ</th><th>ፌስቡክ</th><th>ጾታ</th><th>እድሜ</th><th>አካባቢ</th><th>ሰዓት (UTC)</th><th>ሁኔታ</th><th>⚠</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div></section>
-<section id="t-draw" class="hide"><div class="card"><p id="dinfo" class="muted"></p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn small" id="freeze">ምዝገባውን አሁን ዝጋ</button><button class="btn" id="livebtn">🎥 የቀጥታ ስርጭት ዕጣ ጀምር</button><button class="btn small danger" id="disq">ሽልማት ሰርዝ → ወደ ሚዛን ሚዲያ ተመላሽ</button></div><div id="dres" style="margin-top:14px"></div></div></section>
+<section id="t-draw" class="hide"><div class="card"><p id="dinfo" class="muted"></p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn small" id="freeze">ምዝገባውን አሁን ዝጋ</button><button class="btn" id="livebtn">🎥 የቀጥታ ስርጭት ዕጣ ጀምር</button><button class="btn small danger" id="disq">አሸናፊ ሰርዝ → ከታች ያሉት ያድጋሉ</button></div><div id="dres" style="margin-top:14px"></div></div></section>
 <section id="t-set" class="hide"><div class="card" style="display:grid;gap:10px"><label>ርዕስ<input id="s_title"></label><label>ሽልማት<input id="s_prize"></label><label>መግለጫ<input id="s_tag"></label>
 <label><input type="checkbox" id="s_open" style="width:auto"> ምዝገባ ክፍት</label><label>Facebook<input id="s_fb"></label><label>TikTok<input id="s_tt"></label><label>Telegram<input id="s_tg"></label><label>YouTube<input id="s_yt"></label>
 <label>ህጎች (በየመስመሩ አንድ)<textarea id="s_rules"></textarea></label><label>የግላዊነት ማስታወሻ<textarea id="s_priv" style="min-height:80px"></textarea></label><button class="btn" id="save">አስቀምጥ</button>
@@ -562,7 +572,8 @@ const q=$("q").value.trim().toLowerCase(),fs=$("fs").value,tb=$("tb");tb.textCon
 [r.gender||"",r.age_group||"",r.location||"",String(r.timestamp).replace("T"," ").slice(0,19),r.status,(r.same_ip>1?"ኔትዎርክ ×"+r.same_ip+" ("+r.net+") ":"")+(r.same_dev>1?"መሣሪያ ×"+r.same_dev:"")].forEach(x=>tr.appendChild(el("td",x)));if(r.flag)tr.style.background="rgba(255,179,90,.08)";const tdb=el("td");if(!s.frozen_at){const b=el("button",r.status==="active"?"አስወግድ":"መልስ",{class:"btn small"});b.onclick=async()=>{const why=r.status==="active"?prompt("ምክንያት?"):"";if(why===null)return;await call("/participant/"+r.ticket_number,{status:r.status==="active"?"removed":"active",reason:why});load()};tdb.appendChild(b)}tr.appendChild(tdb);tb.appendChild(tr)});
 $("dinfo").textContent=s.frozen_at?"ምዝገባ የተዘጋው፦ "+s.frozen_at+" · commitment፦ "+s.commitment:"ምዝገባ ገና ክፍት ነው ("+d.stats.total+" ተሳታፊዎች)። 4ቱም መድረኮች (ፌስቡክ፣ ቲክቶክ፣ ዩቲዩብ፣ ቴሌግራም) እያንዳንዳቸው 100,000 ሲሞሉ ብቻ 'ምዝገባውን አሁን ዝጋ' ይጫኑ፤ ከዚያ ዕጣውን በቀጥታ ስርጭት ያውጡ።";
 $("freeze").disabled=!!s.frozen_at;$("livebtn").disabled=!s.frozen_at;$("disq").disabled=!s.lottery_drawn;const R=$("dres");R.textContent="";
-if(s.lottery_drawn){const p=JSON.parse(s.picks||"[]"),ff=d.forfeits||[];["🥇 1ኛ","🥈 2ኛ","🥉 3ኛ"].forEach((m,i)=>{if(p[i])R.appendChild(el("div",m+"፦ "+pad(p[i])+(ff.includes(p[i])?" — ተመላሽ ሆኗል":""),{class:"gold",style:"font-size:22px;font-weight:900"}))});R.appendChild(el("div","seed፦ "+(s.seed||""),{class:"muted",style:"word-break:break-all"}))}
+if(s.lottery_drawn){const p=JSON.parse(s.picks||"[]"),ff=d.forfeits||[],live=p.filter(t=>!ff.includes(t));["🥇 1ኛ","🥈 2ኛ","🥉 3ኛ"].forEach((m,i)=>{if(live[i])R.appendChild(el("div",m+"፦ "+pad(live[i]),{class:"gold",style:"font-size:22px;font-weight:900"}))});
+if(ff.length)R.appendChild(el("div","የተሰረዙ፦ "+ff.map(pad).join(", "),{class:"muted",style:"margin-top:6px"}));R.appendChild(el("div","ቀጣይ ተጠባባቂዎች (በቅደም ተከተል)፦ "+(live.slice(3,8).map(pad).join(" → ")||"—"),{class:"muted"}));R.appendChild(el("div","seed፦ "+(s.seed||""),{class:"muted",style:"word-break:break-all"}))}
 const st=d.settings;$("s_title").value=st.title;$("s_prize").value=st.prize;$("s_tag").value=st.tagline;$("s_open").checked=!!s.registration_open;$("s_fb").value=st.links.facebook||"";$("s_tt").value=st.links.tiktok||"";$("s_tg").value=st.links.telegram||"";$("s_yt").value=st.links.youtube||"";$("s_rules").value=st.rules.join("\\n");$("s_priv").value=st.privacy}
 async function load(){D=await call("/data");$("login").classList.add("hide");$("app").classList.remove("hide");render()}
 $("go").onclick=async()=>{$("lerr").textContent="";try{await call("/login",{password:$("pw").value});$("pw").value="";load()}catch(e){$("lerr").textContent=e.message}};$("pw").onkeydown=e=>{if(e.key==="Enter")$("go").click()};
@@ -571,7 +582,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=async()=>{documen
 $("q").oninput=render;$("fs").onchange=render;
 $("save").onclick=async()=>{try{await call("/settings",{title:$("s_title").value,prize:$("s_prize").value,tagline:$("s_tag").value,open:$("s_open").checked,links:{facebook:$("s_fb").value,tiktok:$("s_tt").value,telegram:$("s_tg").value,youtube:$("s_yt").value},rules:$("s_rules").value.split("\\n"),privacy:$("s_priv").value});alert("ተቀምጧል");load()}catch(e){alert(e.message)}};
 $("freeze").onclick=async()=>{if(!confirm("ምዝገባውን አሁን መዝጋት? ከዚያ በኋላ ማንም መመዝገብ አይችልም።"))return;try{await call("/freeze",{});load()}catch(e){alert(e.message)}};
-$("disq").onclick=async()=>{const place=prompt("የትኛው ደረጃ? 1፣ 2 ወይም 3 ይጻፉ");if(!place)return;const why=prompt("ለምን? (ለምሳሌ፦ በ48 ሰዓት ምላሽ አልሰጠም / 4ቱንም አልተከተለም)");if(!why)return;if(!confirm(place+"ኛ ሽልማት ወደ ሚዛን ሚዲያ ተመላሽ ይሆናል፤ ለሌላ ሰው አይተላለፍም። እርግጠኛ ነዎት?"))return;try{await call("/disqualify",{place:Number(place),reason:why});alert("ተመዝግቧል");load()}catch(e){alert(e.message)}};
+$("disq").onclick=async()=>{const place=prompt("የትኛው ደረጃ? 1፣ 2 ወይም 3 ይጻፉ");if(!place)return;const why=prompt("ለምን? (ለምሳሌ፦ በ48 ሰዓት ምላሽ አልሰጠም / 4ቱንም አልተከተለም)");if(!why)return;if(!confirm(place+"ኛው አሸናፊ ይሰረዛል፤ ከእርሱ በታች ያሉት አንድ ደረጃ ያድጋሉ፣ ቀጣዩ ተጠባባቂ 3ኛ ይሆናል። እርግጠኛ ነዎት?"))return;try{const j=await call("/disqualify",{place:Number(place),reason:why});alert("አሁን፦ 1ኛ "+pad(j.winners[0])+" · 2ኛ "+pad(j.winners[1])+" · 3ኛ "+pad(j.winners[2]));load()}catch(e){alert(e.message)}};
 $("erase").onclick=async()=>{if(!confirm("ሁሉንም የተሳታፊዎች መረጃ በቋሚነት መሰረዝ?"))return;try{await call("/erase",{confirm:$("erasec").value});alert("ተሰርዟል");load()}catch(e){alert(e.message)}};
 $("lclose").onclick=()=>$("live").classList.remove("on");
 $("livebtn").onclick=async()=>{if(!D.state.lottery_drawn&&!confirm("ዕጣውን አሁን ማውጣት? (አንድ ጊዜ ብቻ ይወጣል)"))return;const L=$("live");L.classList.add("on");$("wname").textContent="";$("backs").textContent="";
