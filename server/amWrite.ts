@@ -114,7 +114,7 @@ ${material}
 STRUCTURE (use only the parts the material supports):
 1) "hook": one attention-grabbing opening sentence with the core news and the source's name.
 2) "body": one sentence per array item, in this order: the main facts, figures and details (skip nothing important) → background and context → statements/quotes of officials, experts or stakeholders (attributed; quotation marks only for words that are really in the material) → impact, meaning and next steps ONLY as stated in the material.
-3) "cta": one clean, firm closing sentence that sums up — no repetition of earlier sentences.
+3) "cta": one clean, firm closing sentence that sums up the core of THIS news (what it means / where it stands) — not a greeting, not a sign-off, no channel name (the anchor's sign-off is added separately), no repetition of earlier sentences.
 ${lengthRule}
 TRANSLATION (English sources): translate into natural, clear Amharic news language. Keep every number, amount, name, title, place and date EXACTLY as in the source (e.g. 7.735 billion birr = 7.735 ቢሊዮን ብር; 14 individuals = 14 ግለሰቦች). Do not round or change any figure.
 FORBIDDEN: padding or filler such as "ተጨማሪ መረጃዎች እየወጡ ሲሆን ዝርዝሮች ገና በመጣራት ላይ ናቸው", "ጉዳዩን እየተከታተልን ነው", "details are developing"; repeating the same fact; anything not in the material (no outside background, no guessed causes, no invented quotes or numbers).
@@ -140,7 +140,8 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       if (bad.length) { const n0 = body.length; body = body.filter((l) => !bad.some((n) => l.replace(/,/g, "").includes(n))); droppedLines = n0 - body.length; }
       const hook = dropFiller([String(data?.hook || "")])[0] || "";
       // the writer's closing sentence ends the body; the CTA line itself is the anchor's Mizan Media sign-off (added in the browser)
-      const closing = dropFiller([String(data?.cta || "")])[0] || "";
+      let closing = dropFiller([String(data?.cta || "")])[0] || "";
+      if (/ሚዛን ሚዲያ|mizan|መልካም (ጊዜ|ቀን|ምሽት)|ተከታተሉን|ይከታተሉን|ይከታተሉ|ሰብስክራይብ|ላይክ|ቻናላችን|አመሰግናለሁ|እናመሰግናለን|ደህና (ሁኑ|ሰንብቱ)/i.test(closing)) closing = ""; // a sign-off, not a conclusion
       if (closing && !body.includes(closing)) body.push(closing);
       const script: any = { title: clean(String(data?.title || g.title)), hook: clean(hook), body: body.map(clean).filter(Boolean), cta: "", altHooks: Array.isArray(data?.altHooks) ? data.altHooks.slice(0, 3).map((x: any) => clean(String(x || ""))) : [] };
       body = script.body;
