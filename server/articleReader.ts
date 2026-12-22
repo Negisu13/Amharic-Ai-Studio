@@ -44,6 +44,8 @@ async function fetchHtml(url: string): Promise<{ html: string; url: string }> {
 }
 
 // ---------------------------------------------------------------- Google News link → publisher URL
+export const gnTrace: string[] = [];
+const trace = (m: string) => { gnTrace.push(`${new Date().toISOString().slice(11, 19)} ${m}`); if (gnTrace.length > 20) gnTrace.shift(); };
 export async function resolveGoogleNews(u: string): Promise<string> {
   if (!/news\.google\.com\/(rss\/)?articles\//.test(u)) return u;
   const id = u.split("/articles/")[1].split(/[?#]/)[0];
@@ -52,16 +54,18 @@ export async function resolveGoogleNews(u: string): Promise<string> {
     const m = raw.match(/https?:\/\/[\x21-\x7e]+/); if (m && !m[0].includes("news.google.")) return m[0].replace(/[\x00-\x20"]+.*$/, "");
   } catch { /* new-style id */ }
   try {
-    const page = await (await fetch(`https://news.google.com/articles/${id}`, { headers: HEADERS, signal: AbortSignal.timeout(12_000) })).text();
+    const pr = await fetch(`https://news.google.com/articles/${id}`, { headers: HEADERS, signal: AbortSignal.timeout(12_000) });
+    const page = await pr.text();
     const sg = page.match(/data-n-a-sg="([^"]+)"/)?.[1], ts = page.match(/data-n-a-ts="([^"]+)"/)?.[1];
-    if (!sg || !ts) return u;
+    if (!sg || !ts) { trace(`article page ${pr.status} ${pr.url.slice(0, 60)} len=${page.length} no sg/ts: ${page.replace(/\s+/g, " ").slice(0, 160)}`); return u; }
     const req = [[["Fbv4je", `["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],"X","X",1,[1,1,1],1,1,null,0,0,null,0],"${id}",${ts},"${sg}"]`, null, "generic"]]];
     const r = await fetch("https://news.google.com/_/DotsSplashUi/data/batchexecute", { method: "POST", headers: { ...HEADERS, "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" }, body: `f.req=${encodeURIComponent(JSON.stringify(req))}`, signal: AbortSignal.timeout(12_000) });
     for (const line of (await r.text()).split("\n")) {
       if (!line.startsWith("[")) continue;
       try { const inner = JSON.parse(JSON.parse(line)[0][2]); if (typeof inner?.[1] === "string" && inner[1].startsWith("http")) return inner[1]; } catch { /* next */ }
     }
-  } catch { /* keep the Google link */ }
+    trace(`batchexecute ${r.status}: no URL in reply`);
+  } catch (e: any) { trace(`error ${String(e?.message || e).slice(0, 120)}`); }
   return u;
 }
 

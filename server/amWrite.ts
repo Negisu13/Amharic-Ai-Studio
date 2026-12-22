@@ -2,7 +2,7 @@
 // then write an Amharic news script whose length follows the depth of the article (no fixed minute limit, no filler).
 // Route: POST /api/amharic/write
 import type { Express, Request, Response } from "express";
-import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities, containerReport, fetchPage } from "./articleReader";
+import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities, containerReport, fetchPage, gnTrace } from "./articleReader";
 import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom";
 import { scriptJSON, sysFor } from "./features";
 
@@ -129,7 +129,7 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
     const host = hostOf(url);
     if (!pubOf(host) && !/(^|\.)news\.google\.com$/.test(host)) return res.status(400).json({ message: "verified sources only" });
     const real = await resolveGoogleNews(url);
-    if (!pubOf(hostOf(real))) return res.status(400).json({ message: "verified sources only" });
+    if (!pubOf(hostOf(real))) return res.status(400).json({ message: "verified sources only", resolved: real.slice(0, 120), trace: gnTrace.slice(-4) });
     const r = await readArticle(real);
     let containers: any = undefined;
     let around: string | undefined;
