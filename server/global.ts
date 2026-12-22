@@ -300,6 +300,40 @@ export function registerGlobal(app: Express, ctx: Ctx) {
     return { url: `/api/media/${name}`, name, converted: true, bumpers: false };
   }
 
+  // ---- quick intro/outro join for the fast export (English page only) ----
+  // The 10 s brand clip is encoded ONCE per H.264 profile into an MPEG-TS (cached), the phone's video is re-wrapped
+  // (copy) into TS, the three are joined byte-for-byte and remuxed with the soundtrack: intro sound → voice → outro sound.
+  const tsCache = new Map<string, Promise<string | null>>();
+  const probeV = (f: string) => new Promise<{ profile: string; w: number; h: number } | null>((ok) => {
+    const p = spawn("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=profile,width,height", "-of", "json", f]); let o = "";
+    p.stdout.on("data", (d) => (o += d)); p.on("close", () => { try { const st = JSON.parse(o).streams[0]; ok({ profile: String(st.profile || ""), w: st.width, h: st.height }); } catch { ok(null); } }); p.on("error", () => ok(null));
+  });
+  function bumperTs(profile: string): Promise<string | null> {
+    const prof = /baseline/i.test(profile) ? "baseline" : /high/i.test(profile) ? "high" : "main";
+    if (!tsCache.has(prof)) tsCache.set(prof, (async () => {
+      const f = path.join(ctx.MEDIA, `mizan-bumper-${prof}-720x1280.ts`);
+      if (fs.existsSync(f) && fs.statSync(f).size > 10000) return f;
+      const ok = await ffmpeg(["-i", bumperFile(ctx.PUB), "-an", "-c:v", "libx264", "-profile:v", prof, "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", "30",
+        "-vf", "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1", "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", f]);
+      if (!ok) { tsCache.delete(prof); return null; } return f;
+    })());
+    return tsCache.get(prof)!;
+  }
+  setTimeout(() => { void bumperTs("Main"); }, 20_000).unref(); // prepare the usual phone profile once, shortly after start
+  async function quickJoin(src: string, voice: string, out: string): Promise<boolean> {
+    const bfile = bumperFile(ctx.PUB); if (!fs.existsSync(bfile)) return false;
+    const v = await probeV(src); if (!v || v.w !== 720 || v.h !== 1280) return false;
+    const bts = await bumperTs(v.profile); if (!bts) return false;
+    const mts = src.replace(/\.\w+$/, ".ts");
+    try {
+      if (!(await ffmpeg(["-i", src, "-an", "-c:v", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", mts]))) return false;
+      const A = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo";
+      return await ffmpeg(["-i", `concat:${bts}|${mts}|${bts}`, "-i", bfile, "-i", voice, "-i", bfile,
+        "-filter_complex", `[1:a]${A}[ia];[2:a]${A}[ma];[3:a]${A}[oa];[ia][ma][oa]concat=n=3:v=0:a=1[a]`,
+        "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-movflags", "+faststart", out]);
+    } finally { try { fs.unlinkSync(mts); } catch { /* ignore */ } }
+  }
+
   // finished video from the phone (WebM/MP4 from the canvas recorder) → H.264/AAC MP4 that every platform accepts
   app.post("/api/global/finish", express.raw({ type: "*/*", limit: "400mb" }), async (req, res) => {
     try {
@@ -313,6 +347,11 @@ export function registerGlobal(app: Express, ctx: Ctx) {
       // fast export: the phone sends finished H.264 video without sound → add the anchor voice (video copied, not re-encoded)
       const voice = String(req.query.audio || "").split("?")[0];
       const vfile = voice ? path.join(ctx.MEDIA, path.basename(voice)) : "";
+      // fast path: join the ready-made Mizan intro/outro to the phone's video by STREAM COPY (no re-encode) — about a second
+      if (vfile && fs.existsSync(vfile) && req.query.join === "1") {
+        const joined = await quickJoin(src, vfile, out);
+        if (joined) { try { fs.unlinkSync(src); } catch { /* ignore */ } return res.json({ url: `/api/media/${name}`, name, converted: true, bumpers: true }); }
+      }
       // the phone already drew the Mizan intro/outro into the picture → only build the soundtrack (intro sound → voice → outro sound,
       // same 0.6 s cross-fades) and copy the video as-is: seconds instead of re-encoding every frame on the server
       const bfile = bumperFile(ctx.PUB);
