@@ -574,6 +574,7 @@ export default function GlobalStudio() {
 
   // ---------- fast export: frames are drawn and encoded as fast as the phone can (no real-time recording) ----------
   const [exportPct, setExportPct] = useState<number | null>(null);
+  const [exportStage, setExportStage] = useState("");
   // ---- Editorial Proof & Source Archive (built in the browser; nothing extra stored on the server)
   const [exportedAt, setExportedAt] = useState<Date | null>(null);
   const [proofCopied, setProofCopied] = useState(false);
@@ -596,12 +597,12 @@ export default function GlobalStudio() {
     if (await copyProof(d.html, d.text)) { setProofCopied(true); setTimeout(() => setProofCopied(false), 2500); toast({ title: "Copied ✓", description: "Paste into a Google Doc — headings and source links are kept." }); }
     else toast({ title: "Could not copy", description: "Use “Download Proof (.doc)” instead.", variant: "destructive" });
   }
-  function downloadProofDoc() { const d = proofDoc(); if (d) { downloadProof(d.html, d.filename); toast({ title: "Proof downloaded", description: d.filename }); } }
+  function downloadProofDoc() { const d = proofDoc(); if (d) { downloadProof(d.docx, d.filename); toast({ title: "Proof downloaded", description: d.filename }); } }
   const cancelExport = useRef(false);
   async function pickCodec() {
     const VE = (window as any).VideoEncoder; if (!VE) return null;
     for (const codec of ["avc1.4d0028", "avc1.42001f", "avc1.640028", "avc1.42002a"]) {
-      const cfg = { codec, width: W, height: H, bitrate: 6_000_000, framerate: 30, avc: { format: "avc" as const } };
+      const cfg = { codec, width: W, height: H, bitrate: 3_500_000, framerate: 30, avc: { format: "avc" as const } };
       try { if ((await VE.isConfigSupported(cfg)).supported) return cfg; } catch { /* try next */ }
     }
     return null;
@@ -621,19 +622,33 @@ export default function GlobalStudio() {
     if (!url) { const v = await makeVoice(); if (!v) return true; url = v.url; }
     if (!env.current) env.current = await voiceEnvelope(media(url));
     const total = live.current.dur; if (!total) return false;
-    setExportPct(0); setPlaying("rec"); cancelExport.current = false;
+    setExportPct(0); setExportStage("Preparing…"); setPlaying("rec"); cancelExport.current = false;
+    // Mizan intro + outro are drawn here on the phone (0.6 s cross-fades), so the server only adds sound — no slow re-encode.
+    const bump = await loadBumper();
+    const BD = bump ? bump.duration : 0, XF = 0.6, lead = bump ? BD - XF : 0, outroAt = bump ? BD + total - 2 * XF : Infinity;
+    const all = bump ? BD + total + BD - 2 * XF : total;
+    const octx = off.getContext("2d")!;
+    const drawBump = async (bt: number, alpha: number) => { if (!bump) return; await seekTo(bump, Math.min(Math.max(0, bt), BD - 0.01)); octx.save(); octx.globalAlpha = alpha; octx.drawImage(bump, 0, 0, W, H); octx.restore(); };
     try {
       const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: 30 }, fastStart: "in-memory" });
       let err: any = null;
       const enc = new (window as any).VideoEncoder({ output: (chunk: any, meta: any) => muxer.addVideoChunk(chunk, meta), error: (e: any) => { err = e; } });
       enc.configure(cfg);
-      const fps = 30, frames = Math.ceil(total * fps);
+      const fps = 30, frames = Math.ceil(all * fps);
+      setExportStage("");
       for (let i = 0; i < frames; i++) {
         if (cancelExport.current) throw new Error("cancelled");
         if (err) throw err;
-        const t = i / fps;
-        await seekMedia(t);
-        paint(t, true, off);
+        const T = i / fps;
+        if (bump && T < lead) await drawBump(T, 1);
+        else if (bump && T >= outroAt + XF) await drawBump(T - outroAt, 1);
+        else {
+          const t = Math.min(Math.max(0, T - lead), total);
+          await seekMedia(t);
+          paint(t, true, off);
+          if (bump && T < BD) await drawBump(T, 1 - (T - lead) / XF);
+          if (bump && T >= outroAt) await drawBump(T - outroAt, (T - outroAt) / XF);
+        }
         const fr = new VideoFrame(off, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
         enc.encode(fr, { keyFrame: i % 60 === 0 }); fr.close();
         while (enc.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 4));
@@ -641,9 +656,10 @@ export default function GlobalStudio() {
       }
       await enc.flush(); enc.close(); muxer.finalize();
       const silent = new Blob([muxer.target.buffer], { type: "video/mp4" });
-      setExportPct(93);
-      const r = await fetch(`${API_BASE}/api/global/finish?audio=${encodeURIComponent(url)}`, { method: "POST", headers: { "Content-Type": "video/mp4" }, body: silent });
-      const j = await r.json(); if (!r.ok || !j.converted) throw new Error(j.message || "Could not add the voice");
+      setExportPct(90);
+      const j = await uploadFinish(`${API_BASE}/api/global/finish?audio=${encodeURIComponent(url)}${bump ? "&bumpered=1" : ""}`, silent, (f) => { setExportPct(90 + Math.round(f * 6)); setExportStage(`Uploading ${Math.round(f * 100)}% (${(silent.size / 1048576).toFixed(0)} MB)`); });
+      if (!j?.converted) throw new Error(j?.message || "Could not add the voice");
+      setExportPct(98); setExportStage("Downloading the finished MP4…");
       const blob = new Blob([await (await fetch(media(j.url))).blob()], { type: "video/mp4" });
       setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: "mp4", blob, name: "mizan-media-global.mp4", server: j.url }; });
       toast({ title: "Video ready ✅", description: "MP4 with sound — share it or download it below." });
@@ -651,8 +667,33 @@ export default function GlobalStudio() {
     } catch (e: any) {
       if (String(e?.message) !== "cancelled") toast({ title: "Fast export failed — recording in real time instead", description: String(e?.message || e).slice(0, 140) });
       if (String(e?.message) !== "cancelled") { setExportPct(null); setPlaying(""); paint(0, false); await start(true); return true; }
-    } finally { setExportPct(null); setPlaying((x) => (x === "rec" && !run.current ? "" : x)); paint(0, false); }
+    } finally { setExportPct(null); setExportStage(""); setPlaying((x) => (x === "rec" && !run.current ? "" : x)); paint(0, false); }
     return true;
+  }
+  /** brand intro/outro clip (same-origin, 720×1280) for drawing into the fast export; null if it can't load */
+  function loadBumper(): Promise<HTMLVideoElement | null> {
+    return new Promise((ok) => {
+      const v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto"; v.crossOrigin = "anonymous";
+      const t = setTimeout(() => ok(null), 12_000);
+      v.addEventListener("loadeddata", () => { clearTimeout(t); ok(v.duration > 2 ? v : null); }, { once: true });
+      v.addEventListener("error", () => { clearTimeout(t); ok(null); }, { once: true });
+      v.src = "/bumper/mizan-bumper-916.mp4"; v.load();
+    });
+  }
+  function seekTo(v: HTMLVideoElement, t: number) {
+    if (Math.abs(v.currentTime - t) < 0.01) return Promise.resolve();
+    return new Promise<void>((ok) => { const done = () => ok(); v.addEventListener("seeked", done, { once: true }); setTimeout(done, 1500); v.currentTime = t; });
+  }
+  /** POST the silent MP4 with upload progress (fetch has none), then return the server's JSON. */
+  function uploadFinish(u: string, body: Blob, onProgress: (f: number) => void): Promise<any> {
+    return new Promise((ok, fail) => {
+      const x = new XMLHttpRequest(); x.open("POST", u); x.setRequestHeader("Content-Type", "video/mp4");
+      x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+      x.upload.onload = () => setExportStage("Adding the voice…");
+      x.onload = () => { try { const j = JSON.parse(x.responseText); if (x.status >= 400) fail(new Error(j.message || `HTTP ${x.status}`)); else ok(j); } catch { fail(new Error(`HTTP ${x.status}`)); } };
+      x.onerror = () => fail(new Error("Upload failed — check the connection"));
+      x.send(body);
+    });
   }
   /** Export: fast encoder where the phone supports it (most Android Chrome), otherwise real-time recording. */
   async function exportVideo() { if (!(await exportFast())) await start(true); }
@@ -825,7 +866,7 @@ export default function GlobalStudio() {
               {playing ? <Button variant="destructive" onClick={stop} data-testid="button-global-stop"><Square className="h-4 w-4" /> Stop</Button>
                 : <Button variant="outline" onClick={() => start(false)} disabled={!p.pack || !!busy} data-testid="button-global-play"><Play className="h-4 w-4" /> Preview</Button>}
               {exportPct !== null
-                ? <Button variant="destructive" onClick={() => { cancelExport.current = true; }} data-testid="button-global-cancel-export"><Loader2 className="h-4 w-4 animate-spin" /> Exporting {exportPct}% · Cancel</Button>
+                ? <Button variant="destructive" onClick={() => { cancelExport.current = true; }} data-testid="button-global-cancel-export"><Loader2 className="h-4 w-4 animate-spin" /> {exportStage || `Exporting ${exportPct}%`} · Cancel</Button>
                 : <Button onClick={exportVideo} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Export video</Button>}
             </div>
             {voiceFresh && <p className="text-center text-xs text-muted-foreground">Voice: {a.voice.replace(/^en-US-|Neural$/g, "").replace("Multilingual", " (natural)")} · {fmtSec(p.duration)}</p>}
@@ -837,7 +878,7 @@ export default function GlobalStudio() {
                 <p className="text-[11px] text-muted-foreground">{statusLabel(p.pack.proof)}{p.pack.proof?.verifiedBy && p.pack.proof.verifiedBy > 1 ? ` · Verified by ${p.pack.proof.verifiedBy} sources` : ""}{video && exportedAt ? " · Video exported — save the proof now." : ""}</p>
                 <div className="grid grid-cols-2 gap-2">
                   <Button size="sm" variant={video && exportedAt ? "default" : "outline"} onClick={copyProofDoc} data-testid="button-global-proof-copy">{proofCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {proofCopied ? "Copied ✓" : "Copy for Google Docs"}</Button>
-                  <Button size="sm" variant="outline" onClick={downloadProofDoc} data-testid="button-global-proof-download"><FileText className="h-4 w-4" /> Download Proof (.doc)</Button>
+                  <Button size="sm" variant="outline" onClick={downloadProofDoc} data-testid="button-global-proof-download"><FileText className="h-4 w-4" /> Download Proof (.docx)</Button>
                 </div>
               </div>
             )}

@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { geminiEnabled, geminiTTS } from "./gemini";
 import { registerGlobalAvatar } from "./globalAvatar";
-import { addBumpers } from "./bumpers";
+import { addBumpers, bumperFile } from "./bumpers";
 
 type Ctx = {
   llmJSON: (system: string, prompt: string) => Promise<any>; fail: (res: any, e: unknown) => void; PUB: string;
@@ -313,12 +313,21 @@ export function registerGlobal(app: Express, ctx: Ctx) {
       // fast export: the phone sends finished H.264 video without sound → add the anchor voice (video copied, not re-encoded)
       const voice = String(req.query.audio || "").split("?")[0];
       const vfile = voice ? path.join(ctx.MEDIA, path.basename(voice)) : "";
+      // the phone already drew the Mizan intro/outro into the picture → only build the soundtrack (intro sound → voice → outro sound,
+      // same 0.6 s cross-fades) and copy the video as-is: seconds instead of re-encoding every frame on the server
+      const bfile = bumperFile(ctx.PUB);
+      if (vfile && fs.existsSync(vfile) && req.query.bumpered === "1" && fs.existsSync(bfile)) {
+        const A = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo";
+        const fc = `[1:a]${A}[ia];[2:a]${A}[ma];[3:a]${A}[oa];[ia][ma]acrossfade=d=0.6:c1=tri:c2=tri[x];[x][oa]acrossfade=d=0.6:c1=tri:c2=tri[a]`;
+        const ok3 = await ffmpeg(["-i", src, "-i", bfile, "-i", vfile, "-i", bfile, "-filter_complex", fc, "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-shortest", "-movflags", "+faststart", out]);
+        if (ok3) { try { fs.unlinkSync(src); } catch { /* ignore */ } return res.json({ url: `/api/media/${name}`, name, converted: true, bumpers: true }); }
+      }
       if (vfile && fs.existsSync(vfile)) {
         const ok2 = await ffmpeg(["-i", src, "-i", vfile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-shortest", "-movflags", "+faststart", out])
           || await ffmpeg(["-i", src, "-i", vfile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", out]);
         if (!ok2) return res.status(500).json({ message: "Could not add the voice to the video." });
         try { fs.unlinkSync(src); } catch { /* ignore */ }
-        return res.json(await withBumpers(name));
+        return res.json(req.query.bumpered === "1" ? { url: `/api/media/${name}`, name, converted: true, bumpers: true } : await withBumpers(name)); // never add the intro twice
       }
       const ok = await ffmpeg(["-i", src, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-movflags", "+faststart", out]);
       if (!ok) return res.json({ url: `/api/media/${path.basename(src)}`, name: path.basename(src), converted: false });
