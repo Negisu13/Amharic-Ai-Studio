@@ -1,7 +1,7 @@
 // "Mizan Media Global" — the English news page. Fully separate from the Amharic studio (own state, preview and recorder).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, Sparkles, Mic, Play, Square, Download, Copy, Check, RefreshCw, Globe2, CircleAlert, CircleCheck, Send, ExternalLink, Upload, Trash2, Image as ImageIcon, Film, Wand2 } from "lucide-react";
+import { Loader2, Sparkles, Mic, Play, Square, Download, Copy, Check, RefreshCw, Globe2, CircleAlert, CircleCheck, Send, ExternalLink, Upload, Trash2, Image as ImageIcon, Film, Wand2, FileText, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -11,6 +11,7 @@ import { API_BASE } from "@/lib/queryClient";
 import { shareGlobalVideo, PLATFORMS } from "@/lib/globalShare";
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import { NewsroomPanel, type NewsStory } from "@/components/NewsroomPanel";
+import { buildProof, copyProof, downloadProof, proofFilename, statusLabel } from "@/lib/globalProof";
 import {
   GLOBAL_ANCHORS, GLOBAL_BRAND, GLOBAL_LENGTHS, GLOBAL_BACKDROPS, GLOBAL_CATEGORIES, lengthLabel, fmtSec, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
   type GlobalAnchor, type GlobalPack, type GlobalProject, type GlobalSeg, type GlobalEvidence,
@@ -573,6 +574,29 @@ export default function GlobalStudio() {
 
   // ---------- fast export: frames are drawn and encoded as fast as the phone can (no real-time recording) ----------
   const [exportPct, setExportPct] = useState<number | null>(null);
+  // ---- Editorial Proof & Source Archive (built in the browser; nothing extra stored on the server)
+  const [exportedAt, setExportedAt] = useState<Date | null>(null);
+  const [proofCopied, setProofCopied] = useState(false);
+  useEffect(() => { if (video?.url) setExportedAt(new Date()); }, [video?.url]);
+  useEffect(() => { setExportedAt(null); }, [p.pack?.title, p.pack?.proof?.storyId]);
+  function proofDoc() {
+    if (!p.pack) return null;
+    const at = exportedAt || new Date();
+    const inp = {
+      headline: p.pack.title, banner: p.pack.banner, anchor: `${a.name} — ${anchorTitleLine(a)}`,
+      voice: a.voice.replace(/^en-US-|Neural$/g, "").replace("Multilingual", " (natural)"),
+      durationSec: voiceFresh ? p.duration : dur, script: spokenText(p.pack, a),
+      postTemplate: `${p.pack.title}\n\n${p.pack.caption}\n\n${p.pack.hashtags.filter(Boolean).join(" ")}`.trim(),
+      exportedAt: at, exported: !!exportedAt, proof: p.pack.proof || null, brand: GLOBAL_BRAND,
+    };
+    return { ...buildProof(inp), filename: proofFilename(inp) };
+  }
+  async function copyProofDoc() {
+    const d = proofDoc(); if (!d) return;
+    if (await copyProof(d.html, d.text)) { setProofCopied(true); setTimeout(() => setProofCopied(false), 2500); toast({ title: "Copied ✓", description: "Paste into a Google Doc — headings and source links are kept." }); }
+    else toast({ title: "Could not copy", description: "Use “Download Proof (.doc)” instead.", variant: "destructive" });
+  }
+  function downloadProofDoc() { const d = proofDoc(); if (d) { downloadProof(d.html, d.filename); toast({ title: "Proof downloaded", description: d.filename }); } }
   const cancelExport = useRef(false);
   async function pickCodec() {
     const VE = (window as any).VideoEncoder; if (!VE) return null;
@@ -807,6 +831,16 @@ export default function GlobalStudio() {
             {voiceFresh && <p className="text-center text-xs text-muted-foreground">Voice: {a.voice.replace(/^en-US-|Neural$/g, "").replace("Multilingual", " (natural)")} · {fmtSec(p.duration)}</p>}
             {exportPct !== null && <p className="text-center text-xs text-muted-foreground">Fast export — usually much quicker than the video length. Keep this tab open.</p>}
             {playing === "rec" && exportPct === null && <p className="text-center text-xs text-muted-foreground">Recording in real time ({fmtSec(dur)}) — keep this tab open and the screen on.</p>}
+            {p.pack && (
+              <div className={`space-y-2 rounded-lg border p-2.5 transition-colors ${video && exportedAt ? "border-amber-500/70 bg-amber-500/10 ring-2 ring-amber-400/60" : "border-border bg-secondary/40"}`} data-testid="panel-global-proof">
+                <div className="flex items-center gap-1.5 text-xs font-semibold"><ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> Source Proof & Archive</div>
+                <p className="text-[11px] text-muted-foreground">{statusLabel(p.pack.proof)}{p.pack.proof?.verifiedBy && p.pack.proof.verifiedBy > 1 ? ` · Verified by ${p.pack.proof.verifiedBy} sources` : ""}{video && exportedAt ? " · Video exported — save the proof now." : ""}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button size="sm" variant={video && exportedAt ? "default" : "outline"} onClick={copyProofDoc} data-testid="button-global-proof-copy">{proofCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {proofCopied ? "Copied ✓" : "Copy for Google Docs"}</Button>
+                  <Button size="sm" variant="outline" onClick={downloadProofDoc} data-testid="button-global-proof-download"><FileText className="h-4 w-4" /> Download Proof (.doc)</Button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 4. Share / post — same final step as the Amharic page */}

@@ -437,7 +437,8 @@ async function stories(view: "live" | "history", cat: string, search: string, so
 }
 
 // ======================================================================= grounded context for the script writer
-export type Grounded = { title: string; summary: string; source: string; tier: string; at: string; link: string; text: string; others: { source: string; title: string; summary: string; text: string; link: string }[]; summaryOnly: boolean };
+export type Grounded = { id: number; title: string; summary: string; source: string; tier: string; at: string; ingestedAt: string; link: string; text: string;
+  others: { source: string; tier: string; at: string; title: string; summary: string; text: string; link: string }[]; summaryOnly: boolean };
 async function fullText(row: any): Promise<string> {
   if (row.full_text_status) return row.full_text || "";
   let text = "", status = "failed";
@@ -457,8 +458,9 @@ export async function groundedStory(id: number): Promise<Grounded | null> {
   const [main, ...others] = await Promise.all([row, ...sibs].map((r) => timeout(fullText(r), 14_000, "")));
   const facts = (main.length + others.reduce((n, t) => n + t.length, 0));
   return {
-    title: row.title, summary: row.summary, source: row.source_name, tier: row.source_tier, at: new Date(row.published_at).toISOString(), link: row.source_url, text: main,
-    others: sibs.map((s, i) => ({ source: s.source_name, title: s.title, summary: s.summary, text: (others[i] || "").slice(0, 2500), link: s.source_url })),
+    id: Number(row.id), title: row.title, summary: row.summary, source: row.source_name, tier: row.source_tier, at: new Date(row.published_at).toISOString(),
+    ingestedAt: new Date(row.ingested_at).toISOString(), link: row.source_url, text: main,
+    others: sibs.map((s, i) => ({ source: s.source_name, tier: s.source_tier, at: new Date(s.published_at).toISOString(), title: s.title, summary: s.summary, text: (others[i] || "").slice(0, 2500), link: s.source_url })),
     summaryOnly: facts < 600,
   };
 }

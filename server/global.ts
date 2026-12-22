@@ -389,7 +389,14 @@ Return JSON: {"title":"","hook":"","body":["",""],"cta":"","banner":"","caption"
       const bad = !p.hook || !p.body.length || /^(hello|hi|hey|welcome|good (morning|evening))/i.test(p.hook) || p.hook.split(/\s+/).length > 14 || CLICKBAIT.test([p.hook, p.banner, p.title].join(" ")) || gaps.badNums.length > 0 || gaps.badQuotes.length > 0;
       if (bad) p = tidy(await ctx.llmJSON(SYSTEM, prompt + `\nYour previous draft broke the rules. The hook MUST be 6–12 words, no greeting, no clickbait words. English only.${gaps.badNums.length ? ` These numbers are NOT in the source material — remove them: ${gaps.badNums.join(", ")}.` : ""}${gaps.badQuotes.length ? ` These quotes are NOT verbatim in the source material — remove them: ${gaps.badQuotes.map((x) => `"${x}"`).join("; ")}.` : ""}`));
       if (g) p = stripUngrounded(p, g); // last safety net: drop any sentence that still carries an unsupported number or quote
-      res.json({ ...p, englishOnly: !NON_LATIN.test(JSON.stringify(p)), grounded: !!g, summaryOnly: !!g?.summaryOnly, sources: g ? [{ name: g.source, url: g.link, at: g.at }, ...g.others.map((o) => ({ name: o.source, url: o.link }))] : [] });
+      res.json({ ...p, englishOnly: !NON_LATIN.test(JSON.stringify(p)), grounded: !!g, summaryOnly: !!g?.summaryOnly, sources: g ? [{ name: g.source, url: g.link, at: g.at }, ...g.others.map((o) => ({ name: o.source, url: o.link, at: o.at }))] : [],
+        // full source lineage + the exact text the writer was given — the browser turns this into the Editorial Proof document
+        proof: g ? {
+          storyId: g.id, writtenAt: new Date().toISOString(), status: g.summaryOnly ? "summary-only" : "full-article",
+          primary: { name: g.source, tier: g.tier, title: g.title, url: g.link, publishedAt: g.at, ingestedAt: g.ingestedAt, excerpt: g.text || g.summary || "", excerptKind: g.text ? "article text" : "feed summary" },
+          corroborating: g.others.map((o) => ({ name: o.source, tier: o.tier, title: o.title, url: o.link, publishedAt: o.at, excerpt: o.text || o.summary || "", excerptKind: o.text ? "article text" : "feed summary" })),
+          verifiedBy: new Set([g.source, ...g.others.map((o) => o.source)].map((n) => n.split(" · ")[0])).size,
+        } : null });
     } catch (e) { ctx.fail(res, e); }
   });
 }

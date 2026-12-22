@@ -51,7 +51,7 @@ export const GLOBAL_CATEGORIES = [
 ];
 export type GlobalEvidence = { id: string; url: string; kind: "image" | "video"; desc: string; note: string };
 
-export type GlobalPack = { title: string; hook: string; body: string[]; cta: string; banner: string; caption: string; hashtags: string[]; ticker: string[]; grounded?: boolean; summaryOnly?: boolean; sources?: { name: string; url: string; at?: string }[] };
+export type GlobalPack = { title: string; hook: string; body: string[]; cta: string; banner: string; caption: string; hashtags: string[]; ticker: string[]; grounded?: boolean; summaryOnly?: boolean; sources?: { name: string; url: string; at?: string }[]; proof?: import("./globalProof").PackProof | null };
 export type GlobalSeg = { text: string; start: number; end: number; kind: "hook" | "body" | "cta" | "signoff" };
 export type GlobalProject = {
   anchorId: string;
