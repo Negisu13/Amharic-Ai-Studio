@@ -132,8 +132,14 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
     if (!pubOf(hostOf(real))) return res.status(400).json({ message: "verified sources only" });
     const r = await readArticle(real);
     let containers: any = undefined;
-    if (req.query.debug) { try { containers = containerReport((await fetchPage(real)).html); } catch (e: any) { containers = String(e?.message || e); } }
+    let around: string | undefined;
+    if (req.query.debug) {
+      try {
+        const page = (await fetchPage(real)).html; containers = containerReport(page);
+        const f = String(req.query.find || ""); if (f) { const i = page.indexOf(f); around = i < 0 ? `not found (page ${page.length} chars)` : page.slice(Math.max(0, i - 1500), i + 600); }
+      } catch (e: any) { containers = String(e?.message || e); }
+    }
     res.setHeader("Cache-Control", "no-store");
-    res.json({ url: r.url, status: r.status, method: r.method, words: r.words, error: r.error || null, start: r.text.slice(0, 400), end: r.text.slice(-300), containers });
+    res.json({ url: r.url, status: r.status, method: r.method, words: r.words, error: r.error || null, start: r.text.slice(0, 400), end: r.text.slice(-300), containers, around });
   });
 }
