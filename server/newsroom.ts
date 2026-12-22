@@ -211,7 +211,9 @@ let ingestChain: Promise<any> = Promise.resolve();
 function ingest(src: Src, parsed: Parsed[]): Promise<number> { const run = ingestChain.then(() => ingestNow(src, parsed)); ingestChain = run.catch(() => 0); return run; }
 async function ingestNow(src: Src, parsed: Parsed[]): Promise<number> {
   let added = 0; const now = Date.now();
+  let n = 0;
   for (const it of parsed) {
+    if (++n % 10 === 0) await new Promise((r) => setImmediate(r)); // let web requests through between batches
     let title = it.title.replace(/\s+/g, " ").trim(); if (!title || title.length < 12 || JUNK.test(title) || title.split(" ").length < 4) continue;
     if (src.domain && src.tier === "official" && !englishHeadline(title)) continue;
     const published = Date.parse(it.published); if (!published || isNaN(published)) continue;          // no valid date → rejected
@@ -373,10 +375,15 @@ async function startWorker() {
     UPDATE news_items SET source_name=regexp_replace(source_name, '\\.(com|org|net)$', '') WHERE source_name ~ '\\.(com|org|net)$';
     UPDATE news_items SET source_tier=CASE WHEN source_name IN ('Reuters','AP News','AFP') THEN 'wire' ELSE 'major' END WHERE source_id IN ('africa-wire','leaders-wire','vip-wire');
     DELETE FROM news_items WHERE title ~* '(news and video from|^breaking news, world news)';`).catch((e) => console.error("[newsroom] tidy:", e.message));
-  await reclassifyStored();
+  if (!(await q("SELECT 1 FROM news_sources WHERE id='__classify_v3'")).length) { await reclassifyStored(); await q("INSERT INTO news_sources (id) VALUES ('__classify_v3') ON CONFLICT DO NOTHING").catch(() => {}); }
   if (!(await q("SELECT 1 FROM news_sources WHERE id='__summary_v2'")).length) { await q("UPDATE news_sources SET etag=NULL, last_modified=NULL"); for (const v of Array.from(state.values())) { v.etag = undefined; v.lm = undefined; } await q("INSERT INTO news_sources (id) VALUES ('__summary_v2') ON CONFLICT DO NOTHING").catch(() => {}); }
   await purge(); setInterval(purge, 60 * 60_000).unref();
   setInterval(() => broadcast("status", statusPayload()), 15_000).unref();
+  let tick = Date.now();
+  setInterval(() => {
+    const lag = Date.now() - tick - 60_000; tick = Date.now(); const m = process.memoryUsage();
+    console.log(`[newsroom] health: heap ${Math.round(m.heapUsed / 1048576)}MB rss ${Math.round(m.rss / 1048576)}MB loop-delay ${lag}ms sse ${clients.size} recent ${recent.length} resolveQ ${resolveQueue.length}`);
+  }, 60_000).unref();
   console.log(`[newsroom] worker started · ${list.length} sources`);
 }
 const statusPayload = () => ({ lastChecked: lastChecked ? new Date(lastChecked).toISOString() : null, sourceCount: state.size, clients: clients.size });
@@ -398,16 +405,26 @@ function toStory(rows: any[]) {
     source_count: independent, verified: independent >= 2, leader: cats.includes("leaders"), sources,
   };
 }
+// One shared, lightweight snapshot of the 72 h window for every viewer (rebuilt at most every 10 s) — keeps memory/CPU flat however many people have the page open.
+let snap: { at: number; data: any[] } | null = null, snapBusy: Promise<any[]> | null = null;
+async function allStories(): Promise<any[]> {
+  if (snap && Date.now() - snap.at < 10_000) return snap.data;
+  if (snapBusy) return snapBusy;
+  snapBusy = (async () => {
+    const rows = await q(`SELECT id, cluster_id, title, summary, source_name, source_tier, source_url, category, categories, published_at, ingested_at FROM news_items WHERE published_at >= now() - interval '72 hours' ORDER BY published_at DESC LIMIT 4000`);
+    const groups = new Map<number, any[]>(); for (const r of rows) { const k = Number(r.cluster_id || r.id); (groups.get(k) || groups.set(k, []).get(k)!).push(r); }
+    const data = Array.from(groups.values()).map(toStory); snap = { at: Date.now(), data }; return data;
+  })().finally(() => { snapBusy = null; });
+  return snapBusy;
+}
 async function clusterView(cluster: number) {
-  const rows = await q("SELECT * FROM news_items WHERE cluster_id=$1 AND published_at >= now() - interval '72 hours'", [cluster]);
+  const rows = await q("SELECT id, cluster_id, title, summary, source_name, source_tier, source_url, category, categories, published_at, ingested_at FROM news_items WHERE cluster_id=$1 AND published_at >= now() - interval '72 hours'", [cluster]);
   return rows.length ? toStory(rows) : null;
 }
 const isBreaking = (s: any) => { const h = (Date.now() - +new Date(s.updated_at)) / 3600e3; return (h <= 2 && ["official", "wire"].includes(s.source_tier)) || (s.verified && h <= 6) || (h <= 1); };
 async function stories(view: "live" | "history", cat: string, search: string, source: string, limit: number) {
   // hard guard: never return anything older than 72 h, whatever the purge job has done
-  const rows = await q(`SELECT * FROM news_items WHERE published_at >= now() - interval '72 hours' ORDER BY published_at DESC LIMIT 6000`);
-  const groups = new Map<number, any[]>(); for (const r of rows) { const k = Number(r.cluster_id || r.id); (groups.get(k) || groups.set(k, []).get(k)!).push(r); }
-  const all = Array.from(groups.values()).map(toStory);
+  const all = await allStories();
   const liveCut = Date.now() - LIVE_H * 3600e3;
   const inView = (s: any, v: string) => v === "live" ? +new Date(s.published_at) >= liveCut : +new Date(s.published_at) < liveCut;
   const match = (s: any) => (cat === "breaking" ? isBreaking(s) : cat === "all" || !cat ? true : s.categories.includes(cat))
