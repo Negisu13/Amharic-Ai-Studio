@@ -1,6 +1,7 @@
 // Amharic page ONLY — "ጻፍ": read the FULL article (plus corroborating verified reports when it is short/blocked),
 // then write an Amharic news script whose length follows the depth of the article (no fixed minute limit, no filler).
 // Route: POST /api/amharic/write
+import { SOURCES as EN_SOURCES } from "./newsroom";
 import type { Express, Request, Response } from "express";
 import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities, containerReport, fetchPage, gnTrace, findOnPublisher, type ReadResult } from "./articleReader";
 import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom";
@@ -164,6 +165,10 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
   app.get("/api/amharic/read-test", async (req: Request, res: Response) => {
     const url = String(req.query.url || "");
     const host = hostOf(url);
+    // the English newsroom's verified sources may be tested too (reader diagnostics only)
+    const enHosts = new Set(EN_SOURCES.flatMap((x: any) => [...(x.domain || []), /news\.google\.com/.test(x.url) ? "" : hostOf(x.url)]).filter(Boolean).map((h: string) => h.replace(/^www\./, "")));
+    const enOk = (h: string) => { const b = h.replace(/^www\./, ""); return Array.from(enHosts).some((d) => b === d || b.endsWith("." + d)); };
+    if (enOk(host) && !pubOf(host)) { const r = await readArticle(url); return res.json({ url: r.url, status: r.status, words: r.words, method: r.method, error: r.error, sample: r.text.slice(0, 400) }); }
     if (!pubOf(host) && !/(^|\.)news\.google\.com$/.test(host)) return res.status(400).json({ message: "verified sources only" });
     const title = String(req.query.title || ""), domain = String(req.query.domain || "");
     if (domain && !PUBS[domain]) return res.status(400).json({ message: "verified sources only" });
