@@ -99,7 +99,7 @@ function classify(src: Src, title: string, summary: string, url = ""): { categor
   for (const c of src.cats) if (SOURCE_SCOPED.has(c) || c === "politics") set.add(c);
   if (src.tier === "official") set.add("official"); else set.delete("official");
   if (src.tier === "leader" || LEADER_RX.test(title)) set.add("leaders");
-  for (const k of ["africa", "us", "politics", "economy", "tech", "sports"] as const) if (RX[k].test(k === "us" ? head.replace(/\bUS\b/g, "U.S.") : head)) set.add(k);
+  for (const k of ["africa", "us", "politics", "economy", "tech", "sports"] as const) if (RX[k].test(k === "us" ? head.replace(/\bUS\b/g, "U.S.") : k === "africa" ? title : head)) set.add(k);
   if (RX.analysis.test(title)) set.add("analysis");
   if (set.has("sports")) { set.delete("politics"); }
   if (!set.has("sports") && !set.has("tech") && (src.cats.includes("world") || set.has("africa") || !set.has("us"))) set.add("world");
@@ -161,7 +161,7 @@ const OUTLETS: Record<string, string> = { "reuters.com": "Reuters", "apnews.com"
   "defense.gov": "U.S. Department of Defense", "war.gov": "U.S. Department of War", "kremlin.ru": "Kremlin (official)", "ena.et": "Ethiopian News Agency (ENA)", "mfa.gov.et": "Ethiopia Ministry of Foreign Affairs", "pmo.gov.et": "Office of the Prime Minister of Ethiopia" };
 const WIRE_SET = new Set(["reuters.com", "apnews.com", "afp.com"]);
 const outletOf = (host: string) => { const k = Object.keys(OUTLETS).find((d) => host === d || host.endsWith("." + d)); return k ? { name: OUTLETS[k], key: k } : null; };
-const JUNK = /^(breaking news|latest news|home|homepage|news)\b.*\b(news|video|world)\b.*\bfrom\b|^(page not found|access denied|subscribe to|sign in)|\b(live updates|live blog)\s*$/i;
+const JUNK = /\breq\.? ?id\b|^vacanc(y|ies)\b|\bjob (opening|posting)s?\b|\bregistration form\b|^browsing\b|\|\s*latest news|latest news (&|and) updates|news and current affairs from|procurement plan|terms of reference|call for (applications|proposals|expressions?)|expression of interest|^(course catalogue|news (&|and) events|writing with impact|workplace wellness)$|^(breaking news|latest news|home|homepage|news)\b.*\b(news|video|world)\b.*\bfrom\b|^(page not found|access denied|subscribe to|sign in)|\b(live updates|live blog)\s*$/i;
 const hostOf = (u: string) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; } };
 const okDomain = (host: string, list: string[]) => list.some((d) => host === d || host.endsWith("." + d));
 
