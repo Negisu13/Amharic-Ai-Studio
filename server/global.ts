@@ -11,6 +11,7 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { geminiEnabled, geminiTTS } from "./gemini";
 import { registerGlobalAvatar } from "./globalAvatar";
 import { addBumpers, bumperFile } from "./bumpers";
+import { dropFiller } from "./articleReader";
 
 type Ctx = {
   llmJSON: (system: string, prompt: string) => Promise<any>; fail: (res: any, e: unknown) => void; PUB: string;
@@ -156,7 +157,7 @@ async function headlines(force = false, cat = "breaking") {
 const SYSTEM = `You are the senior producer of "Mizan Media Global", an English-language short-form news channel for US and global audiences on TikTok, YouTube Shorts and Facebook Reels.
 Write ONLY in clear, natural, broadcast-quality American English. Never use Amharic or any other script.
 Editorial standards (non-negotiable):
-- Accuracy first: use only facts in the provided source/topic; attribute claims ("according to Reuters", "officials said"); never invent numbers, quotes, names or outcomes; say when details are still developing.
+- Accuracy first: use only facts in the provided source/topic; attribute claims ("according to Reuters", "officials said"); never invent numbers, quotes, names or outcomes; never pad with "details are still developing"-type filler.
 - Neutral, fair framing; no opinion on contested political questions; present each side's stated position when relevant.
 - Original value: summarize in your own words and add brief context/analysis (why it matters, what happens next). Never copy source sentences.
 - Platform safety: no sensational clickbait, no fear-mongering, no graphic detail, no slurs, no medical/financial advice, avoid restricted or demonetized wording (e.g. graphic violence terms, "shocking", "you won't believe"). Sensitive topics are handled calmly and respectfully.`;
@@ -197,7 +198,9 @@ GROUNDING RULES (override everything else):
 - Never invent or reconstruct quotes. Use quotation marks only for words that appear verbatim in the material.
 - Every number, date and amount you write must appear in the material.
 - If something is unclear or not in the material, say it is not yet known — never guess.${g.summaryOnly ? `
-- Only a headline and short summary are available: keep the script short and factual, and say that further details are still emerging.` : ""}
+- Only a headline and short summary are available: keep the script short and factual — never stretch it and never add filler such as "further details are still emerging".` : ""}
+- LENGTH: there is NO time limit. Ignore the requested seconds above. The number of body sentences follows the depth of the material: cover every key fact, number, name, date, reason, background point and attributed statement it contains, skipping nothing important — a long analysis becomes a long script (2, 3, 4 minutes or more is fine), a short report stays short. Never pad and never repeat.
+- Never write filler sentences such as "more details are emerging", "this is a developing story" or "stay tuned".
 - "Why it matters" and "what's next" may only restate what the sources themselves say.`;
 };
 /** post-check: numbers and quotations in the script must exist in the source material */
@@ -437,7 +440,10 @@ Return JSON: {"title":"","hook":"","body":["",""],"cta":"","banner":"","caption"
       const bad = !p.hook || !p.body.length || /^(hello|hi|hey|welcome|good (morning|evening))/i.test(p.hook) || p.hook.split(/\s+/).length > 14 || CLICKBAIT.test([p.hook, p.banner, p.title].join(" ")) || gaps.badNums.length > 0 || gaps.badQuotes.length > 0;
       if (bad) p = tidy(await ctx.llmJSON(SYSTEM, prompt + `\nYour previous draft broke the rules. The hook MUST be 6–12 words, no greeting, no clickbait words. English only.${gaps.badNums.length ? ` These numbers are NOT in the source material — remove them: ${gaps.badNums.join(", ")}.` : ""}${gaps.badQuotes.length ? ` These quotes are NOT verbatim in the source material — remove them: ${gaps.badQuotes.map((x) => `"${x}"`).join("; ")}.` : ""}`));
       if (g) p = stripUngrounded(p, g); // last safety net: drop any sentence that still carries an unsupported number or quote
-      res.json({ ...p, englishOnly: !NON_LATIN.test(JSON.stringify(p)), grounded: !!g, summaryOnly: !!g?.summaryOnly, sources: g ? [{ name: g.source, url: g.link, at: g.at }, ...g.others.map((o) => ({ name: o.source, url: o.link, at: o.at }))] : [],
+      p = { ...p, body: dropFiller(p.body) };
+      const words = [p.hook, ...p.body, p.cta].join(" ").split(/\s+/).filter(Boolean).length;
+      const read = g ? { primaryWords: g.text ? g.text.split(/\s+/).length : 0, corroboratingWords: g.others.reduce((n, o) => n + (o.text ? o.text.split(/\s+/).length : 0), 0), full: !g.summaryOnly } : null;
+      res.json({ ...p, scriptWords: words, estSeconds: Math.round(words / 2.5), read, englishOnly: !NON_LATIN.test(JSON.stringify(p)), grounded: !!g, summaryOnly: !!g?.summaryOnly, sources: g ? [{ name: g.source, url: g.link, at: g.at }, ...g.others.map((o) => ({ name: o.source, url: o.link, at: o.at }))] : [],
         // full source lineage + the exact text the writer was given — the browser turns this into the Editorial Proof document
         proof: g ? {
           storyId: g.id, writtenAt: new Date().toISOString(), status: g.summaryOnly ? "summary-only" : "full-article",

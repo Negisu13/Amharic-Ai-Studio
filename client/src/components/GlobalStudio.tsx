@@ -326,7 +326,9 @@ export default function GlobalStudio() {
     setBusy("pack");
     try {
       const pack = await postJSON<GlobalPack>("/api/global/pack", { topic, source, anchor: `${a.name}, ${a.title}`, seconds: p.seconds, category: cat, evidence: evidenceBrief() });
-      setP((x) => ({ ...x, topic, source: source || null, pack, audioUrl: "", duration: 0, voiceKey: "", marks: null }));
+      // a newsroom story sets its own length (follows the article's depth); the chosen length is only a starting point
+      const fit = pack.grounded && pack.estSeconds ? (GLOBAL_LENGTHS.find((s) => s >= pack.estSeconds!) || GLOBAL_LENGTHS[GLOBAL_LENGTHS.length - 1]) : 0;
+      setP((x) => ({ ...x, topic, source: source || null, pack, audioUrl: "", duration: 0, voiceKey: "", marks: null, ...(fit ? { seconds: fit } : {}) }));
       setBusy("");
       await makeVoice(pack); // voice straight away, so Preview and Export have sound
     } catch (e: any) { toast({ title: t("Could not write the script", "ስክሪፕቱን መጻፍ አልተቻለም"), description: e.message, variant: "destructive" }); }
@@ -825,7 +827,7 @@ export default function GlobalStudio() {
             <section className="rounded-xl border border-border bg-card p-4 space-y-3">
               <h2 className="font-semibold">{t("3 · Script & post", "3 · ስክሪፕትና ፖስት")}</h2>
               {p.pack.summaryOnly && <p className="rounded-md border border-amber-500/50 bg-amber-500/15 p-2 text-xs font-medium text-amber-900 dark:text-amber-200" data-testid="notice-summary-only">{t("Summary-only source — verify details before publishing.", "የማጠቃለያ ምንጭ ብቻ — ከማተምዎ በፊት ዝርዝሩን ያረጋግጡ።")}</p>}
-              {p.pack.grounded && !!p.pack.sources?.length && <p className="text-xs text-muted-foreground" data-testid="notice-grounded">{t("Written only from:", "የተጻፈው ከእነዚህ ምንጮች ብቻ ነው:")} {p.pack.sources.map((x, i) => <span key={i}>{i ? " · " : ""}<a href={x.url} target="_blank" rel="noopener noreferrer" className="text-sky-700 hover:underline dark:text-sky-300">{x.name} ↗</a></span>)}</p>}
+              {p.pack.grounded && !!p.pack.sources?.length && <p className="text-xs text-muted-foreground" data-testid="notice-grounded">{p.pack.read && <span className="font-medium text-foreground" data-testid="text-global-read">{p.pack.read.full ? t("Full article read", "ሙሉ ጽሑፍ ተነቧል") : t("Summary only", "ማጠቃለያ ብቻ")} · {p.pack.read.primaryWords + p.pack.read.corroboratingWords} {t("words from the source(s)", "ቃላት ከምንጮቹ")} → {t("script", "ስክሪፕት")} {p.pack.scriptWords} {t("words", "ቃላት")} (≈ {fmtSec(p.pack.estSeconds || 0)}) · </span>}{t("Written only from:", "የተጻፈው ከእነዚህ ምንጮች ብቻ ነው:")} {p.pack.sources.map((x, i) => <span key={i}>{i ? " · " : ""}<a href={x.url} target="_blank" rel="noopener noreferrer" className="text-sky-700 hover:underline dark:text-sky-300">{x.name} ↗</a></span>)}</p>}
               <label className="block text-xs font-medium">{t("3-second hook", "የ3 ሰከንድ መክፈቻ (hook)")}</label>
               <Input value={p.pack.hook} onChange={(e) => editPack({ hook: e.target.value })} data-testid="input-global-hook" />
               <label className="block text-xs font-medium">{t("Body (one sentence per line)", "ዋናው ክፍል (በአንድ መስመር አንድ ዓረፍተ ነገር)")}</label>

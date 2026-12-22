@@ -20,6 +20,7 @@ export function AmProofBar({ data, exported }: { data: ProjectData; exported: bo
     script: scriptText(data.script),
     caption: data.check ? `${data.check.caption || ""}\n${(data.check.hashtags || []).join(" ")}`.trim() : "",
     exportedAt: new Date(), exported, brand: "ሚዛን ሚዲያ / Mizan Media",
+    readNote: ns?.read ? `${ns.read.full ? "ሙሉ ጽሑፍ" : "አጭር መረጃ ብቻ"} · ${ns.read.pulledWords} ቃላት ከ${ns.read.sources.map((x) => `${x.name} (${x.words})`).join("፣ ")} → ስክሪፕት ${ns.read.scriptWords} ቃላት` : "",
   });
   const copy = async () => {
     const d = buildAmProof(input());

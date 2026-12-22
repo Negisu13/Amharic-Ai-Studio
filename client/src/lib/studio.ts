@@ -1,5 +1,7 @@
 import { API_BASE, setToken, authHeaders } from "./queryClient";
 
+/** what the Amharic "ጻፍ" reader pulled from the source(s) */
+export type AmRead = { full: boolean; pulledWords: number; primaryWords: number; scriptWords: number; unverifiedRemoved: number; notice: string; sources: { name: string; badge?: string; url: string; words: number; method: string; status: string; error?: string; role: string }[] };
 export type Script = { title: string; hook: string; body: string[]; cta: string; altHooks?: string[]; speakers?: ("A" | "B")[]; ctaCustom?: boolean };
 export type Segment = { text: string; start: number; end: number; kind: "hook" | "body" | "cta"; speaker?: "A" | "B" };
 export type CheckItem = { rule: string; ok: boolean; note: string };
@@ -49,7 +51,7 @@ export type ProjectData = {
   tickerLabel?: string;                       // news ticker label, default "ሰበር ዜና"
   // TikTok Mizan
   category?: string;                          // news | sport | economic | political | tech | social
-  newsSource?: { title: string; titleAm?: string; summary?: string; link: string; source: string; at: string; badge?: string; ingestedAt?: string; others?: { source: string; badge: string; url: string; publishedAt: string }[] } | null;
+  newsSource?: { title: string; titleAm?: string; summary?: string; link: string; source: string; at: string; badge?: string; ingestedAt?: string; storyId?: string; others?: { source: string; badge: string; url: string; publishedAt: string }[]; read?: AmRead } | null;
   evidence?: { url: string; note?: string; desc?: string; caution?: string }[]; // photos shown on the studio monitor
   overlay?: { logo?: boolean; brandText?: string; clock?: boolean; weather?: boolean; ticker?: boolean }; // broadcast branding
   tickerItems?: string[];                     // extra headlines for the scrolling ticker

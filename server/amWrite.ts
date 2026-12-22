@@ -1,0 +1,137 @@
+// Amharic page ONLY — "ጻፍ": read the FULL article (plus corroborating verified reports when it is short/blocked),
+// then write an Amharic news script whose length follows the depth of the article (no fixed minute limit, no filler).
+// Route: POST /api/amharic/write
+import type { Express, Request, Response } from "express";
+import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities } from "./articleReader";
+import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom";
+import { scriptJSON, sysFor } from "./features";
+
+type Ctx = { llmJSON: (s: string, p: string) => Promise<any>; SYS: string; fail: (res: Response, e: any) => void };
+type Src = { name: string; badge?: string; url: string; words: number; method: string; status: string; error?: string; role: "primary" | "corroborating" };
+
+const NEWS_ANCHOR = "an authoritative Ethiopian national-TV news anchor (EBC / Fana style): formal standard Amharic (not slang, not chatty), calm and confident; short clear sentences of 8-16 words, each ending with ። and with ፣ between clauses so the voice can breathe; attribute claims to the named source (\"…እንደዘገበው\", \"…እንዳስታወቀው\"); no exclamation marks, no hype, no rhetorical questions in the body; numbers may be written as digits (they are read out in words)";
+
+// Google News search for the same story, restricted to verified Ethiopia-focused domains
+async function searchVerified(title: string, exclude: Set<string>): Promise<{ name: string; badge: string; url: string }[]> {
+  const words = title.replace(/[“”"'«»:|–—-]/g, " ").split(/\s+/).filter((w) => w.length > 2).slice(0, 9).join(" ");
+  if (!words) return [];
+  const sites = ["fanabc.com", "fanamc.com", "ebc.et", "ena.et", "addisstandard.com", "thereporterethiopia.com", "capitalethiopia.com", "ethiopiainsider.com", "wazemaradio.com", "amharic.voanews.com", "bbc.com", "dw.com"].map((d) => `site:${d}`).join(" OR ");
+  try {
+    const url = `https://news.google.com/rss/search?q=${encodeURIComponent(`${words} (${sites})`)}+when:7d&hl=en-US&gl=US&ceid=US:en`;
+    const xml = (await (await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; MizanMediaAmharic/1.0)" }, signal: AbortSignal.timeout(10_000) })).text()).slice(0, 1_000_000);
+    const out: { name: string; badge: string; url: string }[] = [];
+    for (const m of Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 8)) {
+      const link = decodeEntities(m[1].match(/<link>([\s\S]*?)<\/link>/)?.[1] || "").trim();
+      const pub = pubOf(hostOf(m[1].match(/<source url="([^"]+)"/)?.[1] || ""));
+      if (!pub || !link || exclude.has(pub.key)) continue;
+      exclude.add(pub.key); out.push({ name: pub.name, badge: pub.badge, url: link });
+      if (out.length >= 2) break;
+    }
+    return out;
+  } catch { return []; }
+}
+
+async function gather(body: any) {
+  const st = body?.story || {};
+  const mem = st.id ? amStory(String(st.id)) : null;
+  const title = String(mem?.title || st.title || "").trim();
+  const primaryUrl = String(mem?.url || st.url || "");
+  const primaryPub = pubOf(hostOf(primaryUrl.includes("news.google.com") ? "" : primaryUrl)) || (mem && PUBS[mem.sourceKey] ? { ...PUBS[mem.sourceKey], key: mem.sourceKey } : null);
+  const name = mem?.source || st.source || primaryPub?.name || "ምንጩ", badge = mem?.badge || st.badge || primaryPub?.badge;
+  const summary = String(mem?.summary || st.summary || "");
+  const sources: Src[] = [];
+  const texts: { name: string; text: string }[] = [];
+
+  const prim = await readArticle(primaryUrl, mem ? amRssText(mem.id) : "");
+  sources.push({ name, badge, url: prim.url || primaryUrl, words: prim.words, method: prim.method, status: prim.status, error: prim.error, role: "primary" });
+  if (prim.text) texts.push({ name, text: prim.text });
+
+  // short or blocked → combine with other verified outlets that reported the same story
+  if (prim.words < 300) {
+    const seen = new Set<string>([mem?.sourceKey || primaryPub?.key || ""]);
+    const cands: { name: string; badge: string; url: string; rss?: string }[] = [];
+    for (const r of mem ? amRelated(mem) : []) { if (!seen.has(r.sourceKey)) { seen.add(r.sourceKey); cands.push({ name: r.source, badge: r.badge, url: r.url, rss: amRssText(r.id) }); } }
+    for (const o of (mem?.others || st.others || []) as any[]) { const k = pubOf(hostOf(o.url))?.key || o.source; if (!seen.has(k)) { seen.add(k); cands.push({ name: o.source, badge: o.badge, url: o.url }); } }
+    if (cands.length < 2 && title) cands.push(...await searchVerified(title, seen));
+    const reads = await Promise.all(cands.slice(0, 3).map((c) => readArticle(c.url, c.rss || "").then((r) => ({ c, r }))));
+    for (const { c, r } of reads) {
+      sources.push({ name: c.name, badge: c.badge, url: r.url || c.url, words: r.words, method: r.method, status: r.status, error: r.error, role: "corroborating" });
+      if (r.words >= 60) texts.push({ name: c.name, text: r.text });
+    }
+  }
+  const pulled = texts.reduce((n, t) => n + wordCount(t.text), 0);
+  return { title, name, badge, summary, at: mem?.publishedAt || st.publishedAt || "", sources, texts, pulled, primaryWords: prim.words };
+}
+
+export function registerAmWrite(app: Express, ctx: Ctx) {
+  app.post("/api/amharic/write", async (req: Request, res: Response) => {
+    try {
+      const b = req.body || {};
+      const studio = String(b.studio || "news"), brand = b.brand || {}, template = String(b.template || "").slice(0, 600);
+      const g = await gather(b);
+      if (!g.title) return res.status(400).json({ message: "ዜና አልተመረጠም።" });
+      const full = g.pulled >= 150;
+      // material handed to the writer: full texts (budgeted), else headline + feed summary
+      let budget = 14_000;
+      const blocks = g.texts.map((t, i) => { const part = t.text.slice(0, Math.max(1500, i === 0 ? 10_000 : Math.floor(budget / 2))); budget -= part.length; return `${i === 0 ? "PRIMARY SOURCE" : `CORROBORATING SOURCE ${i}`} — ${t.name}\n${part}`; });
+      const material = blocks.length ? blocks.join("\n\n") : `PRIMARY SOURCE — ${g.name} (headline and feed summary only)\nHeadline: ${g.title}\n${g.summary}`;
+      const srcWords = Math.max(wordCount(g.summary), g.pulled);
+      const lengthRule = full
+        ? `LENGTH: there is NO time limit. The length must follow the depth of the material. Cover every key fact, number, name, date, reason, background point and official/expert statement in it — do not skip any. A long analysis or detailed report becomes a long script (2, 3, 4 minutes or more is fine); a short, simple report stays short. As a rough guide the script is often 40–70% of the article's length (${srcWords} words here), but completeness decides, never a target.`
+        : `LENGTH: only a headline/short summary is available. Write a short script with ONLY the facts given — do not stretch it.`;
+      const prompt = `Write an Amharic TV news script (Ge'ez script) for a vertical news video, from the source material below.
+Headline: "${g.title}" — primary source: ${g.name}${g.at ? `, published ${g.at}` : ""}.
+Studio style: ${studio === "panel" ? `a two-anchor TV news desk; anchor A presents like ${NEWS_ANCHOR.replace(/^an /, "")}; anchor B adds context from the material; they take turns` : NEWS_ANCHOR}.
+Brand: ${brand.name || "Mizan Media"}${template ? `\nExtra instruction from the creator: ${template}` : ""}
+
+=== SOURCE MATERIAL (the ONLY facts you may use) ===
+${material}
+=== END ===
+
+STRUCTURE (use only the parts the material supports):
+1) "hook": one attention-grabbing opening sentence with the core news and the source's name.
+2) "body": one sentence per array item, in this order: the main facts, figures and details (skip nothing important) → background and context → statements/quotes of officials, experts or stakeholders (attributed; quotation marks only for words that are really in the material) → impact, meaning and next steps ONLY as stated in the material.
+3) "cta": one clean, firm closing sentence that sums up — no repetition of earlier sentences.
+${lengthRule}
+TRANSLATION (English sources): translate into natural, clear Amharic news language. Keep every number, amount, name, title, place and date EXACTLY as in the source (e.g. 7.735 billion birr = 7.735 ቢሊዮን ብር; 14 individuals = 14 ግለሰቦች). Do not round or change any figure.
+FORBIDDEN: padding or filler such as "ተጨማሪ መረጃዎች እየወጡ ሲሆን ዝርዝሮች ገና በመጣራት ላይ ናቸው", "ጉዳዩን እየተከታተልን ነው", "details are developing"; repeating the same fact; anything not in the material (no outside background, no guessed causes, no invented quotes or numbers).
+Each body sentence is one subtitle line (8–16 words). Also give 2 alternative hooks.${studio === "panel" ? `\n"speakers" lists who says each line, in order: hook, every body line, cta (values "A" or "B", alternate).` : ""}
+Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B"]' : ""}}`;
+      const grounding = `${g.title} ${g.summary} ${g.texts.map((t) => t.text).join(" ")}`;
+      let data: any = await scriptJSON(ctx.llmJSON, ctx.SYS, prompt, "am", grounding);
+      const allOut = (d: any) => [d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta].join(" \n ");
+      let bad = inventedNumbers(allOut(data), grounding);
+      if (bad.length) { data = await ctx.llmJSON(sysFor(ctx.SYS, "am"), `${prompt}\n\nIMPORTANT: your previous draft contained numbers that are NOT in the source material: ${bad.join(", ")}. Remove or correct them. Every number must appear in the material.`); bad = inventedNumbers(allOut(data), grounding); }
+      // safety nets: no filler sentences; drop any line still carrying an invented number
+      let body: string[] = dropFiller((Array.isArray(data?.body) ? data.body : []).map((x: any) => String(x || "").trim()));
+      let droppedLines = 0;
+      if (bad.length) { const n0 = body.length; body = body.filter((l) => !bad.some((n) => l.replace(/,/g, "").includes(n))); droppedLines = n0 - body.length; }
+      const hook = dropFiller([String(data?.hook || "")])[0] || "";
+      const cta = dropFiller([String(data?.cta || "")])[0] || "";
+      const script: any = { title: String(data?.title || g.title).trim(), hook, body, cta, altHooks: Array.isArray(data?.altHooks) ? data.altHooks.slice(0, 3) : [] };
+      if (studio === "panel" && Array.isArray(data?.speakers)) script.speakers = data.speakers.slice(0, body.length + 2);
+      const scriptWords = wordCount([hook, ...body, cta].join(" "));
+      res.json({
+        script,
+        seconds: Math.max(20, Math.round((scriptWords / 1.9) / 5) * 5), // ≈1.9 spoken Amharic words per second
+        article: {
+          full, pulledWords: g.pulled, primaryWords: g.primaryWords, scriptWords, sources: g.sources,
+          unverifiedRemoved: droppedLines,
+          notice: full ? "" : "ሙሉ ጽሑፍ አልተገኘም — አጭር መረጃ ብቻ፤ ከፈለጉ ሙሉውን ጽሑፍ ይለጥፉ",
+        },
+      });
+    } catch (e) { ctx.fail(res, e); }
+  });
+
+  // diagnostics: how much text the reader gets from a verified page (no AI call). Verified domains only — never an open proxy.
+  app.get("/api/amharic/read-test", async (req: Request, res: Response) => {
+    const url = String(req.query.url || "");
+    const host = hostOf(url);
+    if (!pubOf(host) && !/(^|\.)news\.google\.com$/.test(host)) return res.status(400).json({ message: "verified sources only" });
+    const real = await resolveGoogleNews(url);
+    if (!pubOf(hostOf(real))) return res.status(400).json({ message: "verified sources only" });
+    const r = await readArticle(real);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ url: r.url, status: r.status, method: r.method, words: r.words, error: r.error || null, start: r.text.slice(0, 400), end: r.text.slice(-300) });
+  });
+}

@@ -10,7 +10,8 @@ import type { Express, Request, Response } from "express";
 import express from "express";
 import crypto from "node:crypto";
 import pg from "pg";
-import { resolveUrl, extractArticle } from "./desk";
+import { resolveUrl } from "./desk";
+import { readArticle } from "./articleReader";
 
 // ======================================================================= sources
 export type Tier = "official" | "wire" | "major" | "leader";
@@ -440,11 +441,13 @@ async function stories(view: "live" | "history", cat: string, search: string, so
 export type Grounded = { id: number; title: string; summary: string; source: string; tier: string; at: string; ingestedAt: string; link: string; text: string;
   others: { source: string; tier: string; at: string; title: string; summary: string; text: string; link: string }[]; summaryOnly: boolean };
 async function fullText(row: any): Promise<string> {
-  if (row.full_text_status) return row.full_text || "";
-  let text = "", status = "failed";
+  // cached full article (v2 reader); older short/failed reads are tried again with the better reader
+  if (row.full_text_status && (String(row.full_text_status).startsWith("v2:") || (row.full_text || "").length >= 4000)) return row.full_text || "";
+  let text = "", status = "v2:failed";
   try {
     const url = /news\.google\.com/.test(row.source_url) ? await resolveUrl(row.source_url) : row.source_url;
-    const a = await extractArticle(url); text = String(a.text || "").replace(/\s+/g, " ").trim().slice(0, 8000); status = a.status || (text ? "ok" : "empty");
+    const a = await readArticle(url); text = String(a.text || "").replace(/[ \t]+/g, " ").trim().slice(0, 16000); status = `v2:${a.status}`;
+    if (text.length < (row.full_text || "").length) text = row.full_text; // never replace a longer earlier read with a shorter one
   } catch { /* paywalled / blocked */ }
   await q("UPDATE news_items SET full_text=$1, full_text_status=$2 WHERE id=$3", [text, status, row.id]).catch(() => {});
   return text;
@@ -460,7 +463,7 @@ export async function groundedStory(id: number): Promise<Grounded | null> {
   return {
     id: Number(row.id), title: row.title, summary: row.summary, source: row.source_name, tier: row.source_tier, at: new Date(row.published_at).toISOString(),
     ingestedAt: new Date(row.ingested_at).toISOString(), link: row.source_url, text: main,
-    others: sibs.map((s, i) => ({ source: s.source_name, tier: s.source_tier, at: new Date(s.published_at).toISOString(), title: s.title, summary: s.summary, text: (others[i] || "").slice(0, 2500), link: s.source_url })),
+    others: sibs.map((s, i) => ({ source: s.source_name, tier: s.source_tier, at: new Date(s.published_at).toISOString(), title: s.title, summary: s.summary, text: (others[i] || "").slice(0, main.length >= 3000 ? 3000 : 6000), link: s.source_url })),
     summaryOnly: facts < 600,
   };
 }

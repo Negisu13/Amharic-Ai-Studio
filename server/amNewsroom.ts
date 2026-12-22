@@ -96,7 +96,7 @@ const unxml = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
   .replace(/(\s•\s*)+$/, "").replace(/^(\s*•\s)+/, "").replace(/(\s•){2,}\s/g, " • ").trim();
 const tagText = (x: string, t: string) => unxml(unxml((x.match(new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)</${t}>`, "i")) || [])[1] || ""));
 const attr = (x: string, t: string, a: string) => { const m = x.match(new RegExp(`<${t}\\b([^>]*)/?>`, "i")); const v = m?.[1].match(new RegExp(`${a}\\s*=\\s*["']([^"']+)["']`, "i")); return v ? v[1].replace(/&amp;/g, "&") : ""; };
-type Parsed = { title: string; link: string; summary: string; published: string; outlet: string; outletUrl: string };
+type Parsed = { title: string; link: string; summary: string; published: string; outlet: string; outletUrl: string; content: string };
 function parseFeed(xml: string): Parsed[] {
   return Array.from(xml.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)).slice(0, 50).map((m) => {
     const x = m[2];
@@ -106,6 +106,7 @@ function parseFeed(xml: string): Parsed[] {
       summary: (tagText(x, "description") || tagText(x, "summary") || tagText(x, "content:encoded")).slice(0, 700),
       published: tagText(x, "pubDate") || tagText(x, "published") || tagText(x, "updated") || tagText(x, "dc:date"),
       outlet: tagText(x, "source"), outletUrl: attr(x, "source", "url"),
+      content: tagText(x, "content:encoded").slice(0, 20_000), // full article body when the feed carries it (WordPress sites)
     };
   });
 }
@@ -174,10 +175,21 @@ const items: AmItem[] = []; // newest first
 const byUrl = new Map<string, AmItem>();
 const tokensOf = (t: string) => Array.from(new Set(t.toLowerCase().replace(/[።፣፤፥፦፧፨፡"“”‘’'«»()\[\]:;,.!?|–—-]/g, " ").split(/\s+/).filter((w) => w.length > 2)));
 const sim = (a: string[], b: string[]) => { if (!a.length || !b.length) return 0; const B = new Set(b); let n = 0; for (const w of a) if (B.has(w)) n++; return n / (a.length + b.length - n); };
+// full RSS article text (memory only, capped) — the writer uses it when the page itself cannot be read
+const rssFull = new Map<string, string>();
 function prune() {
   const cut = Date.now() - KEEP_H * 3600e3;
-  while (items.length && (items.length > MAX || +new Date(items[items.length - 1].publishedAt) < cut)) { const x = items.pop()!; byUrl.delete(x.url); }
+  while (items.length && (items.length > MAX || +new Date(items[items.length - 1].publishedAt) < cut)) { const x = items.pop()!; byUrl.delete(x.url); rssFull.delete(x.id); }
 }
+/** for the "ጻፍ" writer (server/amWrite.ts) */
+export const amStory = (id: string) => items.find((x) => x.id === id) || null;
+export const amRssText = (id: string) => rssFull.get(id) || "";
+export function amRelated(x: AmItem, limit = 3): AmItem[] {
+  const t = +new Date(x.publishedAt);
+  return items.filter((y) => y.id !== x.id && y.sourceKey !== x.sourceKey && Math.abs(+new Date(y.publishedAt) - t) < 48 * 3600e3 && sim(y.tokens, x.tokens) >= 0.3)
+    .sort((a, b) => sim(b.tokens, x.tokens) - sim(a.tokens, x.tokens)).slice(0, limit);
+}
+export { PUBS, pubOf, hostOf };
 function insertSorted(x: AmItem) {
   const t = +new Date(x.publishedAt); let i = 0; while (i < items.length && +new Date(items[i].publishedAt) > t) i++; items.splice(i, 0, x); byUrl.set(x.url, x);
 }
@@ -255,6 +267,7 @@ function ingest(src: Src, list: Parsed[]): number {
     const it: AmItem = { id: crypto.createHash("sha1").update(url).digest("hex").slice(0, 16), title, summary: summary.slice(0, 600), url, source: pub.name, sourceKey: pub.key,
       group: pub.group, badge: pub.badge, categories: classify(pub.group, title, summary, pub.key), publishedAt: new Date(at).toISOString(), ingestedAt: new Date(now).toISOString(), tokens, others: [] };
     insertSorted(it); void save(it); added++;
+    if (p.content && p.content.length > summary.length + 200) rssFull.set(it.id, p.content.slice(0, 12_000));
     broadcast("story", view(it)); // pushed to every open phone immediately
   }
   if (added) prune();

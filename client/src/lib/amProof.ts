@@ -5,7 +5,7 @@
 export type AmProofSource = { name: string; badge?: string; url: string; publishedAt?: string; ingestedAt?: string };
 export type AmProofInput = {
   title: string; topic?: string; summary?: string; primary: AmProofSource | null; others: AmProofSource[];
-  script: string; caption: string; exportedAt: Date; exported: boolean; brand: string;
+  script: string; caption: string; exportedAt: Date; exported: boolean; brand: string; readNote?: string;
 };
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -57,6 +57,7 @@ function model(inp: AmProofInput): Block[] {
     });
   }
   out.push({ k: "h2", runs: [{ t: "3. የምንጩ ማጠቃለያ (Snapshot)" }] });
+  if (inp.readNote) kv("የተነበበው", inp.readNote);
   note("ስክሪፕቱ ሲጻፍ ከምንጩ የተወሰደው ጽሑፍ — ለወደፊት ማጣራት ተቀምጧል።"); paras(inp.summary || "");
   out.push({ k: "h2", runs: [{ t: "4. የቪዲዮው ስክሪፕት" }] }); paras(inp.script);
   if (inp.caption) { out.push({ k: "h3", runs: [{ t: "የፖስት መግለጫ" }] }); paras(inp.caption); }

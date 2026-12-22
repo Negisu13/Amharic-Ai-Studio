@@ -1,0 +1,150 @@
+// Full-article reader for the Amharic page "ጻፍ" and the English page "Write".
+// Memory-safe: streamed download with a byte cap + timeout; correct charset decoding (Amharic UTF-8);
+// several extraction strategies (JSON-LD articleBody, semantic article containers, <article>, paragraph density).
+// Mizan Desk keeps its own reader (server/desk.ts) — untouched.
+
+const UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+const HEADERS: Record<string, string> = {
+  "User-Agent": UA, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "am-ET,am;q=0.9,en-US;q=0.8,en;q=0.7", "Cache-Control": "no-cache",
+};
+const MAX_BYTES = 2_500_000, TIMEOUT_MS = 15_000, MAX_TEXT = 30_000;
+
+export type ReadResult = { url: string; text: string; words: number; method: string; status: "ok" | "short" | "failed"; error?: string };
+export const wordCount = (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0);
+
+// ---------------------------------------------------------------- entities / text
+const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", hellip: "…", mdash: "—", ndash: "–", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", laquo: "«", raquo: "»" };
+export const decodeEntities = (s: string) => s
+  .replace(/&#(\d+);/g, (_m, d) => { try { return String.fromCodePoint(Number(d)); } catch { return " "; } })
+  .replace(/&#x([0-9a-f]+);/gi, (_m, h) => { try { return String.fromCodePoint(parseInt(h, 16)); } catch { return " "; } })
+  .replace(/&([a-z]+);/gi, (m, n) => ENT[n.toLowerCase()] ?? m);
+const strip = (h: string) => decodeEntities(decodeEntities(h.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, " "))).replace(/[\u200b\u00a0]/g, " ").replace(/\s+/g, " ").trim();
+const BOILER = /^(advertisement|ማስታወቂያ|share( this)?|ያጋሩ|related( posts| articles)?|ተዛማጅ|read more|ተጨማሪ ያንብቡ|subscribe|follow us|ይከተሉን|tags?:|categories?:)\b|cookie|newsletter|all rights reserved|©|click here|download (the|our) app|telegram ቻናላችንን|ፌስቡክ ገጻችንን|ዩቲዩብ ቻናላችንን|join our|sign up|log ?in to/i;
+
+// ---------------------------------------------------------------- fetching
+async function fetchHtml(url: string): Promise<{ html: string; url: string }> {
+  const r = await fetch(url, { headers: HEADERS, redirect: "follow", signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const ct = r.headers.get("content-type") || "";
+  if (ct && !/html|xml|text/i.test(ct)) throw new Error(`not a page (${ct.split(";")[0]})`);
+  const len = Number(r.headers.get("content-length") || 0); if (len > MAX_BYTES * 2) throw new Error("page too large");
+  // stream with a hard byte cap so one huge page can never fill the server's memory
+  const chunks: Uint8Array[] = []; let got = 0;
+  const reader = r.body?.getReader();
+  if (reader) {
+    for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; if (got >= MAX_BYTES) { try { await reader.cancel(); } catch { /* closed */ } break; } }
+  }
+  const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c.subarray(0, Math.min(c.length, got - o)), o); o += c.length; if (o >= got) break; }
+  // charset: header → <meta charset> → UTF-8 (Ethiopian sites are UTF-8; a wrong guess garbles Amharic)
+  let cs = (ct.match(/charset=([\w-]+)/i)?.[1] || "").toLowerCase();
+  if (!cs) { const head = new TextDecoder("latin1").decode(buf.subarray(0, 4096)); cs = (head.match(/<meta[^>]+charset=["']?([\w-]+)/i)?.[1] || "utf-8").toLowerCase(); }
+  let html: string; try { html = new TextDecoder(cs, { fatal: false }).decode(buf); } catch { html = new TextDecoder("utf-8").decode(buf); }
+  return { html, url: r.url || url };
+}
+
+// ---------------------------------------------------------------- Google News link → publisher URL
+export async function resolveGoogleNews(u: string): Promise<string> {
+  if (!/news\.google\.com\/(rss\/)?articles\//.test(u)) return u;
+  const id = u.split("/articles/")[1].split(/[?#]/)[0];
+  try {
+    const raw = Buffer.from(id.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("latin1");
+    const m = raw.match(/https?:\/\/[\x21-\x7e]+/); if (m && !m[0].includes("news.google.")) return m[0].replace(/[\x00-\x20"]+.*$/, "");
+  } catch { /* new-style id */ }
+  try {
+    const page = await (await fetch(`https://news.google.com/articles/${id}`, { headers: HEADERS, signal: AbortSignal.timeout(12_000) })).text();
+    const sg = page.match(/data-n-a-sg="([^"]+)"/)?.[1], ts = page.match(/data-n-a-ts="([^"]+)"/)?.[1];
+    if (!sg || !ts) return u;
+    const req = [[["Fbv4je", `["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],"X","X",1,[1,1,1],1,1,null,0,0,null,0],"${id}",${ts},"${sg}"]`, null, "generic"]]];
+    const r = await fetch("https://news.google.com/_/DotsSplashUi/data/batchexecute", { method: "POST", headers: { ...HEADERS, "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" }, body: `f.req=${encodeURIComponent(JSON.stringify(req))}`, signal: AbortSignal.timeout(12_000) });
+    for (const line of (await r.text()).split("\n")) {
+      if (!line.startsWith("[")) continue;
+      try { const inner = JSON.parse(JSON.parse(line)[0][2]); if (typeof inner?.[1] === "string" && inner[1].startsWith("http")) return inner[1]; } catch { /* next */ }
+    }
+  } catch { /* keep the Google link */ }
+  return u;
+}
+
+// ---------------------------------------------------------------- extraction strategies
+function jsonLdBody(html: string): string {
+  let best = "";
+  for (const m of Array.from(html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi))) {
+    try {
+      const walk = (o: any): void => { if (!o || typeof o !== "object") return; if (typeof o.articleBody === "string" && o.articleBody.length > best.length) best = o.articleBody; for (const v of Object.values(o)) walk(v); };
+      walk(JSON.parse(m[1].trim().replace(/^\s*<!\[CDATA\[|\]\]>\s*$/g, "")));
+    } catch { /* bad JSON-LD */ }
+  }
+  return best ? strip(best.replace(/\r?\n+/g, "\n\n")) : "";
+}
+/** the element starting at `start` (an opening tag) with its balanced closing tag */
+function balanced(html: string, start: number): string {
+  const tag = html.slice(start).match(/^<([a-z0-9]+)/i)?.[1]?.toLowerCase(); if (!tag) return "";
+  const rx = new RegExp(`<(/?)${tag}\\b[^>]*>`, "gi"); rx.lastIndex = start; let depth = 0, m: RegExpExecArray | null;
+  while ((m = rx.exec(html))) { if (m[1]) { depth--; if (depth === 0) return html.slice(start, rx.lastIndex); } else if (!m[0].endsWith("/>")) depth++; if (rx.lastIndex - start > 1_500_000) break; }
+  return html.slice(start, start + 200_000);
+}
+const CONTAINERS = [
+  /<[a-z]+[^>]+itemprop=["']articleBody["'][^>]*>/gi,
+  /<[a-z]+[^>]+class=["'][^"']*\b(entry-content|td-post-content|tdb-block-inner|post-content|single-post-content|article-content|article-body|article__body|articleBody|story-body|story-content|news-content|news-body|field--name-body|field-name-body|content-body|post-body|single-content|the-content|blog-content|detail-content|journal-content-article|asset-content)\b[^"']*["'][^>]*>/gi,
+  /<[a-z]+[^>]+id=["'](article-body|articleBody|story-body|content-body|post-content|main-content)["'][^>]*>/gi,
+  /<article\b[^>]*>/gi,
+];
+function paragraphs(block: string): string[] {
+  const clean = block.replace(/<(script|style|noscript|svg|nav|footer|header|aside|form|figure|figcaption|button|iframe|blockquote class=["']twitter)[\s\S]*?<\/\1>/gi, " ");
+  const out: string[] = [];
+  for (const m of Array.from(clean.matchAll(/<(p|h2|h3|li)\b[^>]*>([\s\S]*?)<\/\1>/gi))) {
+    const t = strip(m[2]); if (!t) continue;
+    const isHead = m[1].toLowerCase() !== "p" && m[1].toLowerCase() !== "li";
+    if (BOILER.test(t)) continue;
+    if (m[1].toLowerCase() === "li" && t.length < 60) continue;
+    if (!isHead && t.length < 25) continue;
+    out.push(t);
+  }
+  return Array.from(new Set(out));
+}
+function bestContainer(html: string): string {
+  let best = "";
+  for (const rx of CONTAINERS) {
+    for (const m of Array.from(html.matchAll(rx))) {
+      const txt = paragraphs(balanced(html, m.index || 0)).join("\n\n");
+      if (wordCount(txt) > wordCount(best)) best = txt;
+    }
+    if (wordCount(best) >= 120) break; // the most specific selector wins once it has real text
+  }
+  return best;
+}
+function densest(html: string): string {
+  const body = html.replace(/<(script|style|noscript|svg|nav|footer|header|aside|form)[\s\S]*?<\/\1>/gi, " ");
+  return paragraphs(body).filter((p) => p.length >= 60).join("\n\n");
+}
+
+/** read one article page; `rssText` (full RSS content:encoded) is used when it beats the page */
+export async function readArticle(url: string, rssText = ""): Promise<ReadResult> {
+  let final = url;
+  try {
+    final = await resolveGoogleNews(url);
+    if (/news\.google\.com/.test(final)) throw new Error("Google News link could not be resolved");
+    const { html, url: u } = await fetchHtml(final); final = u;
+    const cands: [string, string][] = [["json-ld articleBody", jsonLdBody(html)], ["article container", bestContainer(html)], ["paragraph density", densest(html)]];
+    if (rssText) cands.push(["rss full content", rssText]);
+    // prefer structured sources unless another strategy found clearly more text
+    let [method, text] = cands[0]; for (const [m, t] of cands.slice(1)) if (wordCount(t) > wordCount(text) * 1.25) { method = m; text = t; }
+    text = text.slice(0, MAX_TEXT);
+    const words = wordCount(text);
+    return { url: final, text, words, method, status: words >= 150 ? "ok" : words ? "short" : "failed" };
+  } catch (e: any) {
+    if (rssText) { const words = wordCount(rssText); return { url: final, text: rssText.slice(0, MAX_TEXT), words, method: "rss full content", status: words >= 150 ? "ok" : "short", error: String(e?.message || e) }; }
+    return { url: final, text: "", words: 0, method: "", status: "failed", error: String(e?.message || e).slice(0, 160) };
+  }
+}
+
+/** sentences in the script that only pad ("more details are emerging…") — never allowed */
+export const FILLER = /ተጨማሪ መረጃ(ዎች)?\s*(እየወጡ|ሲወጣ|ሲገኝ|በሚገኝበት|ይፋ)|ዝርዝር(ሮች|ሩ| መረጃዎች)?\s*(ገና\s*)?(በመጣራት|እየተጣራ|በማጣራት|ገና አልታወቀም|ገና ይፋ)|ዝርዝሩን (እንደደረሰን|በቀጣይ)|መረጃው እንደደረሰን|ጉዳዩን (በቅርበት )?(እየተከታተልን|መከታተላችንን)|more details (are|will|to) (emerg|follow|come)|details (are|remain) (still )?(emerging|developing|unclear)|(this|the) story is (still )?developing|(this is a |a )?developing story|further details (are|will)|stay tuned for (more|updates)/i;
+export function dropFiller(lines: string[]): string[] {
+  return lines.map((l) => l.split(/(?<=[።!?.])\s+/).filter((s) => !FILLER.test(s)).join(" ").trim()).filter(Boolean);
+}
+/** digit groups in `out` that are not in the source material (numbers must never be invented) */
+export function inventedNumbers(out: string, material: string): string[] {
+  const digits = material.replace(/[,\s]/g, "");
+  return Array.from(new Set((out.match(/\d[\d,.]*\d|\d/g) || []).map((n) => n.replace(/,/g, "").replace(/\.$/, "")).filter((n) => n.length > 1 && !digits.includes(n))));
+}

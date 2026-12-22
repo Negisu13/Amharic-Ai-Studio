@@ -7,7 +7,7 @@ import {
   sanitizeProject, scriptParts, segmentsFromTimings, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
   PRESENTERS, anchorViewOf, anchorName, lowerThirdFor, anchorFull, ctaWithSignOff, ctaSpeaker, DEFAULT_A, DEFAULT_B, type AnchorView, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
-  catOf,
+  catOf, type AmRead,
 } from "@/lib/studio";
 import { LIGHTING } from "@/components/studioScene";
 import { Preview, type PreviewHandle, renderThumbnail } from "@/components/Preview";
@@ -751,10 +751,28 @@ export default function Home() {
     const cat = it.categories.map((c) => AM2CAT[c]).find(Boolean) || "news";
     const patch: Partial<ProjectData> = {
       topic: it.title, category: cat, studio: data.studio === "solo" ? "news" : data.studio,
-      newsSource: { title: it.title, titleAm: am ? it.title : undefined, summary: it.summary, link: it.url, source: it.source, at: it.publishedAt, badge: it.badge, ingestedAt: it.ingestedAt, others: it.others },
+      newsSource: { title: it.title, titleAm: am ? it.title : undefined, summary: it.summary, link: it.url, source: it.source, at: it.publishedAt, badge: it.badge, ingestedAt: it.ingestedAt, storyId: it.id, others: it.others },
       tickerItems: all.filter((x) => x.id !== it.id && /[\u1200-\u137F]/.test(x.title)).slice(0, 5).map((x) => x.title),
     };
-    setCustomTopic(""); setGuard(null); up(patch); setStep(2); genScript({ ...data, ...patch }, it.title);
+    setCustomTopic(""); setGuard(null); up(patch); setStep(2); writeFromArticle({ ...data, ...patch });
+  };
+  /** "ጻፍ" from the live newsroom: the server reads the FULL article (+ corroborating reports) and the script follows its depth */
+  const writeFromArticle = (d: ProjectData) => {
+    const ns = d.newsSource;
+    if (!ns?.badge || (d.language && d.language !== "am")) return genScript(d);
+    return run("script", async () => {
+      const template = library.find((t) => t.name === d.template)?.text || "";
+      const r = await postJSON<{ script: Script; seconds: number; article: AmRead }>("/api/amharic/write", {
+        story: { id: ns.storyId, url: ns.link, title: ns.title, source: ns.source, badge: ns.badge, summary: ns.summary, publishedAt: ns.at, others: ns.others || [] },
+        studio: d.studio, brand: d.brand, template,
+      });
+      const s = signScript(d, normalizeSpeakers(r.script, d.studio));
+      const segs = buildSegments(s, 0);
+      setData((x) => ({ ...x, seconds: r.seconds, newsSource: x.newsSource ? { ...x.newsSource, read: r.article } : x.newsSource, script: s, segments: segs, audioUrl: "", duration: 0, ownVoice: false, prediction: null, ...invalidateApproval(x) }));
+      setStatus("draft");
+      toast({ title: r.article.full ? `ሙሉ ጽሑፍ ተስቧል · ${r.article.pulledWords} ቃላት` : "ሙሉ ጽሑፍ አልተገኘም", description: r.article.full ? `ስክሪፕቱ ${r.article.scriptWords} ቃላት (≈ ${Math.max(1, Math.round(r.seconds / 6) / 10)} ደቂቃ)` : r.article.notice });
+      return s;
+    });
   };
   const guardTopic = async (topic: string) => { const g = await checkCategory(topic, data.category || "news"); setGuard(g && !g.match ? g : null); };
 
@@ -823,6 +841,7 @@ export default function Home() {
               <SelectItem value="240">240 ሰከንድ (4 ደቂቃ)</SelectItem>
               <SelectItem value="300">300 ሰከንድ (5 ደቂቃ)</SelectItem>
               <SelectItem value="360">360 ሰከንድ (6 ደቂቃ)</SelectItem>
+              {![30, 45, 60, 90, 120, 180, 240, 300, 360].includes(data.seconds) && <SelectItem value={String(data.seconds)}>{data.seconds} ሰከንድ (ከጽሑፉ ጥልቀት)</SelectItem>}
             </SelectContent>
           </Select>
         </div>
@@ -917,11 +936,13 @@ export default function Home() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 text-sm text-muted-foreground">ርዕስ፦ <span className="break-any font-semibold text-foreground">{data.topic || "—"}</span></div>
-        <Button variant={s ? "secondary" : "default"} onClick={() => genScript()} disabled={!!busy || !data.topic} data-testid="button-generate-script">
+        <Button variant={s ? "secondary" : "default"} onClick={() => writeFromArticle(data)} disabled={!!busy || !data.topic} data-testid="button-generate-script">
           {spinner("script") || <RefreshCw className="h-4 w-4" />} {s ? "እንደገና ጻፍ" : "ስክሪፕት ፍጠር"}
         </Button>
       </div>
-      {busy === "script" && !s && <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">AI ስክሪፕቱን በአማርኛ እየጻፈ ነው...</div>}
+      {busy === "script" && !s && <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground" data-testid="text-writing">{data.newsSource?.badge ? <><Loader2 className="h-4 w-4 animate-spin" /> ሙሉውን ጽሑፍ ከ{data.newsSource.source} እያነበብኩ ነው፤ ከዚያ ስክሪፕቱን እጽፋለሁ…</> : "AI ስክሪፕቱን በአማርኛ እየጻፈ ነው..."}</div>}
+      {busy === "script" && s && data.newsSource?.badge && <div className="flex items-center gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> ሙሉውን ጽሑፍ እንደገና እያነበብኩና እየጻፍኩ ነው…</div>}
+      {data.newsSource?.read && <ArticleReadNote r={data.newsSource.read} seconds={data.seconds} />}
       {s && (
         <>
           <div className="space-y-1.5">
@@ -1823,6 +1844,25 @@ export default function Home() {
           <DialogFooter><Button onClick={() => setBrandOpen(false)} data-testid="button-save-brand">አስቀምጥ</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+/** what "ጻፍ" pulled from the source(s): words read, full text or not, script length — shown above the script, never inside it */
+function ArticleReadNote({ r, seconds }: { r: AmRead; seconds: number }) {
+  const [open, setOpen] = useState(false);
+  const min = Math.max(0.1, Math.round(seconds / 6) / 10);
+  return (
+    <div className={`rounded-lg border p-3 text-xs ${r.full ? "border-emerald-500/40 bg-emerald-500/5" : "border-amber-500/50 bg-amber-500/10"}`} data-testid="panel-article-read">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium">{r.full ? `✅ ሙሉ ጽሑፍ ተስቧል · ${r.pulledWords} ቃላት ከ${r.sources.filter((x) => x.words >= 60).length} ምንጭ` : `⚠️ ${r.notice}`} → ስክሪፕት {r.scriptWords} ቃላት (≈ {min} ደቂቃ){r.unverifiedRemoved ? ` · ${r.unverifiedRemoved} ያልተረጋገጠ ዓረፍተ ነገር ወጥቷል` : ""}</span>
+        <button type="button" className="text-primary hover:underline" onClick={() => setOpen(!open)} data-testid="button-article-read-details">{open ? "ደብቅ" : "ዝርዝር"}</button>
+      </div>
+      {open && (
+        <ul className="mt-2 space-y-1">
+          {r.sources.map((x, i) => <li key={i}><b>{x.role === "primary" ? "ዋና" : "ተጨማሪ"}፦ {x.name}</b> {x.badge ? `(${x.badge})` : ""} — {x.words} ቃላት · {x.status === "ok" ? "ሙሉ" : x.status === "short" ? "አጭር" : "አልተነበበም"}{x.method ? ` · ${x.method}` : ""}{x.error ? ` · ${x.error}` : ""} <a href={x.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">↗</a></li>)}
+        </ul>
+      )}
     </div>
   );
 }
