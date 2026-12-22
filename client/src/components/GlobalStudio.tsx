@@ -645,7 +645,12 @@ export default function GlobalStudio() {
       await enc.flush(); enc.close(); muxer.finalize();
       const silent = new Blob([muxer.target.buffer], { type: "video/mp4" });
       setExportPct(90);
-      const j = await uploadFinish(`${API_BASE}/api/global/finish?audio=${encodeURIComponent(url)}&join=1`, silent, (f) => { setExportPct(90 + Math.round(f * 6)); setExportStage(`Uploading ${Math.round(f * 100)}% (${(silent.size / 1048576).toFixed(0)} MB)`); });
+      let j: any = null;
+      for (let attempt = 1; attempt <= 2 && !j?.converted; attempt++) { // one automatic retry before giving up on the fast path
+        try {
+          j = await uploadFinish(`${API_BASE}/api/global/finish?audio=${encodeURIComponent(url)}&join=1`, silent, (f) => { setExportPct(90 + Math.round(f * 6)); setExportStage(`Uploading ${Math.round(f * 100)}% (${(silent.size / 1048576).toFixed(0)} MB)`); });
+        } catch (e) { if (attempt === 2) throw e; setExportStage("Retrying…"); await new Promise((r) => setTimeout(r, 2000)); }
+      }
       if (!j?.converted) throw new Error(j?.message || "Could not add the voice");
       setExportPct(98); setExportStage("Downloading the finished MP4…");
       const blob = new Blob([await (await fetch(media(j.url))).blob()], { type: "video/mp4" });
