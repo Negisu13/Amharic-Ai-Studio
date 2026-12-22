@@ -12,6 +12,7 @@ import { shareGlobalVideo, PLATFORMS } from "@/lib/globalShare";
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import { NewsroomPanel, type NewsStory } from "@/components/NewsroomPanel";
 import { buildProof, copyProof, downloadProof, proofFilename, statusLabel } from "@/lib/globalProof";
+import { PublishToSite, siteCategory } from "@/components/PublishToSite";
 import {
   GLOBAL_ANCHORS, GLOBAL_BRAND, GLOBAL_LENGTHS, GLOBAL_BACKDROPS, GLOBAL_CATEGORIES, lengthLabel, fmtSec, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
   type GlobalAnchor, type GlobalPack, type GlobalProject, type GlobalSeg, type GlobalEvidence,
@@ -870,6 +871,16 @@ export default function GlobalStudio() {
                   <Button size="sm" variant={video && exportedAt ? "default" : "outline"} onClick={copyProofDoc} data-testid="button-global-proof-copy">{proofCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {proofCopied ? t("Copied ✓", "ተቀድቷል ✓") : t("Copy for Google Docs", "ለGoogle Docs ቅዳ")}</Button>
                   <Button size="sm" variant="outline" onClick={downloadProofDoc} data-testid="button-global-proof-download"><FileText className="h-4 w-4" /> {t("Download Proof (.docx)", "ማረጋገጫ አውርድ (.docx)")}</Button>
                 </div>
+              </div>
+            )}
+            {p.pack && (
+              <div className="flex justify-end" data-testid="panel-global-publish-site">
+                <PublishToSite label={t("Publish to Website", "ወደ ድረ-ገጽ አትም")} make={() => ({
+                  title: (p.pack!.title || "").trim(), summary: (p.pack!.hook || "").trim(),
+                  body: [p.pack!.hook, ...p.pack!.body].map((x) => String(x || "").trim()).filter(Boolean).join("\n"),
+                  category: siteCategory(cat), lang: "en",
+                  source_name: p.pack!.sources?.[0]?.name || "", source_url: p.pack!.sources?.[0]?.url || "", origin: "en-studio",
+                })} />
               </div>
             )}
           </div>

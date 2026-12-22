@@ -14,6 +14,7 @@ import { registerGlobal } from "./global";
 import { registerDesk } from "./desk";
 import { addBumpers } from "./bumpers";
 import { registerReward } from "./reward";
+import { registerSite } from "./site";
 import { registerNewsroom } from "./newsroom";
 import { registerAmNewsroom } from "./amNewsroom";
 import { registerAmWrite } from "./amWrite";
@@ -157,6 +158,7 @@ function fail(res: Response, e: any) {
 }
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
+  registerSite(app); // first, so its pages win on its own domain; // public news website: mmizanmedia.com (and /site on other hosts); studio drafts → admin approval → articles in PostgreSQL
   registerLegal(app);
   registerTikTokVerify(app);
   app.use("/api/media", (_req, res, next) => { res.setHeader("Access-Control-Allow-Origin", "*"); next(); }, express.static(MEDIA));

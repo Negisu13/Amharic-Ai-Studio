@@ -14,6 +14,7 @@ import { Preview, type PreviewHandle, renderThumbnail } from "@/components/Previ
 import { ToolsSheet, type ToolsTab } from "@/components/ToolsSheet";
 import { AmNewsroomPanel, type AmStory } from "@/components/AmNewsroomPanel";
 import { AmProofBar } from "@/components/AmProofBar";
+import { PublishToSite, siteCategory } from "@/components/PublishToSite";
 import { CategoryTabs, EvidencePanel, BroadcastPanel, checkCategory, type Guard, type RadarItem } from "@/components/MizanPanels";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -1002,7 +1003,14 @@ export default function Home() {
             </div>
           </div>
           <HookScore hook={hook} />
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
+            <PublishToSite make={() => ({
+              title: (s.title || data.newsSource?.titleAm || data.newsSource?.title || data.topic || "").trim(),
+              summary: (s.hook || "").trim(),
+              body: [s.hook, ...(s.body || [])].map((x) => String(x || "").trim()).filter(Boolean).join("\n"),
+              category: siteCategory(data.category), lang: data.language === "en" ? "en" : "am",
+              source_name: data.newsSource?.source || "", source_url: data.newsSource?.link || "", origin: "am-studio",
+            })} />
             <Button variant="secondary" onClick={() => setData((d) => ({ ...d, segments: buildSegments(s, d.duration) }))} data-testid="button-sync-subs">ንዑስ-ርዕስ አዘምን</Button>
             <Button onClick={() => setStep(3)} data-testid="button-to-voice">ወደ ድምጽ</Button>
           </div>
