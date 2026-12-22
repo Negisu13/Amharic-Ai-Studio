@@ -115,6 +115,9 @@ const saveSettings = (s: Settings) => kvSet("main", JSON.stringify({ ...s, v: SE
 /** current 1st/2nd/3rd: the drawn order minus disqualified tickets — so lower places move up and the next backup fills 3rd */
 const standing = (picks: number[], dq: number[]) => { const live = picks.filter((t) => !dq.includes(t)); return { winners: live.slice(0, 3), backups: live.slice(3) }; };
 const forfeits = async () => { const r = await one("SELECT v FROM reward_kv WHERE k='forfeits'"); return (r ? J(r.v, []) : []).map(Number) as number[]; };
+/** "::" (two colons typed in place of the Ethiopic full stop) → "።", and "።::" / "።።" → "።" */
+const fixStops = (t: string) => String(t || "").replace(/።\s*(::|።)+/g, "።").replace(/\s*::/g, "።");
+const showCount = async () => (await one("SELECT v FROM reward_kv WHERE k='show_count'"))?.v === "1";
 const state = async () => { const s = await one("SELECT * FROM reward_state WHERE id=1"); return { ...s, picks: (s.picks || []).map(Number), frozen_at: s.frozen_at ? new Date(s.frozen_at).toISOString() : null, drawn_at: s.drawn_at ? new Date(s.drawn_at).toISOString() : null }; };
 const count = async () => Number((await one("SELECT COUNT(*)::int AS n FROM reward_participants WHERE status='active'")).n);
 
@@ -245,7 +248,8 @@ async function notifyAdmin(text: string) {
 }
 async function publicState() {
   const st = await state(), s = await settings(), n = await count();
-  const out: any = { title: s.title, prize: s.prize, tagline: s.tagline, links: s.links, rules: s.rules, privacy: s.privacy, en: EN, count: n, db: dbOk, open: !!st.registration_open && !st.frozen_at && dbOk, frozen: !!st.frozen_at, commitment: st.commitment || "", drawn: !!st.lottery_drawn };
+  const shown = await showCount();
+  const out: any = { title: s.title, prize: s.prize, tagline: fixStops(s.tagline), links: s.links, rules: s.rules.map(fixStops), privacy: fixStops(s.privacy), en: EN, count: shown ? n : null, showCount: shown, db: dbOk, open: !!st.registration_open && !st.frozen_at && dbOk, frozen: !!st.frozen_at, commitment: st.commitment || "", drawn: !!st.lottery_drawn };
   if (st.frozen_at) out.list = (await q("SELECT ticket_number, ticket_code, full_name, phone_number FROM reward_participants WHERE status='active' ORDER BY ticket_number")).map((p) => ({ t: Number(p.ticket_number), c: p.ticket_code, n: maskName(p.full_name), p: maskPhone(p.phone_number) }));
   if (st.lottery_drawn) {
     const picks = st.picks as number[], ff = await forfeits(), sd = standing(picks, ff);
@@ -359,7 +363,7 @@ export function registerReward(app: Express, ctx: Ctx) {
     const ipN: any = {}, devN: any = {}; for (const r of rows) { if (r.ip_hash) ipN[r.ip_hash] = (ipN[r.ip_hash] || 0) + 1; if (r.dev_hash) devN[r.dev_hash] = (devN[r.dev_hash] || 0) + 1; }
     const codes: any = {};
     for (const r of rows) { codes[r.ticket_number] = r.ticket_code; r.same_ip = r.ip_hash ? ipN[r.ip_hash] : 0; r.same_dev = r.dev_hash ? devN[r.dev_hash] : 0; r.flag = r.same_ip > 1 || r.same_dev > 1; r.net = r.ip_hash.slice(0, 6); delete r.ip_hash; delete r.dev_hash; delete r.created_at; }
-    res.json({ rows, codes, state: { ...st, picks: JSON.stringify(st.picks), registration_open: st.registration_open ? 1 : 0, lottery_drawn: st.lottery_drawn ? 1 : 0, seed: st.lottery_drawn ? st.seed : undefined }, settings: await settings(), forfeits: await forfeits(), stats: { flagged: rows.filter((r) => r.flag).length, total: rows.filter((r) => r.status === "active").length, gender: by("gender"), age: by("age_group"), location: by("location"), daily } });
+    res.json({ rows, codes, state: { ...st, picks: JSON.stringify(st.picks), registration_open: st.registration_open ? 1 : 0, lottery_drawn: st.lottery_drawn ? 1 : 0, seed: st.lottery_drawn ? st.seed : undefined }, settings: await settings(), showCount: await showCount(), forfeits: await forfeits(), stats: { flagged: rows.filter((r) => r.flag).length, total: rows.filter((r) => r.status === "active").length, gender: by("gender"), age: by("age_group"), location: by("location"), daily } });
   }));
   app.get(`${A}/export.csv`, need, wrap(async (_req, res) => {
     const rows: any[] = await allRows();
@@ -374,11 +378,12 @@ export function registerReward(app: Express, ctx: Ctx) {
     const link = (v: any, d: string) => { const x = clip(v, 200); return !x ? "" : /^https:\/\//i.test(x) ? x : d; };
     const next: Settings = { ...s, title: clip(b.title, 60) || s.title, prize: clip(b.prize, 40) || s.prize, tagline: clip(b.tagline, 200) || s.tagline,
       links: { facebook: link(b.links?.facebook, s.links.facebook), tiktok: link(b.links?.tiktok, s.links.tiktok), telegram: link(b.links?.telegram, s.links.telegram), youtube: link(b.links?.youtube, s.links.youtube) },
-      rules: Array.isArray(b.rules) ? b.rules.map((x: any) => clip(x, 300)).filter(Boolean).slice(0, 20) : s.rules, privacy: clip(b.privacy, 600) || s.privacy };
+      rules: Array.isArray(b.rules) ? b.rules.map((x: any) => fixStops(clip(x, 300))).filter(Boolean).slice(0, 20) : s.rules, privacy: fixStops(clip(b.privacy, 600)) || s.privacy };
     await saveSettings(next);
+    if (typeof b.showCount === "boolean") await kvSet("show_count", b.showCount ? "1" : "0");
     const st = await state();
     if (!st.frozen_at && typeof b.open === "boolean") await q("UPDATE reward_state SET registration_open=$1 WHERE id=1", [b.open]);
-    void rlog("settings", `open ${(await state()).registration_open}`);
+    void rlog("settings", `open ${(await state()).registration_open}, public count ${(await showCount()) ? "on" : "off"}`);
     res.json({ ok: true });
   }));
   app.post(`${A}/freeze`, need, wrap(async (_req, res) => { if ((await count()) < 3) return res.status(400).json({ message: "ቢያንስ 3 ተሳታፊዎች ያስፈልጋሉ።" }); await freeze("closed by admin (all 4 platforms at 100,000)"); res.json({ ok: true }); }));
@@ -442,7 +447,7 @@ export function registerReward(app: Express, ctx: Ctx) {
   }));
 }
 /** shown only while no database is connected: the page still explains the giveaway, registration stays off */
-async function fallbackState() { const s = DEFAULTS; return { title: s.title, prize: s.prize, tagline: s.tagline, links: s.links, rules: s.rules, privacy: s.privacy, en: EN, count: 0, open: false, frozen: false, commitment: "", drawn: false }; }
+async function fallbackState() { const s = DEFAULTS; return { title: s.title, prize: s.prize, tagline: s.tagline, links: s.links, rules: s.rules, privacy: s.privacy, en: EN, count: null, showCount: false, open: false, frozen: false, commitment: "", drawn: false }; }
 
 // ====================================================================== pages
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
@@ -522,7 +527,7 @@ h1{font-size:34px;margin:14px 0 2px;letter-spacing:.5px}.sub{font-size:13px;lett
 <div class="card" id="resultCard" style="margin-top:14px;display:none"></div>
 <div class="card" id="listCard" style="margin-top:14px;display:none"><b data-i="listT">የተሳታፊዎች ዝርዝር</b><p class="muted" style="margin:6px 0"><span data-i="listP">ምዝገባ ተዘግቷል። ዕጣው ፍትሐዊ መሆኑን ለማረጋገጥ ይህ ቁጥር (commitment) ከዕጣው በፊት ይፋ ሆኗል፦</span> <code id="commit" style="word-break:break-all"></code></p><div class="list" id="list"></div></div>
 <div class="card" style="margin-top:14px"><b data-i="rulesT">ሕጎችና መመሪያዎች</b><ol class="rules" id="rules" style="margin-top:10px"></ol>
-<div class="legal"><p data-i="lg1">ይህ ሽልማት በሕግ በተከለከለባቸው ሀገራት ወይም አካባቢዎች አይሰራም (Void where prohibited by law)።</p><p data-i="lg2">ይህ የሽልማት ዕጣ በፌስቡክ፣ ቲክቶክ፣ ዩቲዩብ ወይም ቴሌግራም የተዘጋጀ፣ የተደገፈ ወይም ከእነሱ ጋር ግንኙነት ያለው አይደለም።</p></div>
+<div class="legal"><p data-i="lg1">ይህ ሽልማት በሕግ በተከለከለባቸው ሀገራት ወይም አካባቢዎች አይሰራም (Void where prohibited by law)።</p><p data-i="lg2">ይህ ሽልማት በፌስቡክ፣ ቲክቶክ፣ ዩቲዩብ ወይም ቴሌግራም የተደገፈ፣ የተዘጋጀ ወይም የሚተዳደር አይደለም።</p></div>
 <p class="muted" id="privacy"></p></div>
 <footer class="muted">© ሚዛን ሚዲያ · Mizan Media</footer></div>
 <div class="ov" id="ov" role="dialog" aria-modal="true"><div class="sheet"><button class="x" id="close" aria-label="×">×</button><h2 class="gold" data-i="fT">ምዝገባ</h2><p class="muted" data-i="fS">ሁሉም መረጃ በሚስጥር ይያዛል።</p>
@@ -558,7 +563,7 @@ howT:["እንዴት ይሳተፋሉ?","How to participate"],s1:["አራቱንም
 s3:["የዕጣ ቲኬት ቁጥርዎን ይቀበሉ — ዕጣው 4ቱም መድረኮች 100,000 ሲሞሉ በቀጥታ ስርጭት ይወጣል","Get your ticket number — the live draw happens once all 4 platforms reach 100,000"],
 listT:["የተሳታፊዎች ዝርዝር","Participant list"],listP:["ምዝገባ ተዘግቷል። ዕጣው ፍትሐዊ መሆኑን ለማረጋገጥ ይህ ቁጥር (commitment) ከዕጣው በፊት ይፋ ሆኗል፦","Registration is closed. To prove the draw is fair, this number (commitment) was published before the draw:"],
 rulesT:["ሕጎችና መመሪያዎች","Rules & Guidelines"],lg1:["ይህ ሽልማት በሕግ በተከለከለባቸው ሀገራት ወይም አካባቢዎች አይሰራም (Void where prohibited by law)።","Void where prohibited by law."],
-lg2:["ይህ የሽልማት ዕጣ በፌስቡክ፣ ቲክቶክ፣ ዩቲዩብ ወይም ቴሌግራም የተዘጋጀ፣ የተደገፈ ወይም ከእነሱ ጋር ግንኙነት ያለው አይደለም።","This giveaway is in no way sponsored, endorsed, administered by, or associated with Facebook, TikTok, YouTube, or Telegram."],
+lg2:["ይህ ሽልማት በፌስቡክ፣ ቲክቶክ፣ ዩቲዩብ ወይም ቴሌግራም የተደገፈ፣ የተዘጋጀ ወይም የሚተዳደር አይደለም።","This giveaway is in no way sponsored, endorsed, administered by, or associated with Facebook, TikTok, YouTube, or Telegram."],
 fT:["ምዝገባ","Registration"],fS:["ሁሉም መረጃ በሚስጥር ይያዛል።","All information is kept confidential."],lName:["ሙሉ ስም *","Full name *"],pName:["ለምሳሌ አበበ ከበደ","e.g. Abebe Kebede"],
 lPhone:["ስልክ ቁጥር *","Phone number *"],pPhone:["0912345678 ወይም +1 480 555 1234","0912345678 or +1 480 555 1234"],hPhone:["ከኢትዮጵያ ውጭ ከሆኑ ከአገር ኮድ ጋር ይጻፉ (+1፣ +44፣ +971…)","Outside Ethiopia? Include your country code (+1, +44, +971…)"],
 lFb:["የፌስቡክ ፕሮፋይል ሊንክ *","Facebook profile link *"],lGender:["ጾታ","Gender"],gM:["ወንድ","Male"],gF:["ሴት","Female"],gN:["አልተገለጸም","Prefer not to say"],lAge:["የእድሜ ክልል","Age range"],
@@ -587,7 +592,7 @@ function setLang(l){LANG=l==="en"?"en":"am";try{localStorage.setItem("mr_lang",L
 $("l_am").onclick=()=>setLang("am");$("l_en").onclick=()=>setLang("en");
 function render(s){S=s;const en=LANG==="en"&&s.en;$("title").textContent=en?"Mizan Reward":s.title;$("tagline").textContent=en?s.en.tagline:s.tagline;
 $("statusline").textContent=tr(s.drawn?"stDrawn":s.frozen?"stFrozen":s.open?"stOpen":"stPaused");
-$("cnt").textContent=s.db===false?"":tr("cnt").replace("{n}",Number(s.count||0).toLocaleString("en-US"));$("open").disabled=!s.open&&!MINE;mine();const L=$("links");L.textContent="";[["fb","Facebook",s.links.facebook],["tt","TikTok",s.links.tiktok],["yt","YouTube",s.links.youtube],["tg","Telegram",s.links.telegram]].forEach(([c,e,u])=>{if(u&&/^https:/.test(u))L.appendChild(el("a",LANG==="en"?e:tr(c)+" · "+e,{href:u,target:"_blank",rel:"noopener",class:c}))});
+$("cnt").textContent=(s.db===false||!s.showCount||s.count==null)?"":tr("cnt").replace("{n}",Number(s.count||0).toLocaleString("en-US"));$("open").disabled=!s.open&&!MINE;mine();const L=$("links");L.textContent="";[["fb","Facebook",s.links.facebook],["tt","TikTok",s.links.tiktok],["yt","YouTube",s.links.youtube],["tg","Telegram",s.links.telegram]].forEach(([c,e,u])=>{if(u&&/^https:/.test(u))L.appendChild(el("a",LANG==="en"?e:tr(c)+" · "+e,{href:u,target:"_blank",rel:"noopener",class:c}))});
 const set=(id,u)=>{const a=$(id);if(u&&/^https:/.test(u))a.href=u;else a.removeAttribute("href")};set("lfb",s.links.facebook);set("ltt",s.links.tiktok);set("lyt",s.links.youtube);set("ltg",s.links.telegram);
 const R=$("rules");R.textContent="";(en?s.en.rules:s.rules).forEach(r=>R.appendChild(el("li",r)));$("privacy").textContent=en?s.en.privacy:s.privacy;
 if(s.frozen&&s.list){$("listCard").style.display="";$("commit").textContent=s.commitment;const li=$("list");li.textContent="";s.list.forEach(p=>li.appendChild(el("div",(p.p||"")+" | "+p.n+" | "+(p.c||""))))}
@@ -643,7 +648,7 @@ function adminPage(nonce: string, A: string) {
 <div style="overflow:auto;margin-top:10px"><table><thead><tr><th>#</th><th>ስም</th><th>ስልክ</th><th>ፌስቡክ</th><th>ጾታ</th><th>እድሜ</th><th>አካባቢ</th><th>ሰዓት (UTC)</th><th>ሁኔታ</th><th>⚠</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div></section>
 <section id="t-draw" class="hide"><div class="card"><p id="dinfo" class="muted"></p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn small" id="freeze">ምዝገባውን አሁን ዝጋ</button><button class="btn" id="livebtn">🎥 የቀጥታ ስርጭት ዕጣ ጀምር</button><button class="btn small danger" id="disq">አሸናፊ ሰርዝ → ከታች ያሉት ያድጋሉ</button></div><div id="dres" style="margin-top:14px"></div></div></section>
 <section id="t-set" class="hide"><div class="card" style="display:grid;gap:10px"><label>ርዕስ<input id="s_title"></label><label>ሽልማት<input id="s_prize"></label><label>መግለጫ<input id="s_tag"></label>
-<label><input type="checkbox" id="s_open" style="width:auto"> ምዝገባ ክፍት</label><label>Facebook<input id="s_fb"></label><label>TikTok<input id="s_tt"></label><label>Telegram<input id="s_tg"></label><label>YouTube<input id="s_yt"></label>
+<label><input type="checkbox" id="s_open" style="width:auto"> ምዝገባ ክፍት</label><label><input type="checkbox" id="s_showcnt" style="width:auto"> የተመዝጋቢዎችን ቁጥር ለሕዝብ አሳይ</label><label>Facebook<input id="s_fb"></label><label>TikTok<input id="s_tt"></label><label>Telegram<input id="s_tg"></label><label>YouTube<input id="s_yt"></label>
 <label>ህጎች (በየመስመሩ አንድ)<textarea id="s_rules"></textarea></label><label>የግላዊነት ማስታወሻ<textarea id="s_priv" style="min-height:80px"></textarea></label><button class="btn" id="save">አስቀምጥ</button>
 <hr style="border-color:rgba(255,255,255,.1);margin:10px 0"><b>ዘመቻው ሲያልቅ (ሽልማቱ ከተከፈለ በኋላ)</b><p class="muted">ሁሉንም የተሳታፊዎች የግል መረጃ ይሰርዛል፤ አዲስ ዙር ይጀምራል።</p><input id="erasec" placeholder="ERASE ብለው ይጻፉ"><button class="btn small danger" id="erase">መረጃውን ሰርዝ</button></div></section>
 <section id="t-log" class="hide"><div class="card"><table><tbody id="lg"></tbody></table></div></section></div></div>
@@ -665,13 +670,13 @@ $("dinfo").textContent=s.frozen_at?"ምዝገባ የተዘጋው፦ "+s.frozen_a
 $("freeze").disabled=!!s.frozen_at;$("livebtn").disabled=!s.frozen_at;$("disq").disabled=!s.lottery_drawn;const R=$("dres");R.textContent="";
 if(s.lottery_drawn){const p=JSON.parse(s.picks||"[]"),ff=d.forfeits||[],live=p.filter(t=>!ff.includes(t));["🥇 1ኛ","🥈 2ኛ","🥉 3ኛ"].forEach((m,i)=>{if(live[i])R.appendChild(el("div",m+"፦ "+pad(live[i]),{class:"gold",style:"font-size:22px;font-weight:900"}))});
 if(ff.length)R.appendChild(el("div","የተሰረዙ፦ "+ff.map(pad).join(", "),{class:"muted",style:"margin-top:6px"}));R.appendChild(el("div","ቀጣይ ተጠባባቂዎች (በቅደም ተከተል)፦ "+(live.slice(3,8).map(pad).join(" → ")||"—"),{class:"muted"}));R.appendChild(el("div","seed፦ "+(s.seed||""),{class:"muted",style:"word-break:break-all"}))}
-const st=d.settings;$("s_title").value=st.title;$("s_prize").value=st.prize;$("s_tag").value=st.tagline;$("s_open").checked=!!s.registration_open;$("s_fb").value=st.links.facebook||"";$("s_tt").value=st.links.tiktok||"";$("s_tg").value=st.links.telegram||"";$("s_yt").value=st.links.youtube||"";$("s_rules").value=st.rules.join("\\n");$("s_priv").value=st.privacy}
+const st=d.settings;$("s_title").value=st.title;$("s_prize").value=st.prize;$("s_tag").value=st.tagline;$("s_open").checked=!!s.registration_open;$("s_showcnt").checked=!!d.showCount;$("s_fb").value=st.links.facebook||"";$("s_tt").value=st.links.tiktok||"";$("s_tg").value=st.links.telegram||"";$("s_yt").value=st.links.youtube||"";$("s_rules").value=st.rules.join("\\n");$("s_priv").value=st.privacy}
 async function load(){D=await call("/data");$("login").classList.add("hide");$("app").classList.remove("hide");render()}
 $("go").onclick=async()=>{$("lerr").textContent="";try{await call("/login",{password:$("pw").value});$("pw").value="";load()}catch(e){$("lerr").textContent=e.message}};$("pw").onkeydown=e=>{if(e.key==="Enter")$("go").click()};
 $("out").onclick=async()=>{await call("/logout",{}).catch(()=>{});location.reload()};$("csv").href=A+"/export.csv";
 document.querySelectorAll("#tabs button").forEach(b=>b.onclick=async()=>{document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x===b));["dash","people","draw","set","log"].forEach(t=>$("t-"+t).classList.toggle("hide",t!==b.dataset.t));if(b.dataset.t==="log"){const j=await call("/log");const lg=$("lg");lg.textContent="";j.items.forEach(l=>{const tr=el("tr");[String(l.at).replace("T"," ").slice(0,19),l.action,l.notes].forEach(x=>tr.appendChild(el("td",x)));lg.appendChild(tr)})}});
 $("q").oninput=render;$("fs").onchange=render;
-$("save").onclick=async()=>{try{await call("/settings",{title:$("s_title").value,prize:$("s_prize").value,tagline:$("s_tag").value,open:$("s_open").checked,links:{facebook:$("s_fb").value,tiktok:$("s_tt").value,telegram:$("s_tg").value,youtube:$("s_yt").value},rules:$("s_rules").value.split("\\n"),privacy:$("s_priv").value});alert("ተቀምጧል");load()}catch(e){alert(e.message)}};
+$("save").onclick=async()=>{try{await call("/settings",{title:$("s_title").value,prize:$("s_prize").value,tagline:$("s_tag").value,open:$("s_open").checked,showCount:$("s_showcnt").checked,links:{facebook:$("s_fb").value,tiktok:$("s_tt").value,telegram:$("s_tg").value,youtube:$("s_yt").value},rules:$("s_rules").value.split("\\n"),privacy:$("s_priv").value});alert("ተቀምጧል");load()}catch(e){alert(e.message)}};
 $("freeze").onclick=async()=>{if(!confirm("ምዝገባውን አሁን መዝጋት? ከዚያ በኋላ ማንም መመዝገብ አይችልም።"))return;try{await call("/freeze",{});load()}catch(e){alert(e.message)}};
 $("disq").onclick=async()=>{const place=prompt("የትኛው ደረጃ? 1፣ 2 ወይም 3 ይጻፉ");if(!place)return;const why=prompt("ለምን? (ለምሳሌ፦ በ48 ሰዓት ምላሽ አልሰጠም / 4ቱንም አልተከተለም)");if(!why)return;if(!confirm(place+"ኛው አሸናፊ ይሰረዛል፤ ከእርሱ በታች ያሉት አንድ ደረጃ ያድጋሉ፣ ቀጣዩ ተጠባባቂ 3ኛ ይሆናል። እርግጠኛ ነዎት?"))return;try{const j=await call("/disqualify",{place:Number(place),reason:why});alert("አሁን፦ 1ኛ "+pad(j.winners[0])+" · 2ኛ "+pad(j.winners[1])+" · 3ኛ "+pad(j.winners[2]));load()}catch(e){alert(e.message)}};
 $("erase").onclick=async()=>{if(!confirm("ሁሉንም የተሳታፊዎች መረጃ በቋሚነት መሰረዝ?"))return;try{await call("/erase",{confirm:$("erasec").value});alert("ተሰርዟል");load()}catch(e){alert(e.message)}};
