@@ -204,16 +204,19 @@ export async function findOnPublisher(domain: string, title: string): Promise<{ 
   };
   try {
     const r = await fetch(`https://${host}/wp-json/wp/v2/posts?search=${q}&per_page=5&_fields=link,title,content`, { headers: { ...HEADERS, Accept: "application/json" }, signal: AbortSignal.timeout(12_000) });
+    trace(`wp-json ${host} → ${r.status} ${(r.headers.get("content-type") || "").split(";")[0]}`);
     if (r.ok && /json/.test(r.headers.get("content-type") || "")) {
       const raw = (await r.text()).slice(0, 3_000_000); const arr = JSON.parse(raw);
       if (Array.isArray(arr)) {
         const hit = pick(arr.map((p: any) => ({ title: strip(p?.title?.rendered || ""), url: String(p?.link || ""), text: blockText(String(p?.content?.rendered || "")).join("\n\n") })), "publisher search (WordPress API)");
+        trace(`wp-json ${host}: ${arr.length} results, ${hit ? "match" : "no title match"}`);
         if (hit) return hit;
       }
     }
-  } catch { /* not WordPress / blocked */ }
+  } catch (e: any) { trace(`wp-json ${host} error ${String(e?.message || e).slice(0, 80)}`); }
   try {
     const r = await fetch(`https://${host}/?s=${q}&feed=rss2`, { headers: HEADERS, signal: AbortSignal.timeout(12_000) });
+    trace(`search feed ${host} → ${r.status}`);
     if (r.ok) {
       const xml = (await r.text()).slice(0, 3_000_000);
       const list = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 8).map((m) => {

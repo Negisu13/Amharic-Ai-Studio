@@ -154,6 +154,6 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       } catch (e: any) { containers = String(e?.message || e); }
     }
     res.setHeader("Cache-Control", "no-store");
-    res.json({ url: r.url, status: r.status, method: r.method, words: r.words, error: r.error || null, start: r.text.slice(0, 400), end: r.text.slice(-300), containers, around });
+    res.json({ url: r.url, status: r.status, method: r.method, words: r.words, error: r.error || null, start: r.text.slice(0, 400), end: r.text.slice(-300), containers, around, trace: gnTrace.slice(-6) });
   });
 }
