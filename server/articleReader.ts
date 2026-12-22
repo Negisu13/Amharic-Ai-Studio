@@ -8,7 +8,7 @@ const HEADERS: Record<string, string> = {
   "User-Agent": UA, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
   "Accept-Language": "am-ET,am;q=0.9,en-US;q=0.8,en;q=0.7", "Cache-Control": "no-cache",
 };
-const MAX_BYTES = 2_500_000, TIMEOUT_MS = 15_000, MAX_TEXT = 30_000;
+const MAX_BYTES = 2_500_000, TIMEOUT_MS = 22_000, MAX_TEXT = 30_000;
 
 export type ReadResult = { url: string; text: string; words: number; method: string; status: "ok" | "short" | "failed"; error?: string };
 export const wordCount = (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0);
@@ -102,11 +102,19 @@ function paragraphs(block: string): string[] {
   }
   return Array.from(new Set(out));
 }
+/** text blocks of a container whose paragraphs are <div>s / <br> lines instead of <p> (e.g. text pasted from Facebook) */
+function blockText(block: string): string[] {
+  const clean = block.replace(/<(script|style|noscript|svg|nav|footer|header|aside|form|figure|figcaption|button|iframe|ins)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<div[^>]+class=["'][^"']*(share|related|tags|author|meta|comment|social|ads?|banner|newsletter)[^"']*["'][\s\S]*?<\/div>/gi, " ");
+  return Array.from(new Set(clean.split(/<\/(?:p|div|li|h[1-6]|blockquote|section|td)>|<br\s*\/?>/i).map(strip).filter((t) => t.length >= 25 && !BOILER.test(t))));
+}
 function bestContainer(html: string): string {
   let best = "";
   for (const rx of CONTAINERS) {
     for (const m of Array.from(html.matchAll(rx))) {
-      const txt = paragraphs(balanced(html, m.index || 0)).join("\n\n");
+      const el = balanced(html, m.index || 0);
+      const ps = paragraphs(el).join("\n\n"), bl = blockText(el).join("\n\n");
+      const txt = wordCount(bl) > wordCount(ps) * 1.3 ? bl : ps;
       if (wordCount(txt) > wordCount(best)) best = txt;
     }
     if (wordCount(best) >= 120) break; // the most specific selector wins once it has real text
