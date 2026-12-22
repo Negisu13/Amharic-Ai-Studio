@@ -7,7 +7,7 @@ import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom
 import { scriptJSON, sysFor } from "./features";
 
 // stray characters from other writing systems (the model occasionally leaks e.g. Bengali letters into Amharic words)
-const clean = (t: string) => t.replace(/[\u0370-\u03FF\u0400-\u052F\u0590-\u08FF\u0900-\u0DFF\u0E00-\u0FFF\u1000-\u109F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]+/g, "").replace(/\s{2,}/g, " ").trim();
+const clean = (t: string) => t.replace(/[^\u0000-\u024F\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F\u2000-\u20CF\u2100-\u214F\u2190-\u21FF\s]+/g, "").replace(/\s{2,}/g, " ").trim(); // allow-list: Ethiopic, Latin, punctuation only
 /** figures (2+ digits) in the article that the script does not contain */
 function missingNumbers(source: string, out: string): string[] {
   const norm = (n: string) => n.replace(/,/g, "").replace(/\.$/, "");
@@ -116,6 +116,7 @@ STRUCTURE (use only the parts the material supports):
 2) "body": one sentence per array item, in this order: the main facts, figures and details (skip nothing important) → background and context → statements/quotes of officials, experts or stakeholders (attributed; quotation marks only for words that are really in the material) → impact, meaning and next steps ONLY as stated in the material.
 3) "cta": one clean, firm closing sentence that sums up the core of THIS news (what it means / where it stands) — not a greeting, not a sign-off, no channel name (the anchor's sign-off is added separately), no repetition of earlier sentences.
 ${lengthRule}
+NAMES: write every person's name and title exactly as in the material — never add, guess or offer alternative names.
 TRANSLATION (English sources): translate into natural, clear Amharic news language. Keep every number, amount, name, title, place and date EXACTLY as in the source (e.g. 7.735 billion birr = 7.735 ቢሊዮን ብር; 14 individuals = 14 ግለሰቦች). Do not round or change any figure.
 FORBIDDEN: padding or filler such as "ተጨማሪ መረጃዎች እየወጡ ሲሆን ዝርዝሮች ገና በመጣራት ላይ ናቸው", "ጉዳዩን እየተከታተልን ነው", "details are developing"; repeating the same fact; anything not in the material (no outside background, no guessed causes, no invented quotes or numbers).
 NUMBERS: write every number, amount, percentage and year as digits (e.g. 6,000 ብር, 14, 7.735) so they can be checked against the source.
