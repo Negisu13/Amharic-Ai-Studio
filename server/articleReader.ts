@@ -164,7 +164,8 @@ export async function readArticle(url: string, rssText = ""): Promise<ReadResult
     let page: { html: string; url: string };
     try { page = await fetchHtml(final); }
     catch (e: any) { // slow/failed host: one retry, on the www. (or bare) twin — redirects on some Ethiopian sites take most of the timeout
-      if (/HTTP 4\d\d/.test(String(e?.message))) throw e;
+      // 403 is often host-specific (the bare domain is refused, www. is not): only other 4xx errors are final
+      if (/HTTP 4\d\d/.test(String(e?.message)) && !/HTTP 403/.test(String(e?.message))) throw e;
       const alt = final.replace(/^(https?:\/\/)(www\.)?/i, (_m, p1, w) => (w ? p1 : `${p1}www.`));
       page = await fetchHtml(alt);
     }
