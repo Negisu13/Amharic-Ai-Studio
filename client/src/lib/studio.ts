@@ -49,7 +49,7 @@ export type ProjectData = {
   tickerLabel?: string;                       // news ticker label, default "ሰበር ዜና"
   // TikTok Mizan
   category?: string;                          // news | sport | economic | political | tech | social
-  newsSource?: { title: string; titleAm?: string; summary?: string; link: string; source: string; at: string } | null;
+  newsSource?: { title: string; titleAm?: string; summary?: string; link: string; source: string; at: string; badge?: string; ingestedAt?: string; others?: { source: string; badge: string; url: string; publishedAt: string }[] } | null;
   evidence?: { url: string; note?: string; desc?: string; caution?: string }[]; // photos shown on the studio monitor
   overlay?: { logo?: boolean; brandText?: string; clock?: boolean; weather?: boolean; ticker?: boolean }; // broadcast branding
   tickerItems?: string[];                     // extra headlines for the scrolling ticker

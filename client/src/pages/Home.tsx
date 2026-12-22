@@ -12,7 +12,9 @@ import {
 import { LIGHTING } from "@/components/studioScene";
 import { Preview, type PreviewHandle, renderThumbnail } from "@/components/Preview";
 import { ToolsSheet, type ToolsTab } from "@/components/ToolsSheet";
-import { CategoryTabs, NewsRadar, EvidencePanel, BroadcastPanel, checkCategory, type Guard, type RadarItem } from "@/components/MizanPanels";
+import { AmNewsroomPanel, type AmStory } from "@/components/AmNewsroomPanel";
+import { AmProofBar } from "@/components/AmProofBar";
+import { CategoryTabs, EvidencePanel, BroadcastPanel, checkCategory, type Guard, type RadarItem } from "@/components/MizanPanels";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -742,6 +744,18 @@ export default function Home() {
     };
     setCustomTopic(""); setGuard(null); up(patch); setStep(2); genScript({ ...data, ...patch }, topic);
   };
+  // Ethiopia-only live newsroom → script (same flow as the radar)
+  const AM2CAT: Record<string, string> = { economy: "economic", sports: "sport", tech: "tech", society: "social", culture: "social", security: "news", ministries: "political" };
+  const makeFromAm = (it: AmStory, all: AmStory[]) => {
+    const am = /[\u1200-\u137F]/.test(it.title);
+    const cat = it.categories.map((c) => AM2CAT[c]).find(Boolean) || "news";
+    const patch: Partial<ProjectData> = {
+      topic: it.title, category: cat, studio: data.studio === "solo" ? "news" : data.studio,
+      newsSource: { title: it.title, titleAm: am ? it.title : undefined, summary: it.summary, link: it.url, source: it.source, at: it.publishedAt, badge: it.badge, ingestedAt: it.ingestedAt, others: it.others },
+      tickerItems: all.filter((x) => x.id !== it.id && /[\u1200-\u137F]/.test(x.title)).slice(0, 5).map((x) => x.title),
+    };
+    setCustomTopic(""); setGuard(null); up(patch); setStep(2); genScript({ ...data, ...patch }, it.title);
+  };
   const guardTopic = async (topic: string) => { const g = await checkCategory(topic, data.category || "news"); setGuard(g && !g.match ? g : null); };
 
   const StepTopic = (
@@ -848,7 +862,7 @@ export default function Home() {
           ) : <div className="text-sm text-muted-foreground">አዝማሚያዎችን ማግኘት አልተቻለም።</div>}
       </div>
 
-      <NewsRadar data={data} onMake={makeFromRadar} busy={!!busy} />
+      <AmNewsroomPanel onMake={makeFromAm} busy={!!busy} />
 
       <div className="rounded-xl border border-border bg-card p-4" data-testid="panel-inputs">
         <div className="mb-3 font-semibold">ሌሎች የመጀመሪያ መንገዶች</div>
@@ -1542,7 +1556,7 @@ export default function Home() {
             <div className="text-xs text-primary">{postMeta.hashtags.join(" ")}</div>
           </div>
         )}
-        {!data.approval.approved && !externalReady ? <p className="text-sm text-muted-foreground">ከጸደቀ በኋላ ብቻ ይከፈታል።</p> : (
+        {!data.approval.approved && !externalReady ? <div className="space-y-2"><p className="text-sm text-muted-foreground">ከጸደቀ በኋላ ብቻ ይከፈታል።</p>{data.script && <AmProofBar data={data} exported={false} />}</div> : (
           <div className="space-y-3">
             <div className="flex flex-wrap gap-2">
               <Button onClick={renderVideo} disabled={renderP !== null} data-testid="button-render">{renderP !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Film className="h-4 w-4" />} ቪዲዮውን አዘጋጅ</Button>
@@ -1551,6 +1565,7 @@ export default function Home() {
               {(c || externalReady) && <Button variant="secondary" onClick={() => { const pc = (externalReady && postMeta ? postMeta : c)!; copy(`${pc.caption}\n\n${pc.hashtags.join(" ")}`); }} data-testid="button-copy-caption"><Copy className="h-4 w-4" /> መግለጫ ቅዳ</Button>}
               <a href="https://www.tiktok.com/upload" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-secondary" data-testid="link-tiktok"><ExternalLink className="h-4 w-4" /> TikTok ላይ ክፈት</a>
             </div>
+            <AmProofBar data={data} exported={!!download} />
             {renderP !== null && <div className="space-y-1"><Progress value={renderP * 100} /><p className="text-xs text-muted-foreground">ቪዲዮው በእውነተኛ ጊዜ እየተቀረጸ ነው — ገጹን አትዝጋ።</p></div>}
             <p className="text-xs text-muted-foreground">በቀጥታ ወደ TikTok መለጠፍ የTikTok Content Posting API ምዝገባና ኦዲት ይጠይቃል። እስከዚያው፦ አውርድ → TikTok ክፈት → ጫን → መግለጫውን ለጥፍ → የAI መለያውን አብራ።</p>
             <div className="space-y-2 rounded-lg border border-border p-3" data-testid="panel-multi-publish">
