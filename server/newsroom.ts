@@ -442,7 +442,9 @@ export type Grounded = { id: number; title: string; summary: string; source: str
   others: { source: string; tier: string; at: string; title: string; summary: string; text: string; link: string }[]; summaryOnly: boolean };
 async function fullText(row: any): Promise<string> {
   // cached full article (v2 reader); older short/failed reads are tried again with the better reader
-  if (row.full_text_status && (String(row.full_text_status).startsWith("v2:") || (row.full_text || "").length >= 4000)) return row.full_text || "";
+  // a failed read is tried again on the next request (it may have been a slow page or a temporary block)
+  const st = String(row.full_text_status || "");
+  if ((st === "v2:ok" || st === "v2:short") && (row.full_text || "").length > 0 || (row.full_text || "").length >= 4000) return row.full_text || "";
   let text = "", status = "v2:failed";
   try {
     const url = /news\.google\.com/.test(row.source_url) ? await resolveUrl(row.source_url) : row.source_url;
@@ -464,7 +466,7 @@ export async function groundedStory(id: number): Promise<Grounded | null> {
   const sibs = (await q("SELECT * FROM news_items WHERE cluster_id=$1 AND id<>$2 AND published_at >= now() - interval '72 hours' ORDER BY published_at LIMIT 6", [row.cluster_id || row.id, row.id]))
     .filter((r, i, a) => a.findIndex((x) => x.source_name === r.source_name) === i).slice(0, 3);
   const timeout = <T,>(p: Promise<T>, ms: number, d: T) => Promise.race([p, new Promise<T>((r) => setTimeout(() => r(d), ms))]);
-  const [main, ...others] = await Promise.all([row, ...sibs].map((r) => timeout(fullText(r), 14_000, "")));
+  const [main, ...others] = await Promise.all([row, ...sibs].map((r, i) => timeout(fullText(r), i === 0 ? 40_000 : 25_000, "")));
   const facts = (main.length + others.reduce((n, t) => n + t.length, 0));
   return {
     id: Number(row.id), title: row.title, summary: row.summary, source: row.source_name, tier: row.source_tier, at: new Date(row.published_at).toISOString(),
