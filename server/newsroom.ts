@@ -11,7 +11,7 @@ import express from "express";
 import crypto from "node:crypto";
 import pg from "pg";
 import { resolveUrl } from "./desk";
-import { readArticle } from "./articleReader";
+import { readArticle, findOnPublisher } from "./articleReader";
 
 // ======================================================================= sources
 export type Tier = "official" | "wire" | "major" | "leader";
@@ -446,7 +446,13 @@ async function fullText(row: any): Promise<string> {
   let text = "", status = "v2:failed";
   try {
     const url = /news\.google\.com/.test(row.source_url) ? await resolveUrl(row.source_url) : row.source_url;
-    const a = await readArticle(url); text = String(a.text || "").replace(/[ \t]+/g, " ").trim().slice(0, 16000); status = `v2:${a.status}`;
+    // Google may refuse to decode its links from the server: look the story up on the publisher's own site by headline
+    let rss = "", target = url;
+    if (/news\.google\.com/.test(url)) {
+      const dom = sourceList().find((x) => x.id === row.source_id)?.domain?.[0];
+      const hit = dom ? await findOnPublisher(dom, row.title) : null; if (hit) { target = hit.url; rss = hit.text; }
+    }
+    const a = await readArticle(target, rss); text = String(a.text || "").replace(/[ \t]+/g, " ").trim().slice(0, 16000); status = `v2:${a.status}`;
     if (text.length < (row.full_text || "").length) text = row.full_text; // never replace a longer earlier read with a shorter one
   } catch { /* paywalled / blocked */ }
   await q("UPDATE news_items SET full_text=$1, full_text_status=$2 WHERE id=$3", [text, status, row.id]).catch(() => {});

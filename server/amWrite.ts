@@ -2,7 +2,7 @@
 // then write an Amharic news script whose length follows the depth of the article (no fixed minute limit, no filler).
 // Route: POST /api/amharic/write
 import type { Express, Request, Response } from "express";
-import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities, containerReport, fetchPage, gnTrace } from "./articleReader";
+import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities, containerReport, fetchPage, gnTrace, findOnPublisher, type ReadResult } from "./articleReader";
 import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom";
 import { scriptJSON, sysFor } from "./features";
 
@@ -12,23 +12,35 @@ type Src = { name: string; badge?: string; url: string; words: number; method: s
 const NEWS_ANCHOR = "an authoritative Ethiopian national-TV news anchor (EBC / Fana style): formal standard Amharic (not slang, not chatty), calm and confident; short clear sentences of 8-16 words, each ending with ። and with ፣ between clauses so the voice can breathe; attribute claims to the named source (\"…እንደዘገበው\", \"…እንዳስታወቀው\"); no exclamation marks, no hype, no rhetorical questions in the body; numbers may be written as digits (they are read out in words)";
 
 // Google News search for the same story, restricted to verified Ethiopia-focused domains
-async function searchVerified(title: string, exclude: Set<string>): Promise<{ name: string; badge: string; url: string }[]> {
+async function searchVerified(title: string, exclude: Set<string>): Promise<{ name: string; badge: string; url: string; key: string }[]> {
   const words = title.replace(/[“”"'«»:|–—-]/g, " ").split(/\s+/).filter((w) => w.length > 2).slice(0, 9).join(" ");
   if (!words) return [];
   const sites = ["fanabc.com", "fanamc.com", "ebc.et", "ena.et", "addisstandard.com", "thereporterethiopia.com", "capitalethiopia.com", "ethiopiainsider.com", "wazemaradio.com", "amharic.voanews.com", "bbc.com", "dw.com"].map((d) => `site:${d}`).join(" OR ");
   try {
     const url = `https://news.google.com/rss/search?q=${encodeURIComponent(`${words} (${sites})`)}+when:7d&hl=en-US&gl=US&ceid=US:en`;
     const xml = (await (await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; MizanMediaAmharic/1.0)" }, signal: AbortSignal.timeout(10_000) })).text()).slice(0, 1_000_000);
-    const out: { name: string; badge: string; url: string }[] = [];
+    const out: { name: string; badge: string; url: string; key: string }[] = [];
     for (const m of Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 8)) {
       const link = decodeEntities(m[1].match(/<link>([\s\S]*?)<\/link>/)?.[1] || "").trim();
       const pub = pubOf(hostOf(m[1].match(/<source url="([^"]+)"/)?.[1] || ""));
       if (!pub || !link || exclude.has(pub.key)) continue;
-      exclude.add(pub.key); out.push({ name: pub.name, badge: pub.badge, url: link });
+      exclude.add(pub.key); out.push({ name: pub.name, badge: pub.badge, url: link, key: pub.key });
       if (out.length >= 2) break;
     }
     return out;
   } catch { return []; }
+}
+
+/** read a story; a Google News link that cannot be decoded is found on the publisher's own site by its headline */
+async function readStory(url: string, domain: string | undefined, title: string, rss = ""): Promise<ReadResult & { via?: string }> {
+  let real = url;
+  if (/news\.google\.com/.test(url)) real = await resolveGoogleNews(url);
+  if (!/news\.google\.com/.test(real)) { const r = await readArticle(real, rss); if (r.words >= 150 || !domain || !title) return r; }
+  if (domain && title) {
+    const hit = await findOnPublisher(domain, title);
+    if (hit) { const r = await readArticle(hit.url, hit.text); return { ...r, method: r.method === "rss full content" ? hit.via : r.method, via: hit.via }; }
+  }
+  return /news\.google\.com/.test(real) ? { url, text: rss, words: wordCount(rss), method: rss ? "rss full content" : "", status: rss ? (wordCount(rss) >= 150 ? "ok" : "short") : "failed", error: "Google News link could not be opened and the article was not found on the publisher's site" } : await readArticle(real, rss);
 }
 
 async function gather(body: any) {
@@ -42,18 +54,18 @@ async function gather(body: any) {
   const sources: Src[] = [];
   const texts: { name: string; text: string }[] = [];
 
-  const prim = await readArticle(primaryUrl, mem ? amRssText(mem.id) : "");
+  const prim = await readStory(primaryUrl, mem?.sourceKey || primaryPub?.key, title, mem ? amRssText(mem.id) : "");
   sources.push({ name, badge, url: prim.url || primaryUrl, words: prim.words, method: prim.method, status: prim.status, error: prim.error, role: "primary" });
   if (prim.text) texts.push({ name, text: prim.text });
 
   // short or blocked → combine with other verified outlets that reported the same story
   if (prim.words < 300) {
     const seen = new Set<string>([mem?.sourceKey || primaryPub?.key || ""]);
-    const cands: { name: string; badge: string; url: string; rss?: string }[] = [];
-    for (const r of mem ? amRelated(mem) : []) { if (!seen.has(r.sourceKey)) { seen.add(r.sourceKey); cands.push({ name: r.source, badge: r.badge, url: r.url, rss: amRssText(r.id) }); } }
-    for (const o of (mem?.others || st.others || []) as any[]) { const k = pubOf(hostOf(o.url))?.key || o.source; if (!seen.has(k)) { seen.add(k); cands.push({ name: o.source, badge: o.badge, url: o.url }); } }
-    if (cands.length < 2 && title) cands.push(...await searchVerified(title, seen));
-    const reads = await Promise.all(cands.slice(0, 3).map((c) => readArticle(c.url, c.rss || "").then((r) => ({ c, r }))));
+    const cands: { name: string; badge: string; url: string; rss?: string; key?: string; title?: string }[] = [];
+    for (const r of mem ? amRelated(mem) : []) { if (!seen.has(r.sourceKey)) { seen.add(r.sourceKey); cands.push({ name: r.source, badge: r.badge, url: r.url, rss: amRssText(r.id), key: r.sourceKey, title: r.title }); } }
+    for (const o of (mem?.others || st.others || []) as any[]) { const k = pubOf(hostOf(o.url))?.key || o.source; if (!seen.has(k)) { seen.add(k); cands.push({ name: o.source, badge: o.badge, url: o.url, key: pubOf(hostOf(o.url))?.key, title }); } }
+    if (cands.length < 2 && title) cands.push(...(await searchVerified(title, seen)).map((x) => ({ ...x, title })));
+    const reads = await Promise.all(cands.slice(0, 3).map((c) => readStory(c.url, c.key, c.title || title, c.rss || "").then((r) => ({ c, r }))));
     for (const { c, r } of reads) {
       sources.push({ name: c.name, badge: c.badge, url: r.url || c.url, words: r.words, method: r.method, status: r.status, error: r.error, role: "corroborating" });
       if (r.words >= 60) texts.push({ name: c.name, text: r.text });
@@ -128,9 +140,11 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
     const url = String(req.query.url || "");
     const host = hostOf(url);
     if (!pubOf(host) && !/(^|\.)news\.google\.com$/.test(host)) return res.status(400).json({ message: "verified sources only" });
+    const title = String(req.query.title || ""), domain = String(req.query.domain || "");
+    if (domain && !PUBS[domain]) return res.status(400).json({ message: "verified sources only" });
     const real = await resolveGoogleNews(url);
-    if (!pubOf(hostOf(real))) return res.status(400).json({ message: "verified sources only", resolved: real.slice(0, 120), trace: gnTrace.slice(-4) });
-    const r = await readArticle(real);
+    if (!pubOf(hostOf(real)) && !(domain && title)) return res.status(400).json({ message: "verified sources only", resolved: real.slice(0, 120), trace: gnTrace.slice(-4) });
+    const r = pubOf(hostOf(real)) && !title ? await readArticle(real) : await readStory(url, domain, title);
     let containers: any = undefined;
     let around: string | undefined;
     if (req.query.debug) {

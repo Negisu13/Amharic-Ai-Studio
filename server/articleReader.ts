@@ -188,3 +188,41 @@ export function inventedNumbers(out: string, material: string): string[] {
   const digits = material.replace(/[,\s]/g, "");
   return Array.from(new Set((out.match(/\d[\d,.]*\d|\d/g) || []).map((n) => n.replace(/,/g, "").replace(/\.$/, "")).filter((n) => n.length > 1 && !digits.includes(n))));
 }
+
+// ---------------------------------------------------------------- find the article on the publisher's own site
+// Google blocks link-decoding from cloud servers (HTTP 429), so a Google News item is looked up by its headline
+// on the publisher itself: WordPress REST search (returns the full article body), then the WordPress search feed.
+const tok = (t: string) => Array.from(new Set(decodeEntities(t).toLowerCase().replace(/[።፣፤፥፦፧፨፡"“”‘’'«»()\[\]:;,.!?|–—-]/g, " ").split(/\s+/).filter((w) => w.length > 2)));
+const jac = (a: string[], b: string[]) => { const B = new Set(b); const n = a.filter((w) => B.has(w)).length; return a.length && b.length ? n / (a.length + b.length - n) : 0; };
+const WWW: Record<string, string> = { "fanamc.com": "www.fanamc.com", "fanabc.com": "www.fanamc.com", "thereporterethiopia.com": "www.thereporterethiopia.com" };
+export async function findOnPublisher(domain: string, title: string): Promise<{ url: string; text: string; via: string } | null> {
+  const host = WWW[domain] || domain, words = tok(title), q = encodeURIComponent(words.slice(0, 7).join(" "));
+  if (!words.length) return null;
+  const pick = (list: { title: string; url: string; text: string }[], via: string) => {
+    const best = list.map((x) => ({ ...x, s: jac(tok(x.title), words) })).sort((a, b) => b.s - a.s)[0];
+    return best && best.s >= 0.45 ? { url: best.url, text: best.text, via } : null;
+  };
+  try {
+    const r = await fetch(`https://${host}/wp-json/wp/v2/posts?search=${q}&per_page=5&_fields=link,title,content`, { headers: { ...HEADERS, Accept: "application/json" }, signal: AbortSignal.timeout(12_000) });
+    if (r.ok && /json/.test(r.headers.get("content-type") || "")) {
+      const raw = (await r.text()).slice(0, 3_000_000); const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        const hit = pick(arr.map((p: any) => ({ title: strip(p?.title?.rendered || ""), url: String(p?.link || ""), text: blockText(String(p?.content?.rendered || "")).join("\n\n") })), "publisher search (WordPress API)");
+        if (hit) return hit;
+      }
+    }
+  } catch { /* not WordPress / blocked */ }
+  try {
+    const r = await fetch(`https://${host}/?s=${q}&feed=rss2`, { headers: HEADERS, signal: AbortSignal.timeout(12_000) });
+    if (r.ok) {
+      const xml = (await r.text()).slice(0, 3_000_000);
+      const list = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 8).map((m) => {
+        const g = (t: string) => (m[1].match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)) || [])[1] || "";
+        const cdata = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
+        return { title: strip(cdata(g("title"))), url: strip(cdata(g("link"))), text: blockText(cdata(g("content:encoded"))).join("\n\n") };
+      });
+      return pick(list, "publisher search feed");
+    }
+  } catch { /* no search feed */ }
+  return null;
+}
