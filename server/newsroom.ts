@@ -86,15 +86,16 @@ const RX = {
   politics: /\b(elections?|electoral|votes?|voters|voting|parliament(ary)?|congress|senate|ministers?|president(ial)?|prime minister|government|policy|sanctions?|diplomat(s|ic)?|treaty|ceasefire|coalition|opposition|campaign|legislation|lawmakers|referendum|cabinet|coup|summit)\b/i,
   economy: /\b(econom(y|ic|ies|ists?)|inflation|interest rates?|rate (hike|cut)s?|central bank|gdp|recession|stock markets?|markets wrap|stocks?|shares|bonds?|oil prices?|gold prices?|trade (deal|war)|tariffs?|jobs report|unemployment|imf|world bank|budget|debt|currency|dollar|bitcoin|crypto|earnings|investors?|credit facility|bank(ing)?)\b/i,
   tech: /\b(ai|a\.i\.|artificial intelligence|openai|anthropic|chatgpt|google|apple|microsoft|nvidia|meta platforms|chips?|semiconductors?|software|cyber(attack|security)?s?|hack(ers?|ed|ing)?|smartphones?|iphone|tesla|spacex|robots?|robotics|tech(nology)?|startups?|data cent(er|re)s?|quantum)\b/i,
-  sports: /\b(football|soccer|nba|nfl|mlb|nhl|premier league|champions league|la liga|serie a|bundesliga|world cup|olympics?|tennis|golf|cricket|test match|wickets?|innings|marathon|athletics|fifa|uefa|grand slam|tournament|playoffs?|super bowl|quarterback|touchdown|rugby|boxing|ufc|formula one|f1|grand prix|afl|coach|striker|goalkeeper|transfer window|patriots|chiefs|lakers|knicks|arsenal|liverpool|chelsea|man(chester)? (united|city)|real madrid|barcelona)\b/i,
+  sports: /\b(football|soccer|nba|nfl|mlb|nhl|premier league|champions league|la liga|serie a|bundesliga|world cup|olympics?|tennis|golf|cricket|test match|wickets?|innings|marathon|athletics|fifa|uefa|grand slam|tournament|playoffs?|super bowl|quarterback|touchdown|rugby|boxing|ufc|formula one|f1|grand prix|afl|head coach|striker|goalkeeper|transfer window|red card|hat-trick|quarter-?finals?|semi-?finals?)\b/i,
   analysis: /\b(analysis|explainer|explained|what we know|why it matters|what to know|q&a|in depth|the big picture|how .{3,40} (works|happened)|opinion)\b|\|\s*[A-Z][a-z]+ [A-Z][a-z]+$/i,
 };
 const LEADER_RX = new RegExp(`\\b(${LEADER_NAMES.map((n) => n.split(" ").slice(-1)[0].replace(/[-]/g, "\\-")).join("|")})\\b`, "i");
 // Feeds whose whole remit is one topic may tag every item with it; everything else must earn a tag from its own headline/lede.
 const SOURCE_SCOPED = new Set(["official", "leaders", "africa", "us", "economy", "tech", "sports"]);
 const lede = (summary: string) => (summary.split(/(?<=[.!?])\s|\s•\s/)[0] || "").slice(0, 220);
-function classify(src: Src, title: string, summary: string): { category: string; categories: string[] } {
+function classify(src: Src, title: string, summary: string, url = ""): { category: string; categories: string[] } {
   const head = `${title} ${lede(summary)}`, set = new Set<string>();
+  if (/\/(sports?|football|cricket|tennis|golf|rugby|athletics)\//i.test(url)) set.add("sports"); // the outlet filed it under sport
   for (const c of src.cats) if (SOURCE_SCOPED.has(c) || c === "politics") set.add(c);
   if (src.tier === "official") set.add("official"); else set.delete("official");
   if (src.tier === "leader" || LEADER_RX.test(title)) set.add("leaders");
@@ -111,7 +112,7 @@ const englishHeadline = (t: string) => !/[\u0600-\u06FF\u1200-\u137F\u0400-\u04F
 
 // ======================================================================= parsing
 const unxml = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-  .replace(/<\/li>\s*(?=<li[\s>])/gi, " • ").replace(/<\/(p|h\d|div)>\s*(?=<(p|ul|ol|div|h\d)[\s>])/gi, " • ").replace(/<\/?(ul|ol)[^>]*>/gi, " ").replace(/<[^>]+>/g, " ")
+  .replace(/<\/li>\s*(?=<li[\s>])/gi, " • ").replace(/<\/(p|h\d|div)>\s*(?=<(p|ul|ol|div|h\d)[\s>])/gi, " • ").replace(/<\/(ul|ol)>\s*(?=<(p|div|h\d)[\s>])/gi, " • ").replace(/<\/?(ul|ol)[^>]*>/gi, " ").replace(/<[^>]+>/g, " ")
   .replace(/&nbsp;/gi, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
   .replace(/&#(\d+);/g, (_m, d) => String.fromCodePoint(Number(d))).replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCodePoint(parseInt(h, 16)))
   .replace(/&amp;/g, "&").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").replace(/\s*Continue reading\.*…?\s*$/i, "").replace(/(\s•\s*)+$/, "").replace(/^(\s*•\s)+/, "").replace(/(\s•){2,}\s/g, " • ").trim();
@@ -237,9 +238,11 @@ async function ingestNow(src: Src, parsed: Parsed[]): Promise<number> {
     }
     if (dup) { // already stored from the same outlet; a Leaders/VIP feed still marks it as a leader story
       if (src.cats.includes("leaders")) await q("UPDATE news_items SET categories = array_append(categories, 'leaders') WHERE id=$1 AND NOT ('leaders' = ANY(categories))", [dup.id]).catch(() => {});
+      // the feed now gives a cleaner summary (e.g. list items joined with " • ") → refresh the stored one
+      if (summary && summary.includes(" • ")) await q("UPDATE news_items SET summary=$1 WHERE id=$2 AND summary <> $1", [summary, dup.id]).catch(() => {});
       continue;
     }
-    const { category, categories } = classify({ ...src, tier }, title, summary);
+    const { category, categories } = classify({ ...src, tier }, title, summary, url);
     try {
       const row = (await q(`INSERT INTO news_items (url_hash, source_url, title, summary, source_id, source_name, source_tier, category, categories, published_at, cluster_id, title_tokens)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING RETURNING id`, [urlHash, url, title.slice(0, 400), summary, src.id, sourceName, tier, category, categories, new Date(published).toISOString(), cluster || null, tokens]))[0];
@@ -296,13 +299,13 @@ async function poll(src: Src) {
 async function reclassifyStored() {
   try {
     const byId = new Map(sourceList().map((x) => [x.id, x]));
-    const rows = await q("SELECT id, source_id, source_tier, title, summary, categories, category, cluster_id FROM news_items WHERE published_at >= now() - interval '72 hours'");
+    const rows = await q("SELECT id, source_id, source_tier, title, summary, source_url, categories, category, cluster_id FROM news_items WHERE published_at >= now() - interval '72 hours'");
     let changed = 0, dropped = 0; const touched = new Set<number>();
     for (const r of rows) {
       const src = byId.get(r.source_id); if (!src) continue;
       if ((src.domain && src.tier === "official" && !englishHeadline(r.title)) || JUNK.test(r.title)) { await q("DELETE FROM news_items WHERE id=$1", [r.id]); dropped++; if (r.cluster_id) touched.add(Number(r.cluster_id)); continue; }
       const summary = unxml(String(r.summary || ""));
-      const { category, categories } = classify({ ...src, tier: r.source_tier }, r.title, summary);
+      const { category, categories } = classify({ ...src, tier: r.source_tier }, r.title, summary, r.source_url);
       if (summary !== r.summary || category !== r.category || categories.join() !== (r.categories || []).join()) { await q("UPDATE news_items SET category=$1, categories=$2, summary=$3 WHERE id=$4", [category, categories, summary, r.id]); changed++; }
     }
     for (const c of Array.from(touched)) await q(`UPDATE news_items SET source_count=(SELECT COUNT(DISTINCT source_name) FROM news_items WHERE cluster_id=$1) WHERE cluster_id=$1`, [c]);
@@ -370,6 +373,7 @@ async function startWorker() {
     UPDATE news_items SET source_tier=CASE WHEN source_name IN ('Reuters','AP News','AFP') THEN 'wire' ELSE 'major' END WHERE source_id IN ('africa-wire','leaders-wire','vip-wire');
     DELETE FROM news_items WHERE title ~* '(news and video from|^breaking news, world news)';`).catch((e) => console.error("[newsroom] tidy:", e.message));
   await reclassifyStored();
+  if (!(await q("SELECT 1 FROM news_sources WHERE id='__summary_v2'")).length) { await q("UPDATE news_sources SET etag=NULL, last_modified=NULL"); for (const v of Array.from(state.values())) { v.etag = undefined; v.lm = undefined; } await q("INSERT INTO news_sources (id) VALUES ('__summary_v2') ON CONFLICT DO NOTHING").catch(() => {}); }
   await purge(); setInterval(purge, 60 * 60_000).unref();
   setInterval(() => broadcast("status", statusPayload()), 15_000).unref();
   console.log(`[newsroom] worker started · ${list.length} sources`);
