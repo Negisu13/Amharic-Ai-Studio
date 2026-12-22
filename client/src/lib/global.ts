@@ -45,17 +45,18 @@ export const GLOBAL_BACKDROPS: { id: string; label: string; file?: string; seat?
   { id: "talk-green", label: "Green Lounge", file: B("talk-green.jpg") },
 ];
 export const GLOBAL_CATEGORIES = [
-  { id: "breaking", label: "Breaking News" }, { id: "world", label: "World" }, { id: "us", label: "US News" }, { id: "politics", label: "Politics" },
+  { id: "breaking", label: "Breaking News" }, { id: "official", label: "Official & Gov" }, { id: "leaders", label: "Leaders" }, { id: "world", label: "World" },
+  { id: "africa", label: "Africa / Ethiopia" }, { id: "us", label: "US News" }, { id: "politics", label: "Politics" },
   { id: "economy", label: "Economy" }, { id: "tech", label: "Tech" }, { id: "sports", label: "Sports" }, { id: "analysis", label: "Analysis" },
 ];
 export type GlobalEvidence = { id: string; url: string; kind: "image" | "video"; desc: string; note: string };
 
-export type GlobalPack = { title: string; hook: string; body: string[]; cta: string; banner: string; caption: string; hashtags: string[]; ticker: string[] };
+export type GlobalPack = { title: string; hook: string; body: string[]; cta: string; banner: string; caption: string; hashtags: string[]; ticker: string[]; grounded?: boolean; summaryOnly?: boolean; sources?: { name: string; url: string; at?: string }[] };
 export type GlobalSeg = { text: string; start: number; end: number; kind: "hook" | "body" | "cta" | "signoff" };
 export type GlobalProject = {
   anchorId: string;
   topic: string;
-  source: { title: string; summary?: string; source?: string; at?: string; link?: string } | null;
+  source: { title: string; summary?: string; source?: string; at?: string; link?: string; storyId?: number } | null;
   seconds: number;
   studio: "newsroom" | "mizan"; // (older saves) — replaced by `backdrop`
   backdrop: string;             // GLOBAL_BACKDROPS id

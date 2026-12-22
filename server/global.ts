@@ -1,6 +1,7 @@
 // "Mizan Media Global" — the separate English news page (USA / global audience).
 // Self-contained: its own feeds, prompts and routes under /api/global/*. Nothing here is used by the Amharic page.
 import type { Express } from "express";
+import { groundedStory, type Grounded } from "./newsroom";
 import express from "express";
 import path from "node:path";
 import fs from "node:fs";
@@ -111,6 +112,9 @@ export const CATEGORIES: Record<string, { label: string; feeds: { source: string
   economy: { label: "Economy", feeds: [{ source: "BBC Business", url: "https://feeds.bbci.co.uk/news/business/rss.xml" }, { source: "NPR Business", url: "https://feeds.npr.org/1006/rss.xml" }, GN("BUSINESS")], style: "Economy: explain numbers in plain words and what they mean for jobs, prices and households. No investment advice." },
   tech: { label: "Tech", feeds: [{ source: "BBC Technology", url: "https://feeds.bbci.co.uk/news/technology/rss.xml" }, { source: "The Guardian Tech", url: "https://www.theguardian.com/technology/rss" }, GN("TECHNOLOGY")], style: "Technology: explain the product or development simply and what changes for ordinary users." },
   sports: { label: "Sports", feeds: [{ source: "BBC Sport", url: "https://feeds.bbci.co.uk/sport/rss.xml" }, GN("SPORTS")], style: "Sports: energetic but factual — the result, the key moment, the stakes for the next game or the standings." },
+  official: { label: "Official & Gov", feeds: [{ source: "UN News", url: "https://news.un.org/feed/subscribe/en/news/all/rss.xml" }, { source: "GOV.UK", url: "https://www.gov.uk/search/news-and-communications.atom" }], style: "Official statement or government news: say exactly which institution or official said it and when; separate what was announced from any reaction." },
+  leaders: { label: "Leaders", feeds: [FEEDS[0], GN("WORLD")], style: "A statement or action by a head of state or prominent figure: quote or paraphrase only what the source says they said, with attribution and date." },
+  africa: { label: "Africa / Ethiopia", feeds: [{ source: "BBC Africa", url: "https://feeds.bbci.co.uk/news/world/africa/rss.xml" }, { source: "UN News · Africa", url: "https://news.un.org/feed/subscribe/en/news/region/africa/feed/rss.xml" }], style: "Africa / Ethiopia: name the country and region clearly, explain who is involved and why it matters to people there and abroad." },
   analysis: { label: "Analysis", feeds: [FEEDS[0], FEEDS[2], FEEDS[3], GN("WORLD")], style: "Analysis: after the facts, explain the background, the different perspectives (attributed) and what to watch next — clearly labelled as analysis, never as opinion." },
 };
 const catOf = (c: any) => CATEGORIES[String(c || "")] ? String(c) : "breaking";
@@ -180,6 +184,36 @@ Structure rules:
 7. "hashtags": exactly 3–5 relevant, high-reach news hashtags (always include #MizanMediaGlobal; no banned or misleading tags).
 8. "ticker": 4 short facts taken from THIS story (max 9 words each) for the scrolling ticker — never invent other news.
 Return JSON: {"title":"","hook":"","body":["",""],"cta":"","banner":"","caption":"","hashtags":["#"],"ticker":["",""]}`;
+
+/** strict grounding block: the ONLY facts the writer may use, with source names and the exact publication time */
+const groundBlock = (g: Grounded) => {
+  const when = new Date(g.at).toUTCString().replace(/:\d\d GMT$/, " UTC");
+  const parts = [`PRIMARY SOURCE — ${g.source} (${g.tier === "official" ? "official statement/release" : g.tier}), published ${when}\nHeadline: ${g.title}\nSummary: ${g.summary || "(none)"}\n${g.text ? `Article text:\n${g.text}` : "Article text: (not available — summary only)"}`];
+  g.others.forEach((o, i) => parts.push(`CORROBORATING SOURCE ${i + 1} — ${o.source}\nHeadline: ${o.title}\nSummary: ${o.summary || "(none)"}${o.text ? `\nArticle text (excerpt):\n${o.text}` : ""}`));
+  return `\n=== SOURCE MATERIAL (the ONLY facts you may use) ===\n${parts.join("\n\n")}\n=== END OF SOURCE MATERIAL ===
+GROUNDING RULES (override everything else):
+- Report ONLY facts explicitly stated in the source material above. Do not add background, history, numbers, names, places or causes from your own knowledge.
+- Attribute every claim to the named source ("According to ${g.source}…", "${g.others[0]?.source || g.source} reports…"; for official releases: "In an official statement, …").
+- Never invent or reconstruct quotes. Use quotation marks only for words that appear verbatim in the material.
+- Every number, date and amount you write must appear in the material.
+- If something is unclear or not in the material, say it is not yet known — never guess.${g.summaryOnly ? `
+- Only a headline and short summary are available: keep the script short and factual, and say that further details are still emerging.` : ""}
+- "Why it matters" and "what's next" may only restate what the sources themselves say.`;
+};
+/** post-check: numbers and quotations in the script must exist in the source material */
+function ungrounded(p: any, g: Grounded) {
+  const material = [g.title, g.summary, g.text, ...g.others.flatMap((o) => [o.title, o.summary, o.text])].join(" ").toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
+  const digits = material.replace(/[,\s]/g, "");
+  const out = [p.hook, ...p.body, p.banner, p.title, p.caption, ...(p.ticker || [])].join(" \n ");
+  const badNums = Array.from(new Set((out.match(/\d[\d,.]*\d|\d/g) || []).map((n) => n.replace(/,/g, "")).filter((n) => n.length > 1 && !digits.includes(n.replace(/\.$/, "")))));
+  const badQuotes = (out.match(/["\u201c]([^"\u201d]{12,})["\u201d]/g) || []).map((x) => x.slice(1, -1)).filter((x) => !material.includes(x.toLowerCase().replace(/[\u2018\u2019]/g, "'")));
+  return { badNums, badQuotes };
+}
+function stripUngrounded(p: any, g: Grounded) {
+  const { badNums, badQuotes } = ungrounded(p, g); if (!badNums.length && !badQuotes.length) return p;
+  const bad = (t: string) => badNums.some((n) => t.replace(/,/g, "").includes(n)) || badQuotes.some((qq) => t.includes(qq));
+  return { ...p, body: p.body.filter((t: string) => !bad(t)), ticker: (p.ticker || []).filter((t: string) => !bad(t)) };
+}
 
 const NON_LATIN = /[\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F]/; // Ethiopic — the English page must never show it
 const clean = (s: any) => String(s ?? "").replace(/[\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F]+/g, "").replace(/\s{2,}/g, " ").trim();
@@ -340,16 +374,22 @@ Return JSON: {"title":"","hook":"","body":["",""],"cta":"","banner":"","caption"
 
   app.post("/api/global/pack", async (req, res) => {
     try {
-      const { topic = "", source = null, anchor = "", seconds = 45, category = "breaking", evidence = [] } = req.body || {};
+      const { topic = "", source = null, anchor = "", seconds = 45, category = "breaking", evidence = [], storyId = null } = req.body || {};
       const cat = catOf(category), ev: Ev[] = Array.isArray(evidence) ? evidence.slice(0, 12) : [];
-      const t = String(topic || source?.title || "").slice(0, 400).trim();
+      // a story from the live newsroom: the real article text (+ corroborating reports) is fetched and the writer is held to it
+      const g = storyId || source?.storyId ? await groundedStory(Number(storyId || source?.storyId)).catch(() => null) : null;
+      const t = String(g?.title || topic || source?.title || "").slice(0, 400).trim();
       if (!t) return res.status(400).json({ message: "Pick a headline or type a topic first." });
       const sec = Math.max(30, Math.min(360, Number(seconds) || 45));
-      let p = tidy(await ctx.llmJSON(SYSTEM, brief(t, source, String(anchor), sec, cat, ev)));
-      // English-only + hook/CTA rules: one strict retry if the draft breaks them
-      const bad = !p.hook || !p.body.length || /^(hello|hi|hey|welcome|good (morning|evening))/i.test(p.hook) || p.hook.split(/\s+/).length > 14 || CLICKBAIT.test([p.hook, p.banner, p.title].join(" "));
-      if (bad) p = tidy(await ctx.llmJSON(SYSTEM, brief(t, source, String(anchor), sec, cat, ev) + `\nYour previous draft broke the rules. The hook MUST be 6–12 words, no greeting, no clickbait words. English only.`));
-      res.json({ ...p, englishOnly: !NON_LATIN.test(JSON.stringify(p)) });
+      const src = g ? { title: g.title, summary: g.summary, source: g.source, at: g.at } : source;
+      const prompt = brief(t, src, String(anchor), sec, cat, ev) + (g ? groundBlock(g) : "");
+      let p = tidy(await ctx.llmJSON(SYSTEM, prompt));
+      // English-only + hook/CTA rules (+ grounding): one strict retry if the draft breaks them
+      const gaps = g ? ungrounded(p, g) : { badNums: [], badQuotes: [] };
+      const bad = !p.hook || !p.body.length || /^(hello|hi|hey|welcome|good (morning|evening))/i.test(p.hook) || p.hook.split(/\s+/).length > 14 || CLICKBAIT.test([p.hook, p.banner, p.title].join(" ")) || gaps.badNums.length > 0 || gaps.badQuotes.length > 0;
+      if (bad) p = tidy(await ctx.llmJSON(SYSTEM, prompt + `\nYour previous draft broke the rules. The hook MUST be 6–12 words, no greeting, no clickbait words. English only.${gaps.badNums.length ? ` These numbers are NOT in the source material — remove them: ${gaps.badNums.join(", ")}.` : ""}${gaps.badQuotes.length ? ` These quotes are NOT verbatim in the source material — remove them: ${gaps.badQuotes.map((x) => `"${x}"`).join("; ")}.` : ""}`));
+      if (g) p = stripUngrounded(p, g); // last safety net: drop any sentence that still carries an unsupported number or quote
+      res.json({ ...p, englishOnly: !NON_LATIN.test(JSON.stringify(p)), grounded: !!g, summaryOnly: !!g?.summaryOnly, sources: g ? [{ name: g.source, url: g.link, at: g.at }, ...g.others.map((o) => ({ name: o.source, url: o.link }))] : [] });
     } catch (e) { ctx.fail(res, e); }
   });
 }

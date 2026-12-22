@@ -14,6 +14,7 @@ import { registerGlobal } from "./global";
 import { registerDesk } from "./desk";
 import { addBumpers } from "./bumpers";
 import { registerReward } from "./reward";
+import { registerNewsroom } from "./newsroom";
 import { registerFeatures, LANGS, scriptJSON, sysFor, speak } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
 
@@ -164,6 +165,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerFeatures(app, { MEDIA, runAI, llmJSON, SYS, audioDuration, fail });
   registerMizan(app, { MEDIA, runAI, llmJSON, SYS, fail });
   registerAvatar(app, { MEDIA, fail, PUB });
+  registerNewsroom(app); // English page live newsroom: tiered feeds → PostgreSQL, SSE, 24 h live / 72 h history
   registerGlobal(app, { llmJSON, fail, PUB, MEDIA, audioDuration }); // English "Mizan Media Global" page (separate routes)
   registerDesk(app, { llmJSON, fail, MEDIA }); // "Mizan Desk / ሚዛን ዴስክ" editorial & verification desk (separate routes + desk.db)
   registerReward(app, { fail }); // "Mizan Reward / ሚዛን ሪዋርድ" giveaway: /reward + hidden admin (separate routes + reward.db)

@@ -10,6 +10,7 @@ import { postJSON, media } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { shareGlobalVideo, PLATFORMS } from "@/lib/globalShare";
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
+import { NewsroomPanel, type NewsStory } from "@/components/NewsroomPanel";
 import {
   GLOBAL_ANCHORS, GLOBAL_BRAND, GLOBAL_LENGTHS, GLOBAL_BACKDROPS, GLOBAL_CATEGORIES, lengthLabel, fmtSec, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
   type GlobalAnchor, type GlobalPack, type GlobalProject, type GlobalSeg, type GlobalEvidence,
@@ -298,6 +299,8 @@ export default function GlobalStudio() {
   const [busy, setBusy] = useState("");
   const cat = GLOBAL_CATEGORIES.some((c) => c.id === p.category) ? p.category : "breaking";
   const heads = useQuery<{ items: any[] }>({ queryKey: [`/api/global/headlines?cat=${cat}`], staleTime: 10 * 60 * 1000, refetchOnMount: "always", refetchOnWindowFocus: true, refetchInterval: 20 * 60 * 1000 });
+  const [liveItems, setLiveItems] = useState<NewsStory[]>([]);
+  const writeStory = (s: NewsStory) => generate({ title: s.title, summary: s.summary, source: s.source_name, at: s.published_at, link: s.source_url, storyId: s.id });
 
   const voiceKey = p.pack ? `${a.id}|${spokenText(p.pack, a)}` : "";
   const voiceFresh = !!p.audioUrl && p.voiceKey === voiceKey;
@@ -456,9 +459,10 @@ export default function GlobalStudio() {
   const storyTicker = useMemo(() => {
     // the ticker follows the story being read (its own facts), then real headlines from the feed — never invented news
     const facts = (p.pack?.body || []).map((b) => b.trim()).filter(Boolean).map((b) => (b.split(/\s+/).length > 14 ? b.split(/\s+/).slice(0, 14).join(" ") + "…" : b));
-    const real = (heads.data?.items || []).filter((h: any) => h.title && h.title !== p.source?.title).slice(0, 4).map((h: any) => `${h.source}: ${h.title}`);
+    const feed = liveItems.length ? liveItems.map((s) => ({ title: s.title, source: s.source_name })) : (heads.data?.items || []);
+    const real = feed.filter((h: any) => h.title && h.title !== p.source?.title).slice(0, 4).map((h: any) => `${h.source}: ${h.title}`);
     return [p.pack?.banner || "", ...facts, ...real].filter(Boolean);
-  }, [p.pack, heads.data, p.source]);
+  }, [p.pack, heads.data, liveItems, p.source]);
   const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: [] as string[] });
   live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: storyTicker };
   const tickerItems = useMemo(() => (heads.data?.items || []).slice(0, 8).map((h: any) => h.title), [heads.data]);
@@ -713,23 +717,9 @@ export default function GlobalStudio() {
 
           {/* 2. Story */}
           <section className="rounded-xl border border-border bg-card p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="font-semibold">2 · Story — latest headlines</h2>
-              <Button variant="ghost" size="sm" onClick={() => heads.refetch()} disabled={heads.isFetching} data-testid="button-global-refresh"><RefreshCw className={`h-4 w-4 ${heads.isFetching ? "animate-spin" : ""}`} /></Button>
-            </div>
-            <div className="flex flex-wrap gap-1.5" data-testid="global-categories">
-              {GLOBAL_CATEGORIES.map((c) => <button key={c.id} type="button" onClick={() => up({ category: c.id })} className={chip(cat === c.id)} data-testid={`button-global-cat-${c.id}`}>{c.label}</button>)}
-            </div>
-            <div className="max-h-72 space-y-1 overflow-y-auto">
-              {(heads.data?.items || []).slice(0, 15).map((h: any) => (
-                <button key={h.id} type="button" onClick={() => generate(h)} disabled={!!busy} className="w-full rounded-lg border border-border px-3 py-2 text-left text-sm hover:bg-secondary" data-testid={`button-headline-${h.id}`}>
-                  <div className="font-medium">{h.title}</div>
-                  <div className="text-xs text-muted-foreground">{h.source} · {new Date(h.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</div>
-                </button>
-              ))}
-              {heads.isLoading && <p className="text-sm text-muted-foreground">Loading headlines…</p>}
-              {!heads.isLoading && !(heads.data?.items || []).length && <p className="text-sm text-muted-foreground">No fresh headlines in this category right now — tap refresh or type your own story.</p>}
-            </div>
+            <h2 className="font-semibold">2 · Story — live newsroom</h2>
+            <NewsroomPanel cat={cat} onCat={(c) => up({ category: c })} busy={!!busy} onWrite={writeStory} onItems={setLiveItems}
+              fallback={{ items: heads.data?.items || [], loading: heads.isLoading, refetch: () => heads.refetch(), onPick: (h) => generate(h) }} />
             <div className="flex flex-wrap gap-2">
               <Input value={p.topic} onChange={(e) => up({ topic: e.target.value, source: null })} placeholder="Or type your own story in English…" className="min-w-[200px] flex-1" data-testid="input-global-topic" />
               <select value={p.seconds} onChange={(e) => up({ seconds: Number(e.target.value) })} className="rounded-md border border-border bg-background px-2 text-sm" data-testid="select-global-length">
@@ -781,6 +771,8 @@ export default function GlobalStudio() {
           {p.pack && (
             <section className="rounded-xl border border-border bg-card p-4 space-y-3">
               <h2 className="font-semibold">3 · Script & post</h2>
+              {p.pack.summaryOnly && <p className="rounded-md border border-amber-500/50 bg-amber-500/15 p-2 text-xs font-medium text-amber-900 dark:text-amber-200" data-testid="notice-summary-only">Summary-only source — verify details before publishing.</p>}
+              {p.pack.grounded && !!p.pack.sources?.length && <p className="text-xs text-muted-foreground" data-testid="notice-grounded">Written only from: {p.pack.sources.map((x, i) => <span key={i}>{i ? " · " : ""}<a href={x.url} target="_blank" rel="noopener noreferrer" className="text-sky-700 hover:underline dark:text-sky-300">{x.name} ↗</a></span>)}</p>}
               <label className="block text-xs font-medium">3-second hook</label>
               <Input value={p.pack.hook} onChange={(e) => editPack({ hook: e.target.value })} data-testid="input-global-hook" />
               <label className="block text-xs font-medium">Body (one sentence per line)</label>
