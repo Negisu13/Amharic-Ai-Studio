@@ -70,7 +70,6 @@ const SITE = (...d: string[]) => d.map((x) => `site:${x}`).join(" OR ");
 const SOURCES: Src[] = [
   // direct feeds (fast)
   { id: "bbc-am", url: "https://feeds.bbci.co.uk/amharic/rss.xml", every: 60 },
-  { id: "dw-am", url: "https://rss.dw.com/rdf/rss-amh-all", every: 90 },
   { id: "insider", url: "https://ethiopiainsider.com/feed/", every: 60 },
   { id: "reporter", url: "https://www.thereporterethiopia.com/feed/", every: 90 },
   { id: "wazema", url: "https://wazemaradio.com/feed/", every: 90 },
@@ -82,7 +81,7 @@ const SOURCES: Src[] = [
   { id: "gn-gov-2", url: GN(SITE("moe.gov.et", "moh.gov.et", "mint.gov.et", "gcs.gov.et", "ena.et")), every: 300, gn: true },
   { id: "gn-uni", url: GN(SITE("aau.edu.et", "bdu.edu.et", "ju.edu.et", "hu.edu.et", "mu.edu.et", "uog.edu.et")), every: 600, gn: true },
   { id: "gn-inst", url: GN(SITE("ethiopianairlines.com", "ethiotelecom.et", "ess.gov.et", "eep.com.et", "combanketh.et")), every: 600, gn: true },
-  { id: "gn-media-1", url: GN(SITE("amharic.voanews.com", "ebc.et", "fanabc.com")), every: 240, gn: true },
+  { id: "gn-media-1", url: GN(SITE("amharic.voanews.com", "dw.com/am", "ebc.et", "fanabc.com")), every: 240, gn: true },
   { id: "gn-media-2", url: GN(SITE("addisstandard.com", "thereporterethiopia.com", "capitalethiopia.com", "wazemaradio.com")), every: 300, gn: true },
   { id: "gn-religion", url: GN(`Ethiopia (Orthodox Church OR Mejlis OR "Islamic Affairs" OR Evangelical OR Catholic OR "Inter-Religious Council")`), every: 600, gn: true },
 ];
@@ -130,21 +129,39 @@ const TOPIC: Record<string, RegExp> = {
   culture: /ባህል|ኪነ ጥበብ|ኪነጥበብ|ሙዚቃ|ፊልም|ቴአትር|ቲያትር|ቅርስ|በዓል|ገና|ጥምቀት|መስቀል|ኢሬቻ|አሸንዳ|ቱሪዝም|ስነ ጽሑፍ|ሥነ ጽሑፍ|መጽሐፍ|አርቲስት|ድምፃዊ|ድምጻዊ|\bcultur|music|\bfilm|heritage|festival|Timket|Timkat|Meskel|Irreecha|tourism|\bart\b|artist|literature|\bbook\b/i,
 };
 const GROUP_HINT: Record<string, RegExp> = {
-  ministries: /ሚኒስቴር|ሚኒስትር|ጽሕፈት ቤት|ጽህፈት ቤት|ብሔራዊ ባንክ|ኮሙኒኬሽን አገልግሎት|ፓርላማ|ምክር ቤት|ministry|minister|prime minister|national bank of ethiopia|parliament|government communication/i,
+  ministries: /\bPM\b|ሚኒስቴር|ሚኒስትር|ጽሕፈት ቤት|ጽህፈት ቤት|ብሔራዊ ባንክ|ኮሙኒኬሽን አገልግሎት|ፓርላማ|ምክር ቤት|ministry|minister|prime minister|national bank of ethiopia|parliament|government communication/i,
   universities: /ዩኒቨርሲቲ|ዩኒቨርስቲ|ከፍተኛ ትምህርት|university|universities|higher education/i,
   religious: /ቤተ ክርስቲያን|ቤተክርስቲያን|ኦርቶዶክስ|ፓትርያርክ|ሲኖዶስ|መጅሊስ|እስልምና ጉዳዮች|ሙስሊም|መስጊድ|ወንጌላውያን|ካቶሊክ|የሃይማኖት|ሃይማኖቶች ጉባኤ|ጳጳስ|orthodox|church|patriarch|synod|mejlis|islamic affairs|muslim|mosque|evangelical|catholic|religious|inter-religious|archbishop|bishop/i,
   institutions: /አየር መንገድ|ኢትዮ ቴሌኮም|ኢትዮቴሌኮም|ስታቲስቲክስ|ኤሌክትሪክ ኃይል|ንግድ ባንክ|ethiopian airlines|ethio telecom|statistics service|ethiopian electric|commercial bank of ethiopia/i,
 };
 const G2TAB: Record<Group, string> = { gov: "ministries", uni: "universities", religious: "religious", institution: "institutions", media: "media" };
 export const AM_CATS = ["all", "ministries", "universities", "religious", "institutions", "media", "economy", "security", "society", "tech", "sports", "culture"] as const;
-function classify(group: Group, title: string, summary: string): string[] {
-  const set = new Set<string>([G2TAB[group]]), head = `${title} ${summary.slice(0, 260)}`;
+function classify(group: Group, title: string, summary: string, key = ""): string[] {
+  const set = new Set<string>([key === "ena.et" ? "media" : G2TAB[group]]), head = `${title} ${summary.slice(0, 260)}`;
   for (const [k, rx] of Object.entries(GROUP_HINT)) if (rx.test(title)) set.add(k);
   for (const [k, rx] of Object.entries(TOPIC)) if (rx.test(k === "sports" || k === "culture" ? title : head)) set.add(k);
   if (set.has("sports")) set.delete("security");
   return AM_CATS.filter((c) => set.has(c));
 }
-const JUNK = /^(vacanc|job |tender|ጨረታ|የስራ ማስታወቂያ|ክፍት የሥራ|ክፍት የስራ)|\b(vacancy|vacancies|tender notice|call for (applications|proposals))\b|^(home|homepage|news|ዜና)$/i;
+const JUNK = /^(vacanc|job |tender|ጨረታ|የስራ ማስታወቂያ|ክፍት የሥራ|ክፍት የስራ)|\b(vacancy|vacancies|tender notice|call for (applications|proposals)|invitation to bid|invitation for bids?|bid security)\b|^(home|homepage|news|ዜና|introduction)$|^browsing\b|\bdspace\b|reviewer account|help ?& ?support|reporting system|^\s*[-–|]|english news\s*[–-]|broadcasting corporation$|^(the )?(effects?|assessment|determinants|impacts?|factors|evaluation|analysis) (of|on)\b|\bin the case of\b|\b(thesis|dissertation)\b/i;
+// world news carried by Ethiopian outlets (kept only when Ethiopia is in the headline)
+const FOREIGN_RX = /ukrain|russia|gaza|israel|\biran\b|\bg20\b|\bg7\b|un chief|guterres|trump|putin|\bchina\b|europe|global (weekly )?roundup|ዩክሬን|ሩሲያ|ጋዛ|እስራኤል|ኢራን|ትራምፕ|ፑቲን|ቻይና|አውሮፓ/i;
+const ETHIOPIC = /[\u1200-\u137F]/;
+const EN_STOP = /\b(the|of|and|for|with|from|says?|after|over|is|are|was|has|its|on|by|amid|into|new)\b/gi;
+/** Amharic or English only (ENA and others also publish Afaan Oromo, Somali, Afar, Tigrinya in Latin script). */
+function languageOk(title: string) {
+  if (ETHIOPIC.test(title)) return title.split(/\s+/).length >= 3;
+  const words = title.split(/\s+/).filter(Boolean); if (words.length < 5) return false;
+  const doubled = words.filter((w) => /(aa|ee|ii|oo|uu)|[a-z]'[a-z]/i.test(w)).length / words.length;
+  const stops = (title.match(EN_STOP) || []).length;
+  return !(doubled >= 0.25 && stops < 2);
+}
+function accept(title: string, summary: string, pub: Pub) {
+  if (!title || title.length < 8 || JUNK.test(title) || JUNK.test(summary.slice(0, 200)) || !languageOk(title)) return false;
+  const et = ET_RX.test(`${title} ${pub.domestic ? "" : summary}`);
+  if (!pub.domestic) return et;                    // BBC/VOA/DW Amharic: must be about Ethiopia
+  return et || !FOREIGN_RX.test(title);            // Ethiopian outlets: drop clearly foreign stories
+}
 
 // ======================================================================= store
 export type AmItem = {
@@ -186,13 +203,16 @@ async function loadStored() {
     await pool.query(SCHEMA);
     await pool.query("DELETE FROM am_news WHERE published_at < now() - interval '72 hours'");
     const r = await pool.query("SELECT * FROM am_news ORDER BY published_at DESC LIMIT $1", [MAX]);
+    let dropped = 0;
     for (const x of r.rows) {
       if (byUrl.has(x.url)) continue;
+      const pub = PUBS[x.source_key];
+      if (!pub || !accept(x.title, x.summary, pub)) { dropped++; void pool.query("DELETE FROM am_news WHERE id=$1", [x.id]).catch(() => {}); continue; }
       const it: AmItem = { id: x.id, title: x.title, summary: x.summary, url: x.url, source: x.source, sourceKey: x.source_key, group: x.grp, badge: x.badge,
-        categories: classify(x.grp, x.title, x.summary), publishedAt: new Date(x.published_at).toISOString(), ingestedAt: new Date(x.ingested_at).toISOString(), tokens: tokensOf(x.title), others: x.others || [] };
+        categories: classify(x.grp, x.title, x.summary, x.source_key), publishedAt: new Date(x.published_at).toISOString(), ingestedAt: new Date(x.ingested_at).toISOString(), tokens: tokensOf(x.title), others: x.others || [] };
       items.push(it); byUrl.set(it.url, it);
     }
-    console.log(`[am-news] loaded ${items.length} stored stories`);
+    console.log(`[am-news] loaded ${items.length} stored stories, dropped ${dropped}`);
   } catch (e: any) { console.error("[am-news] load:", e.message); }
 }
 const save = (x: AmItem) => pool?.query(`INSERT INTO am_news (id,url,title,summary,source,source_key,grp,badge,categories,published_at,ingested_at,others) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
@@ -211,7 +231,7 @@ function ingest(src: Src, list: Parsed[]): number {
   let added = 0; const now = Date.now();
   for (const p of list) {
     let title = p.title.replace(/\s+/g, " ").trim();
-    if (!title || title.length < 8 || JUNK.test(title)) continue;
+    if (!title) continue;
     let url = canonical(p.link); if (!url) continue;
     // which publisher? Google News carries the real outlet in <source url>; direct feeds use the article host
     const host = src.gn ? hostOf(p.outletUrl || "") : hostOf(url);
@@ -220,8 +240,7 @@ function ingest(src: Src, list: Parsed[]): number {
     if (src.gn) title = title.replace(/\s[-–|]\s[^-–|]{2,60}$/, "").trim(); // drop " - Outlet" suffix
     let summary = src.gn ? "" : p.summary.replace(/\s+/g, " ").trim();
     if (summary && summary.toLowerCase().startsWith(title.toLowerCase().slice(0, 40))) summary = summary.slice(title.length).trim();
-    // strictly Ethiopia: domestic publishers pass; international Amharic services must mention Ethiopia
-    if (!pub.domestic && !ET_RX.test(`${title} ${summary}`)) continue;
+    if (!accept(title, summary, pub)) continue; // Ethiopia-only, Amharic/English, real news
     const pubT = +new Date(p.published); const at = isNaN(pubT) ? now : Math.min(pubT, now);
     if (now - at > KEEP_H * 3600e3) continue;
     if (byUrl.has(url)) continue;
@@ -234,7 +253,7 @@ function ingest(src: Src, list: Parsed[]): number {
     }
     if (items.some((x) => x.sourceKey === pub.key && sim(x.tokens, tokens) >= 0.8)) continue; // same outlet, re-titled
     const it: AmItem = { id: crypto.createHash("sha1").update(url).digest("hex").slice(0, 16), title, summary: summary.slice(0, 600), url, source: pub.name, sourceKey: pub.key,
-      group: pub.group, badge: pub.badge, categories: classify(pub.group, title, summary), publishedAt: new Date(at).toISOString(), ingestedAt: new Date(now).toISOString(), tokens, others: [] };
+      group: pub.group, badge: pub.badge, categories: classify(pub.group, title, summary, pub.key), publishedAt: new Date(at).toISOString(), ingestedAt: new Date(now).toISOString(), tokens, others: [] };
     insertSorted(it); void save(it); added++;
     broadcast("story", view(it)); // pushed to every open phone immediately
   }
