@@ -15,6 +15,9 @@ function missingNumbers(source: string, out: string): string[] {
   return Array.from(new Set((source.match(/\d[\d,.]*\d/g) || []).map(norm).filter((n) => n.length >= 2 && !/^(19|20)\d\d$/.test(n) && !have.includes(n))));
 }
 const FOREIGN = /[^\u0000-\u024F\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F\u2000-\u20CF\u2100-\u214F\u2190-\u21FF\s]/;
+// a Latin-script word inside an Amharic script line (e.g. "upstream", "económica"); all-caps acronyms (GERD, ENA, USD) are fine
+const LATIN_WORD = /[A-Za-z\u00C0-\u024F]*[a-z\u00DF-\u024F][A-Za-z\u00C0-\u024F]{2,}/;
+const needsRepair = (l: string) => FOREIGN.test(l) || LATIN_WORD.test(l);
 const PCT_SRC = /^\s*(%|percent\b|per cent\b|በመቶ|ፐርሰንት)/i, PCT_OUT = /^\s*(%|በመቶ|ፐርሰንት|percent\b)/i;
 /** a figure that changed its unit between the article and the script (e.g. 2.9 billion cubic metres → 2.9 በመቶ) */
 function unitMismatches(source: string, out: string): string[] {
@@ -133,7 +136,7 @@ ${lengthRule}
 NAMES: write every person's name and title exactly as in the material — never add, guess or offer alternative names.
 UNITS: every figure keeps the unit it has in the material — billion cubic metres (BCM) = ቢሊዮን ኪዩቢክ ሜትር, percent (%) = በመቶ, dollars (USD/$) = ዶላር, birr = ብር, hectares = ሄክታር, metres = ሜትር, kilometres = ኪሎ ሜትር. Never turn an amount into a percentage or a percentage into an amount, never drop a unit, never swap one unit for another.
 PLACES: write river, basin, dam, lake, region, city and country names in their standard Amharic form, exactly the place the material names — e.g. Nile = ናይል (Nile Basin = የናይል ተፋሰስ), Abay = ዓባይ, GERD = ታላቁ የኢትዮጵያ ህዳሴ ግድብ, Roseires = ሮሴሪስ, Gezira = ጌዚራ, Lake Nasser = ናስር ሐይቅ, Aswan = አስዋን. Never blend two names into one (not "ናባይ").
-SCRIPT: write ONLY in Ge'ez (Amharic) letters, digits and normal punctuation; translate every word (e.g. irrigation = መስኖ) — no letters from any other writing system.
+SCRIPT: write ONLY in Ge'ez (Amharic) letters, digits and normal punctuation; translate every word (e.g. irrigation = መስኖ, upstream = የላይኛው ተፋሰስ, economic = ኢኮኖሚያዊ) — no letters from any other writing system and no untranslated English or other Latin-script words (only official acronyms such as GERD may stay).
 TRANSLATION (English sources): translate into natural, clear Amharic news language. Keep every number, amount, name, title, place and date EXACTLY as in the source (e.g. 7.735 billion birr = 7.735 ቢሊዮን ብር; 14 individuals = 14 ግለሰቦች). Do not round or change any figure.
 FORBIDDEN: padding or filler such as "ተጨማሪ መረጃዎች እየወጡ ሲሆን ዝርዝሮች ገና በመጣራት ላይ ናቸው", "ጉዳዩን እየተከታተልን ነው", "details are developing"; repeating the same fact; anything not in the material (no outside background, no guessed causes, no invented quotes or numbers).
 NUMBERS: write every number, amount, percentage and year as digits (e.g. 6,000 ብር, 14, 7.735) so they can be checked against the source.
@@ -163,16 +166,16 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       if (closing && !body.includes(closing)) body.push(closing);
       // a line with letters from another writing system: re-written from the source (not just stripped, which leaves broken sentences)
       let title = String(data?.title || g.title), hookLine = hook, repaired = 0;
-      const broken = [title, hookLine, ...body].map((l, i) => ({ i, l })).filter((x) => FOREIGN.test(x.l));
+      const broken = [title, hookLine, ...body].map((l, i) => ({ i, l })).filter((x) => needsRepair(x.l));
       if (broken.length) {
         try {
-          const mark = (l: string) => l.replace(new RegExp(FOREIGN.source + "+", "g"), (m) => `⟦${m}⟧`);
-          const ask = `${material.slice(0, 14000)}\n\n=== END OF SOURCE ===\nThese Amharic news-script lines contain words in a wrong writing system (marked with ⟦ ⟧). Rewrite EACH line in correct, complete Amharic (Ge'ez letters only). Take the missing word's meaning from the SOURCE above — do not guess (e.g. if the source says "irrigation", write መስኖ). Keep every other word, number, unit and name exactly as in the line, and add nothing that is not in the source.\n${broken.map((x, k) => `${k + 1}. ${mark(x.l)}`).join("\n")}\nReturn JSON: {"lines":["line 1","line 2"]} — same count and order.`;
+          const mark = (l: string) => l.replace(new RegExp(FOREIGN.source + "+", "g"), (m) => `⟦${m}⟧`).replace(new RegExp(LATIN_WORD.source, "g"), (m) => `⟦${m}⟧`);
+          const ask = `${material.slice(0, 14000)}\n\n=== END OF SOURCE ===\nThese Amharic news-script lines contain words in a wrong writing system or untranslated foreign words (marked with ⟦ ⟧). Rewrite EACH line in correct, complete Amharic (Ge'ez letters only). Take the missing word's meaning from the SOURCE above — do not guess (e.g. if the source says "irrigation", write መስኖ; "upstream" = የላይኛው ተፋሰስ; "economic" = ኢኮኖሚያዊ). Keep every other word, number, unit and name exactly as in the line, and add nothing that is not in the source.\n${broken.map((x, k) => `${k + 1}. ${mark(x.l)}`).join("\n")}\nReturn JSON: {"lines":["line 1","line 2"]} — same count and order.`;
           const r = await ctx.llmJSON(sysFor(ctx.SYS, "am"), ask);
           const out: string[] = Array.isArray(r?.lines) ? r.lines.map((x: any) => String(x || "").trim()) : [];
           broken.forEach((x, k) => {
             const fixed = out[k];
-            if (!fixed || FOREIGN.test(fixed) || inventedNumbers(fixed, grounding).length) return; // unusable → the stripped line is used
+            if (!fixed || needsRepair(fixed) || inventedNumbers(fixed, grounding).length) return; // unusable → the stripped line is used
             repaired++;
             if (x.i === 0) title = fixed; else if (x.i === 1) hookLine = fixed; else body[x.i - 2] = fixed;
           });
