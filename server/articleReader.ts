@@ -20,7 +20,7 @@ export const decodeEntities = (s: string) => s
   .replace(/&#x([0-9a-f]+);/gi, (_m, h) => { try { return String.fromCodePoint(parseInt(h, 16)); } catch { return " "; } })
   .replace(/&([a-z]+);/gi, (m, n) => ENT[n.toLowerCase()] ?? m);
 const strip = (h: string) => decodeEntities(decodeEntities(h.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, " "))).replace(/[\u200b\u00a0]/g, " ").replace(/\s+/g, " ").trim();
-const BOILER = /^(advertisement|ማስታወቂያ|share( this)?|ያጋሩ|related( posts| articles)?|ተዛማጅ|read more|ተጨማሪ ያንብቡ|subscribe|follow us|ይከተሉን|tags?:|categories?:)\b|cookie|newsletter|all rights reserved|©|click here|download (the|our) app|telegram ቻናላችንን|ፌስቡክ ገጻችንን|ዩቲዩብ ቻናላችንን|join our|sign up|log ?in to/i;
+const BOILER = /^(#[^\s#]+\s*)+$|^(advertisement|ማስታወቂያ|share( this)?|ያጋሩ|related( posts| articles)?|ተዛማጅ|read more|ተጨማሪ ያንብቡ|subscribe|follow us|ይከተሉን|tags?:|categories?:)\b|cookie|newsletter|all rights reserved|©|click here|download (the|our) app|telegram ቻናላችንን|ፌስቡክ ገጻችንን|ዩቲዩብ ቻናላችንን|join our|sign up|log ?in to/i;
 
 // ---------------------------------------------------------------- fetching
 async function fetchHtml(url: string): Promise<{ html: string; url: string }> {
@@ -153,7 +153,14 @@ export async function readArticle(url: string, rssText = ""): Promise<ReadResult
   try {
     final = await resolveGoogleNews(url);
     if (/news\.google\.com/.test(final)) throw new Error("Google News link could not be resolved");
-    const { html, url: u } = await fetchHtml(final); final = u;
+    let page: { html: string; url: string };
+    try { page = await fetchHtml(final); }
+    catch (e: any) { // slow/failed host: one retry, on the www. (or bare) twin — redirects on some Ethiopian sites take most of the timeout
+      if (/HTTP 4\d\d/.test(String(e?.message))) throw e;
+      const alt = final.replace(/^(https?:\/\/)(www\.)?/i, (_m, p1, w) => (w ? p1 : `${p1}www.`));
+      page = await fetchHtml(alt);
+    }
+    const { html, url: u } = page; final = u;
     const cands: [string, string][] = [["json-ld articleBody", jsonLdBody(html)], ["article container", bestContainer(html)], ["paragraph density", densest(html)]];
     if (rssText) cands.push(["rss full content", rssText]);
     // prefer structured sources unless another strategy found clearly more text
