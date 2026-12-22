@@ -224,6 +224,7 @@ async function ingestNow(src: Src, parsed: Parsed[]): Promise<number> {
       else if (src.domain.length > 1 && o) sourceName = o.name; // e.g. ENA vs MoFA inside the Ethiopian-government query
       title = title.replace(/\s[-–]\s[^-–]{2,60}$/, "");
     }
+    if (title.length < 12 || JUNK.test(title) || title.split(" ").length < 4 || (src.domain && src.tier === "official" && !englishHeadline(title))) continue; // re-check once the " - Outlet" suffix is gone
     const url = canonical(it.link); if (!/^https:\/\//.test(url)) continue;
     const urlHash = crypto.createHash("sha1").update(url).digest("hex");
     let summary = it.summary.replace(/\s[-–]\s[^-–]{2,60}$/, "").replace(new RegExp(`^${title.slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`), "").trim().slice(0, 900);
