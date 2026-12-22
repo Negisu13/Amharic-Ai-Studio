@@ -1,7 +1,7 @@
 import { API_BASE, setToken, authHeaders } from "./queryClient";
 
 /** what the Amharic "ጻፍ" reader pulled from the source(s) */
-export type AmRead = { full: boolean; pulledWords: number; primaryWords: number; scriptWords: number; unverifiedRemoved: number; figuresMissing?: string[]; notice: string; sources: { name: string; badge?: string; url: string; words: number; method: string; status: string; error?: string; role: string }[] };
+export type AmRead = { full: boolean; pulledWords: number; primaryWords: number; scriptWords: number; unverifiedRemoved: number; figuresMissing?: string[]; unitWarnings?: string[]; repairedLines?: number; notice: string; sources: { name: string; badge?: string; url: string; words: number; method: string; status: string; error?: string; role: string }[] };
 export type Script = { title: string; hook: string; body: string[]; cta: string; altHooks?: string[]; speakers?: ("A" | "B")[]; ctaCustom?: boolean };
 export type Segment = { text: string; start: number; end: number; kind: "hook" | "body" | "cta"; speaker?: "A" | "B" };
 export type CheckItem = { rule: string; ok: boolean; note: string };
