@@ -224,8 +224,24 @@ export async function findOnPublisher(domain: string, title: string): Promise<{ 
         const cdata = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
         return { title: strip(cdata(g("title"))), url: strip(cdata(g("link"))), text: blockText(cdata(g("content:encoded"))).join("\n\n") };
       });
-      return pick(list, "publisher search feed");
+      const hit = pick(list, "publisher search feed"); if (hit) return hit;
     }
   } catch { /* no search feed */ }
+  // HTML search page (ENA's Liferay search, or the generic WordPress ?s= page): take the best-matching article link
+  const am = /[\u1200-\u137F]/.test(title);
+  const pages = domain === "ena.et" ? [`https://www.ena.et/web/${am ? "amh" : "eng"}/search?q=${q}`] : [`https://${host}/?s=${q}`];
+  for (const sp of pages) {
+    try {
+      const { html } = await fetchHtml(sp);
+      const base = new URL(sp);
+      const links = Array.from(html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)).map((m) => {
+        let url = ""; try { const u = new URL(decodeEntities(m[1]), base); u.searchParams.delete("p_l_back_url"); url = u.toString(); } catch { /* bad href */ }
+        return { title: strip(m[2]), url, text: "" };
+      }).filter((x) => x.url && x.title.length > 15 && hostOf2(x.url).endsWith(domain.replace(/^www\./, "")) && !/[?&](s|q)=|\/(search|tag|category|author|page)\//i.test(x.url));
+      trace(`html search ${hostOf2(sp)}: ${links.length} links`);
+      const hit = pick(links, "publisher search page"); if (hit) return hit;
+    } catch (e: any) { trace(`html search ${hostOf2(sp)} error ${String(e?.message || e).slice(0, 80)}`); }
+  }
   return null;
 }
+const hostOf2 = (u: string) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; } };
