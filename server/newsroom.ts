@@ -35,7 +35,7 @@ export const SOURCES: Src[] = [
   { id: "fed", name: "Federal Reserve", tier: "official", url: "https://www.federalreserve.gov/feeds/press_all.xml", cats: ["official", "us", "economy"], every: SLOW },
   { id: "uk-gov", name: "GOV.UK", tier: "official", url: "https://www.gov.uk/search/news-and-communications.atom", cats: ["official", "world", "politics"], every: FAST },
   { id: "uk-pm", name: "UK Prime Minister's Office", tier: "official", url: "https://www.gov.uk/government/organisations/prime-ministers-office-10-downing-street.atom", cats: ["official", "leaders", "politics", "world"], every: MID },
-  { id: "kremlin", name: "Kremlin (official)", tier: "official", url: "http://en.kremlin.ru/events/president/news/rss", cats: ["official", "leaders", "world", "politics"], every: SLOW },
+  { id: "kremlin", name: "Kremlin (official)", tier: "official", url: GQ("site:en.kremlin.ru"), cats: ["official", "leaders", "world", "politics"], every: GOOGLE, domain: ["kremlin.ru"] },
   { id: "ec", name: "European Commission", tier: "official", url: GQ("site:ec.europa.eu"), cats: ["official", "world", "politics", "economy"], every: GOOGLE, domain: ["europa.eu"] },
   { id: "ecb", name: "European Central Bank", tier: "official", url: "https://www.ecb.europa.eu/rss/press.html", cats: ["official", "economy"], every: SLOW },
   { id: "nato", name: "NATO", tier: "official", url: GQ("site:nato.int"), cats: ["official", "world", "politics"], every: GOOGLE, domain: ["nato.int"] },
@@ -105,7 +105,7 @@ const unxml = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").repl
   .replace(/&nbsp;/gi, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
   .replace(/&#(\d+);/g, (_m, d) => String.fromCodePoint(Number(d))).replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCodePoint(parseInt(h, 16)))
   .replace(/&amp;/g, "&").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim();
-const tagText = (x: string, t: string) => unxml((x.match(new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)</${t}>`, "i")) || [])[1] || "");
+const tagText = (x: string, t: string) => unxml(unxml((x.match(new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)</${t}>`, "i")) || [])[1] || ""));
 const attr = (x: string, t: string, a: string, where?: RegExp) => {
   for (const m of Array.from(x.matchAll(new RegExp(`<${t}\\b([^>]*)/?>`, "gi")))) { if (where && !where.test(m[1])) continue; const v = m[1].match(new RegExp(`${a}\\s*=\\s*["']([^"']+)["']`, "i")); if (v) return v[1].replace(/&amp;/g, "&"); }
   return "";
@@ -145,6 +145,12 @@ export function similarity(a: string[], b: string[]) {
   const jac = n / (a.length + b.length - n), cover = n / Math.min(a.length, b.length);
   return n >= 3 && cover >= 0.66 ? Math.max(jac, 0.6 + (cover - 0.66) * 0.5) : jac;
 }
+const OUTLETS: Record<string, string> = { "reuters.com": "Reuters", "apnews.com": "AP News", "bloomberg.com": "Bloomberg", "washingtonpost.com": "The Washington Post", "bbc.com": "BBC", "bbc.co.uk": "BBC",
+  "aljazeera.com": "Al Jazeera", "france24.com": "France 24", "afp.com": "AFP", "dw.com": "DW", "imf.org": "IMF", "worldbank.org": "World Bank", "nato.int": "NATO", "au.int": "African Union", "europa.eu": "European Commission",
+  "defense.gov": "U.S. Department of Defense", "war.gov": "U.S. Department of War", "kremlin.ru": "Kremlin (official)", "ena.et": "Ethiopian News Agency (ENA)", "mfa.gov.et": "Ethiopia Ministry of Foreign Affairs", "pmo.gov.et": "Office of the Prime Minister of Ethiopia" };
+const WIRE_SET = new Set(["reuters.com", "apnews.com", "afp.com"]);
+const outletOf = (host: string) => { const k = Object.keys(OUTLETS).find((d) => host === d || host.endsWith("." + d)); return k ? { name: OUTLETS[k], key: k } : null; };
+const JUNK = /^(breaking news|latest news|home|homepage|news)\b.*\b(news|video|world)\b.*\bfrom\b|^(page not found|access denied|subscribe to|sign in)|\b(live updates|live blog)\s*$/i;
 const hostOf = (u: string) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; } };
 const okDomain = (host: string, list: string[]) => list.some((d) => host === d || host.endsWith("." + d));
 
@@ -195,35 +201,42 @@ function ingest(src: Src, parsed: Parsed[]): Promise<number> { const run = inges
 async function ingestNow(src: Src, parsed: Parsed[]): Promise<number> {
   let added = 0; const now = Date.now();
   for (const it of parsed) {
-    let title = it.title.replace(/\s+/g, " ").trim(); if (!title || title.length < 12) continue;
+    let title = it.title.replace(/\s+/g, " ").trim(); if (!title || title.length < 12 || JUNK.test(title) || title.split(" ").length < 4) continue;
     const published = Date.parse(it.published); if (!published || isNaN(published)) continue;          // no valid date → rejected
     const ageH = (now - published) / 3600e3; if (ageH > MAX_AGE_H || ageH < -0.25) continue;            // older than 72 h (or in the future) → rejected
-    let sourceName = src.name;
+    let sourceName = src.name, tier: Tier = src.tier;
     if (src.domain) { // Google News query: keep only items from the expected verified domain
       const host = hostOf(it.outletUrl || ""); if (!host || !okDomain(host, src.domain)) continue;
-      if (it.outlet) sourceName = src.tier === "official" ? src.name : it.outlet.slice(0, 60);
+      const o = outletOf(host);
+      if (src.tier !== "official") { sourceName = o?.name || (it.outlet || src.name).replace(/\.(com|org|net)$/i, "").slice(0, 60); tier = o && WIRE_SET.has(o.key) ? "wire" : "major"; }
+      else if (src.domain.length > 1 && o) sourceName = o.name; // e.g. ENA vs MoFA inside the Ethiopian-government query
       title = title.replace(/\s[-–]\s[^-–]{2,60}$/, "");
     }
     const url = canonical(it.link); if (!/^https:\/\//.test(url)) continue;
     const urlHash = crypto.createHash("sha1").update(url).digest("hex");
-    const summary = it.summary.replace(/\s[-–]\s[^-–]{2,60}$/, "").replace(new RegExp(`^${title.slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`), "").trim().slice(0, 900);
+    let summary = it.summary.replace(/\s[-–]\s[^-–]{2,60}$/, "").replace(new RegExp(`^${title.slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`), "").trim().slice(0, 900);
+    if (src.domain || similarity(titleTokens(summary), titleTokens(title)) > 0.7 || summary.length < 25) summary = summary.length > title.length + 40 ? summary : ""; // Google repeats the headline as "summary"
     const tokens = titleTokens(title);
     // same story already stored? same source + near-identical title = duplicate; another outlet = join its cluster
-    let cluster = 0, dup = false;
+    let cluster = 0, dup: Recent | null = null;
     for (const r of recent) {
       const s = similarity(tokens, r.tokens);
-      if (r.source === sourceName && s >= 0.8) { dup = true; break; }
+      if (r.source === sourceName && s >= 0.8) { dup = r; break; }
       if (s >= 0.55 && !cluster) cluster = r.cluster;
     }
-    if (dup) continue;
-    const { category, categories } = classify(src, title, summary);
+    if (dup) { // already stored from the same outlet; a Leaders/VIP feed still marks it as a leader story
+      if (src.cats.includes("leaders")) await q("UPDATE news_items SET categories = array_append(categories, 'leaders') WHERE id=$1 AND NOT ('leaders' = ANY(categories))", [dup.id]).catch(() => {});
+      continue;
+    }
+    const { category, categories } = classify({ ...src, tier }, title, summary);
     try {
       const row = (await q(`INSERT INTO news_items (url_hash, source_url, title, summary, source_id, source_name, source_tier, category, categories, published_at, cluster_id, title_tokens)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING RETURNING id`, [urlHash, url, title.slice(0, 400), summary, src.id, sourceName, src.tier, category, categories, new Date(published).toISOString(), cluster || null, tokens]))[0];
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING RETURNING id`, [urlHash, url, title.slice(0, 400), summary, src.id, sourceName, tier, category, categories, new Date(published).toISOString(), cluster || null, tokens]))[0];
       if (!row) continue;
       const id = Number(row.id); if (!cluster) { cluster = id; await q("UPDATE news_items SET cluster_id=$1 WHERE id=$1", [id]); }
       else await q(`UPDATE news_items SET source_count=(SELECT COUNT(DISTINCT source_name) FROM news_items WHERE cluster_id=$1) WHERE cluster_id=$1`, [cluster]);
       recent.push({ id, tokens, cluster, source: sourceName, at: published }); added++;
+      if (/news\.google\.com/.test(url)) resolveQueue.unshift(id); // swap the Google redirect for the outlet's own article URL
       const story = await clusterView(cluster); if (story) broadcast("story", story);
     } catch (e: any) { console.error(`[newsroom] insert ${src.id}:`, e.message); }
   }
@@ -231,16 +244,23 @@ async function ingestNow(src: Src, parsed: Parsed[]): Promise<number> {
 }
 
 const UA = "Mozilla/5.0 (compatible; MizanMediaNewsroom/1.0; +https://mmizanmedia.com)";
+const hostNext = new Map<string, number>();
+async function politeWait(url: string) {
+  const host = hostOf(url), gap = /news\.google\.com$/.test(host) ? 6000 : 1500;
+  const at = Math.max(Date.now(), hostNext.get(host) || 0); hostNext.set(host, at + gap);
+  if (at > Date.now()) await new Promise((r) => setTimeout(r, at - Date.now()));
+}
 async function poll(src: Src) {
   const st = state.get(src.id)!; if (st.running) return; st.running = true;
-  const t0 = Date.now(); let status = "", added = 0, items = 0, err = "";
+  const t0 = Date.now(); let status = "", added = 0, items = 0, err = "", retryAt = 0;
   try {
     const h: Record<string, string> = { "User-Agent": UA, Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5" };
     if (st.etag) h["If-None-Match"] = st.etag; if (st.lm) h["If-Modified-Since"] = st.lm;
+    await politeWait(src.url);
     const r = await fetch(src.url, { headers: h, signal: AbortSignal.timeout(10_000), redirect: "follow" });
     status = String(r.status);
     if (r.status === 304) { /* unchanged */ }
-    else if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    else if (!r.ok) { if (r.status === 429 || r.status === 403) st.fails += 1; const ra = Number(r.headers.get("retry-after")); if (ra > 0) retryAt = Date.now() + Math.min(ra, 3600) * 1000; throw new Error(`HTTP ${r.status}`); }
     else {
       const xml = (await r.text()).slice(0, 3_000_000);
       st.etag = r.headers.get("etag") || undefined; st.lm = r.headers.get("last-modified") || undefined;
@@ -253,12 +273,33 @@ async function poll(src: Src) {
   } catch (e: any) { st.fails++; err = String(e?.message || e).slice(0, 200); }
   finally {
     const backoff = st.fails ? Math.min(30 * 60, src.every * 2 ** Math.min(st.fails, 5)) : src.every;
-    st.next = Date.now() + backoff * 1000 * (0.9 + Math.random() * 0.2); st.running = false; lastChecked = Date.now();
+    st.next = Math.max(retryAt, Date.now() + backoff * 1000 * (0.9 + Math.random() * 0.2)); st.running = false; lastChecked = Date.now();
     q(`INSERT INTO news_sources (id, etag, last_modified, checked_at, last_ok, last_error, fails, items_last, added_last, hub) VALUES ($1,$2,$3,now(),CASE WHEN $4 THEN now() END,$5,$6,$7,$8,$9)
        ON CONFLICT (id) DO UPDATE SET etag=EXCLUDED.etag, last_modified=EXCLUDED.last_modified, checked_at=now(), last_ok=COALESCE(EXCLUDED.last_ok, news_sources.last_ok), last_error=EXCLUDED.last_error, fails=EXCLUDED.fails, items_last=CASE WHEN $7>0 THEN $7 ELSE news_sources.items_last END, added_last=EXCLUDED.added_last, hub=COALESCE(EXCLUDED.hub, news_sources.hub)`,
       [src.id, st.etag || null, st.lm || null, !err, err || null, st.fails, items, added, st.hub || null]).catch(() => {});
     if (process.env.NEWSROOM_DEBUG) console.log(`[newsroom] ${src.id} ${status || "ERR"} +${added} ${Date.now() - t0}ms ${err}`);
   }
+}
+
+// ---------- Google News links → the outlet's real article URL (gentle background queue, newest first) ----------
+const resolveQueue: number[] = [];
+async function resolveNext() {
+  const id = resolveQueue.shift(); if (!id) return;
+  try {
+    const row = (await q("SELECT id, source_url, cluster_id, published_at FROM news_items WHERE id=$1", [id]))[0];
+    if (!row || !/news\.google\.com/.test(row.source_url) || Date.now() - +new Date(row.published_at) > LIVE_H * 3600e3) return;
+    await politeWait("https://news.google.com/");
+    const real = canonical(await resolveUrl(row.source_url));
+    if (!real || /news\.google\./.test(real) || !/^https:\/\//.test(real)) return;
+    const hash = crypto.createHash("sha1").update(real).digest("hex");
+    try { await q("UPDATE news_items SET source_url=$1, url_hash=$2 WHERE id=$3", [real, hash, id]); }
+    catch (e: any) { // the same article is already stored from the outlet's own feed → this copy is a duplicate
+      if (e?.code !== "23505") throw e;
+      await q("DELETE FROM news_items WHERE id=$1", [id]); recent = recent.filter((r) => r.id !== id);
+      if (row.cluster_id) await q(`UPDATE news_items SET source_count=(SELECT COUNT(DISTINCT source_name) FROM news_items WHERE cluster_id=$1) WHERE cluster_id=$1`, [row.cluster_id]);
+    }
+    const story = row.cluster_id ? await clusterView(Number(row.cluster_id)) : null; if (story) broadcast("story", story);
+  } catch (e: any) { if (process.env.NEWSROOM_DEBUG) console.log("[newsroom] resolve:", e.message); }
 }
 
 // ---------- WebSub (instant push where the publisher has a hub) ----------
@@ -279,9 +320,13 @@ async function startWorker() {
   if (started || !dbOk) return; started = true;
   const saved = new Map((await q("SELECT id, etag, last_modified, fails FROM news_sources")).map((r) => [r.id, r]));
   const list = sourceList();
-  list.forEach((s, i) => { const r: any = saved.get(s.id) || {}; state.set(s.id, { etag: r.etag || undefined, lm: r.last_modified || undefined, fails: 0, next: Date.now() + i * 400, running: false }); });
+  let g = 0;
+  list.forEach((s, i) => { const r: any = saved.get(s.id) || {}; const google = /news\.google\.com/.test(s.url); state.set(s.id, { etag: r.etag || undefined, lm: r.last_modified || undefined, fails: 0, next: Date.now() + (google ? 2000 + (g++) * 9000 : i * 700), running: false }); });
   recent = (await q("SELECT id, title_tokens, cluster_id, source_name, published_at FROM news_items WHERE published_at >= now() - interval '36 hours'"))
     .map((r) => ({ id: Number(r.id), tokens: r.title_tokens || [], cluster: Number(r.cluster_id || r.id), source: r.source_name, at: +new Date(r.published_at) }));
+  for (const r of await q("SELECT id FROM news_items WHERE source_url LIKE 'https://news.google.com/%' AND published_at >= now() - interval '24 hours' ORDER BY published_at DESC LIMIT 500")) resolveQueue.push(Number(r.id));
+  let resolving = false;
+  setInterval(() => { if (resolving || !resolveQueue.length) return; resolving = true; resolveNext().finally(() => { resolving = false; }); }, Number(process.env.NEWSROOM_RESOLVE_MS || 6000)).unref();
   const MAX_PAR = Number(process.env.NEWSROOM_CONCURRENCY || 6);
   setInterval(() => {
     const now = Date.now(); let running = Array.from(state.values()).filter((s) => s.running).length;
@@ -290,6 +335,11 @@ async function startWorker() {
   setInterval(() => { const cut = Date.now() - 36 * 3600e3; recent = recent.filter((r) => r.at >= cut); }, 10 * 60_000).unref();
   // retention: everything older than 72 h is deleted every hour (and once at start)
   const purge = async () => { try { const r = await pool!.query("DELETE FROM news_items WHERE published_at < now() - interval '72 hours'"); if (r.rowCount) console.log(`[newsroom] purged ${r.rowCount} stories older than 72 h`); } catch (e: any) { console.error("[newsroom] purge:", e.message); } };
+  // tidy rows stored by the first version (escaped HTML summaries, "Bloomberg.com"-style names, homepage junk, tiers by outlet)
+  await pool!.query(`UPDATE news_items SET summary='' WHERE summary LIKE '%<a href=%' OR summary LIKE '%&lt;a %' OR summary LIKE '%<font %';
+    UPDATE news_items SET source_name=regexp_replace(source_name, '\\.(com|org|net)$', '') WHERE source_name ~ '\\.(com|org|net)$';
+    UPDATE news_items SET source_tier=CASE WHEN source_name IN ('Reuters','AP News','AFP') THEN 'wire' ELSE 'major' END WHERE source_id IN ('africa-wire','leaders-wire','vip-wire');
+    DELETE FROM news_items WHERE title ~* '(news and video from|^breaking news, world news)';`).catch((e) => console.error("[newsroom] tidy:", e.message));
   await purge(); setInterval(purge, 60 * 60_000).unref();
   setInterval(() => broadcast("status", statusPayload()), 15_000).unref();
   console.log(`[newsroom] worker started · ${list.length} sources`);
