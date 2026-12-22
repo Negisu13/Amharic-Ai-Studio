@@ -19,6 +19,11 @@ import {
 import { loadRig, voiceEnvelope, ampAt, drawPhotoScene, drawBackdropScene, drawDeskStudio, drawVideoScene, cameraZoom, ZOOM_OF, FRAMINGS, type Rig, type Framing } from "@/lib/globalLive";
 
 const W = 720, H = 1280;
+const CHECK_AM: Record<string, string> = {
+  "3-second hook (6–12 words)": "የ3 ሰከንድ መክፈቻ (6–12 ቃላት)", "No slow intro / greeting": "ቀርፋፋ መግቢያ/ሰላምታ የለም", "Length 35–60 s": "ርዝመት 35–60 ሰከንድ",
+  "Short, punchy sentences": "አጭርና ጠንካራ ዓረፍተ ነገሮች", "Ends with a comment question": "በአስተያየት ጥያቄ ይጨርሳል", "3–5 targeted hashtags": "3–5 ተገቢ ሃሽታጎች",
+  "No clickbait / restricted wording": "አሳሳች/የተከለከሉ ቃላት የሉም", "English only (no Amharic mixed in)": "እንግሊዝኛ ብቻ (አማርኛ አልተቀላቀለም)", "Attributed facts (original summary)": "ምንጩ የተጠቀሰ እውነታ (የራስ ማጠቃለያ)",
+};
 const FONT = `"Inter", "Noto Sans", "Helvetica Neue", Arial, sans-serif`;
 const RED = "#C8102E", NAVY = "#0B1F3A", GOLD = "#E0B53A";
 const SAFE_BOTTOM = 300, SAFE_RIGHT = 120; // TikTok / Reels UI zones
@@ -284,6 +289,10 @@ const tagsFor = (cat: string) => cat === "analysis" ? ["ANALYSIS", "THE BACKGROU
 
 export default function GlobalStudio() {
   const { toast } = useToast();
+  // interface language of THIS page only (news, scripts and videos stay English)
+  const [ui, setUi] = useState<"en" | "am">(() => { try { return localStorage.getItem("mizanGlobalUi") === "am" ? "am" : "en"; } catch { return "en"; } });
+  const pickUi = (v: "en" | "am") => { setUi(v); try { localStorage.setItem("mizanGlobalUi", v); } catch { /* ignore */ } };
+  const t = (en: string, am: string) => (ui === "am" ? am : en);
   // the English page stays English: an Ethiopic topic left in storage is cleared
   const [p, setP] = useState<GlobalProject>(() => { const g = loadGlobal(); return /[\u1200-\u139F]/.test(g.topic) ? { ...g, topic: "" } : g; });
   const up = (patch: Partial<GlobalProject>) => setP((x) => ({ ...x, ...patch }));
@@ -313,14 +322,14 @@ export default function GlobalStudio() {
   async function generate(src?: any) {
     const source = src || p.source;
     const topic = src ? src.title : p.topic || source?.title || "";
-    if (!topic.trim()) { toast({ title: "Pick a headline or type a story", variant: "destructive" }); return; }
+    if (!topic.trim()) { toast({ title: t("Pick a headline or type a story", "ዜና ይምረጡ ወይም ይጻፉ"), variant: "destructive" }); return; }
     setBusy("pack");
     try {
       const pack = await postJSON<GlobalPack>("/api/global/pack", { topic, source, anchor: `${a.name}, ${a.title}`, seconds: p.seconds, category: cat, evidence: evidenceBrief() });
       setP((x) => ({ ...x, topic, source: source || null, pack, audioUrl: "", duration: 0, voiceKey: "", marks: null }));
       setBusy("");
       await makeVoice(pack); // voice straight away, so Preview and Export have sound
-    } catch (e: any) { toast({ title: "Could not write the script", description: e.message, variant: "destructive" }); }
+    } catch (e: any) { toast({ title: t("Could not write the script", "ስክሪፕቱን መጻፍ አልተቻለም"), description: e.message, variant: "destructive" }); }
     finally { setBusy(""); }
   }
   /** "Text to video": the creator's own script becomes the package (their words kept), then the voice. */
@@ -344,7 +353,7 @@ export default function GlobalStudio() {
       const v = { url: r.url, duration: Number(r.duration) || 0 };
       setP((x) => ({ ...x, audioUrl: v.url, duration: v.duration, marks: r.marks || null, voiceKey: `${anchor.id}|${spokenText(pk, anchor)}` }));
       return v;
-    } catch (e: any) { toast({ title: "Voice failed", description: e.message, variant: "destructive" }); return null; }
+    } catch (e: any) { toast({ title: t("Voice failed", "ድምፅ መፍጠር አልተሳካም"), description: e.message, variant: "destructive" }); return null; }
     finally { setBusy(""); }
   }
   const editPack = (patch: Partial<GlobalPack>) => setP((x) => (x.pack ? { ...x, pack: { ...x.pack, ...patch } } : x));
@@ -380,7 +389,7 @@ export default function GlobalStudio() {
   }, [avatarOn, p.avatar?.url]);
   const [avatarJob, setAvatarJob] = useState<{ progress: number } | null>(null);
   async function makeAvatar() {
-    if (!voiceFresh) { toast({ title: "Create the voice first" }); return; }
+    if (!voiceFresh) { toast({ title: t("Create the voice first", "መጀመሪያ ድምፅ ይፍጠሩ") }); return; }
     try {
       let r = await postJSON<any>("/api/global/avatar", { anchor: a.id, audioUrl: p.audioUrl });
       setAvatarJob({ progress: r.progress || 0 });
@@ -594,10 +603,10 @@ export default function GlobalStudio() {
   }
   async function copyProofDoc() {
     const d = proofDoc(); if (!d) return;
-    if (await copyProof(d.html, d.text)) { setProofCopied(true); setTimeout(() => setProofCopied(false), 2500); toast({ title: "Copied ✓", description: "Paste into a Google Doc — headings and source links are kept." }); }
+    if (await copyProof(d.html, d.text)) { setProofCopied(true); setTimeout(() => setProofCopied(false), 2500); toast({ title: t("Copied ✓", "ተቀድቷል ✓"), description: "Paste into a Google Doc — headings and source links are kept." }); }
     else toast({ title: "Could not copy", description: "Use “Download Proof (.doc)” instead.", variant: "destructive" });
   }
-  function downloadProofDoc() { const d = proofDoc(); if (d) { downloadProof(d.docx, d.filename); toast({ title: "Proof downloaded", description: d.filename }); } }
+  function downloadProofDoc() { const d = proofDoc(); if (d) { downloadProof(d.docx, d.filename); toast({ title: t("Proof downloaded", "ማረጋገጫው ወርዷል"), description: d.filename }); } }
   const cancelExport = useRef(false);
   async function pickCodec() {
     const VE = (window as any).VideoEncoder; if (!VE) return null;
@@ -622,7 +631,7 @@ export default function GlobalStudio() {
     if (!url) { const v = await makeVoice(); if (!v) return true; url = v.url; }
     if (!env.current) env.current = await voiceEnvelope(media(url));
     const total = live.current.dur; if (!total) return false;
-    setExportPct(0); setExportStage("Preparing…"); setPlaying("rec"); cancelExport.current = false;
+    setExportPct(0); setExportStage(t("Preparing…", "በመዘጋጀት ላይ…")); setPlaying("rec"); cancelExport.current = false;
     // only the news part is rendered here; the server joins the ready-made Mizan intro/outro by stream copy (no re-encode)
     try {
       const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: 30 }, fastStart: "in-memory" });
@@ -648,17 +657,17 @@ export default function GlobalStudio() {
       let j: any = null;
       for (let attempt = 1; attempt <= 2 && !j?.converted; attempt++) { // one automatic retry before giving up on the fast path
         try {
-          j = await uploadFinish(`${API_BASE}/api/global/finish?audio=${encodeURIComponent(url)}&join=1`, silent, (f) => { setExportPct(90 + Math.round(f * 6)); setExportStage(`Uploading ${Math.round(f * 100)}% (${(silent.size / 1048576).toFixed(0)} MB)`); });
-        } catch (e) { if (attempt === 2) throw e; setExportStage("Retrying…"); await new Promise((r) => setTimeout(r, 2000)); }
+          j = await uploadFinish(`${API_BASE}/api/global/finish?audio=${encodeURIComponent(url)}&join=1`, silent, (f) => { setExportPct(90 + Math.round(f * 6)); setExportStage(`${t("Uploading", "በመላክ ላይ")} ${Math.round(f * 100)}% (${(silent.size / 1048576).toFixed(0)} MB)`); });
+        } catch (e) { if (attempt === 2) throw e; setExportStage(t("Retrying…", "እንደገና በመሞከር ላይ…")); await new Promise((r) => setTimeout(r, 2000)); }
       }
       if (!j?.converted) throw new Error(j?.message || "Could not add the voice");
-      setExportPct(98); setExportStage("Downloading the finished MP4…");
+      setExportPct(98); setExportStage(t("Downloading the finished MP4…", "የተጠናቀቀውን MP4 በማውረድ ላይ…"));
       const blob = new Blob([await (await fetch(media(j.url))).blob()], { type: "video/mp4" });
       setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: "mp4", blob, name: "mizan-media-global.mp4", server: j.url }; });
-      toast({ title: "Video ready ✅", description: "MP4 with sound — share it or download it below." });
+      toast({ title: t("Video ready ✅", "ቪዲዮው ዝግጁ ነው ✅"), description: "MP4 with sound — share it or download it below." });
       void prepareShare(blob, j.url);
     } catch (e: any) {
-      if (String(e?.message) !== "cancelled") toast({ title: "Fast export failed — recording in real time instead", description: String(e?.message || e).slice(0, 140) });
+      if (String(e?.message) !== "cancelled") toast({ title: t("Fast export failed — recording in real time instead", "ፈጣን Export አልተሳካም — በቀጥታ እየተቀረጸ ነው"), description: String(e?.message || e).slice(0, 140) });
       if (String(e?.message) !== "cancelled") { setExportPct(null); setPlaying(""); paint(0, false); await start(true); return true; }
     } finally { setExportPct(null); setExportStage(""); setPlaying((x) => (x === "rec" && !run.current ? "" : x)); paint(0, false); }
     return true;
@@ -668,7 +677,7 @@ export default function GlobalStudio() {
     return new Promise((ok, fail) => {
       const x = new XMLHttpRequest(); x.open("POST", u); x.setRequestHeader("Content-Type", "video/mp4");
       x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
-      x.upload.onload = () => setExportStage("Adding the voice…");
+      x.upload.onload = () => setExportStage(t("Adding the voice…", "ድምፁ እየተጨመረ…"));
       x.onload = () => { try { const j = JSON.parse(x.responseText); if (x.status >= 400) fail(new Error(j.message || `HTTP ${x.status}`)); else ok(j); } catch { fail(new Error(`HTTP ${x.status}`)); } };
       x.onerror = () => fail(new Error("Upload failed — check the connection"));
       x.send(body);
@@ -685,11 +694,11 @@ export default function GlobalStudio() {
       const mp4 = await (await fetch(media(j.url))).blob();
       const blob = new Blob([mp4], { type: "video/mp4" });
       setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: "mp4", blob, name: "mizan-media-global.mp4", server: j.url }; });
-      toast({ title: "Video ready ✅", description: "MP4 with sound — share it or download it below." });
+      toast({ title: t("Video ready ✅", "ቪዲዮው ዝግጁ ነው ✅"), description: "MP4 with sound — share it or download it below." });
       void prepareShare(blob, j.url);
     } catch {
       setVideo((v) => (v ? { ...v, converting: false } : v));
-      toast({ title: "Video ready ✅", description: "Saved as recorded on this phone — share it or download it below." });
+      toast({ title: t("Video ready ✅", "ቪዲዮው ዝግጁ ነው ✅"), description: "Saved as recorded on this phone — share it or download it below." });
       void prepareShare(raw, "");
     }
   }
@@ -722,20 +731,20 @@ export default function GlobalStudio() {
     <div className="mx-auto max-w-5xl space-y-5 px-4 py-5" lang="en" data-testid="page-global">
       <div className="flex justify-end">
         <div className="inline-flex overflow-hidden rounded-full border border-border text-xs" data-testid="toggle-global-lang">
-          <button type="button" onClick={() => { try { localStorage.setItem("mizanPage", "am"); } catch { /* ignore */ } location.reload(); }} className="px-3 py-1" data-testid="button-global-to-amharic">አማርኛ</button>
-          <button type="button" className="bg-primary px-3 py-1 text-primary-foreground" aria-current="page">English</button>
+          <button type="button" onClick={() => pickUi("am")} className={`px-3 py-1 ${ui === "am" ? "bg-primary text-primary-foreground" : ""}`} aria-pressed={ui === "am"} data-testid="button-global-ui-am">አማርኛ</button>
+          <button type="button" onClick={() => pickUi("en")} className={`px-3 py-1 ${ui === "en" ? "bg-primary text-primary-foreground" : ""}`} aria-pressed={ui === "en"} data-testid="button-global-ui-en">English</button>
         </div>
       </div>
       <div className="flex items-center gap-3">
         <img src={LOGO} alt="Mizan Media" className="h-12 w-12 rounded-full" />
-        <div><h1 className="text-xl font-bold">{GLOBAL_BRAND}</h1><p className="text-sm text-muted-foreground">English news for US & global audiences · TikTok · YouTube · Instagram · Facebook</p></div>
+        <div><h1 className="text-xl font-bold">{GLOBAL_BRAND}</h1><p className="text-sm text-muted-foreground">{t("English news for US & global audiences · TikTok · YouTube · Instagram · Facebook", "ለአሜሪካና ለዓለም ተመልካቾች የእንግሊዝኛ ዜና · TikTok · YouTube · Instagram · Facebook")}</p></div>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[1fr_380px]">
         <div className="space-y-5">
           {/* 1. Anchor + studio */}
           <section className="rounded-xl border border-border bg-card p-4 space-y-3">
-            <h2 className="font-semibold">1 · News anchor & studio</h2>
+            <h2 className="font-semibold">{t("1 · News anchor & studio", "1 · የዜና አቅራቢና ስቱዲዮ")}</h2>
             <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
               {GLOBAL_ANCHORS.map((x) => (
                 <button key={x.id} type="button" onClick={() => up({ anchorId: x.id })} className={`overflow-hidden rounded-lg border-2 text-left ${x.id === a.id ? "border-primary" : "border-transparent"}`} data-testid={`button-global-anchor-${x.id}`}>
@@ -744,54 +753,54 @@ export default function GlobalStudio() {
                 </button>
               ))}
             </div>
-            <p className="text-sm"><b>{a.name}</b> — {anchorTitleLine(a)} <span className="text-xs text-muted-foreground">· voice: {a.voice.replace(/^en-US-|Neural$/g, "").replace("Multilingual", " (natural)")}</span></p>
+            <p className="text-sm"><b>{a.name}</b> — {anchorTitleLine(a)} <span className="text-xs text-muted-foreground">· {t("voice", "ድምፅ")}: {a.voice.replace(/^en-US-|Neural$/g, "").replace("Multilingual", " (natural)")}</span></p>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium">Anchor motion:</span>
-              <button type="button" onClick={() => up({ motion: "live" })} className={chip(p.motion !== "hedra")} data-testid="button-global-motion-live">Natural animation (free)</button>
-              <button type="button" onClick={() => up({ motion: "hedra" })} className={chip(p.motion === "hedra")} data-testid="button-global-motion-hedra">AI talking video (Hedra)</button>
+              <span className="text-xs font-medium">{t("Anchor motion:", "የአቅራቢው እንቅስቃሴ:")}</span>
+              <button type="button" onClick={() => up({ motion: "live" })} className={chip(p.motion !== "hedra")} data-testid="button-global-motion-live">{t("Natural animation (free)", "ተፈጥሯዊ እንቅስቃሴ (ነጻ)")}</button>
+              <button type="button" onClick={() => up({ motion: "hedra" })} className={chip(p.motion === "hedra")} data-testid="button-global-motion-hedra">{t("AI talking video (Hedra)", "AI የሚናገር ቪዲዮ (Hedra)")}</button>
             </div>
             {p.motion === "hedra" && (
               <div className="rounded-lg bg-secondary/60 p-2 text-xs space-y-1.5">
-                {!avatarStatus.data?.enabled ? <p>Needs a Hedra API key (paid per second): add <b>HEDRA_API_KEY</b> in Railway → Variables. Until then the free natural animation is used.</p>
-                  : avatarOn ? <p>✅ AI talking video ready for this voice.</p>
-                  : <div className="flex items-center gap-2"><Button size="sm" onClick={makeAvatar} disabled={!!avatarJob || !voiceFresh} data-testid="button-global-avatar">{avatarJob ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />} {avatarJob ? `Making… ${Math.round(avatarJob.progress * 100)}%` : "Make AI talking video"}</Button>{!voiceFresh && <span className="text-muted-foreground">Create the voice first.</span>}</div>}
+                {!avatarStatus.data?.enabled ? <p>{t("Needs a Hedra API key (paid per second): add", "የHedra API ቁልፍ ያስፈልጋል (በሰከንድ የሚከፈል)፦ Railway → Variables ውስጥ")} <b>HEDRA_API_KEY</b> {t("in Railway → Variables. Until then the free natural animation is used.", "ያስገቡ። እስከዚያ ነጻው ተፈጥሯዊ እንቅስቃሴ ይሠራል።")}</p>
+                  : avatarOn ? <p>{t("✅ AI talking video ready for this voice.", "✅ ለዚህ ድምፅ AI የሚናገር ቪዲዮ ዝግጁ ነው።")}</p>
+                  : <div className="flex items-center gap-2"><Button size="sm" onClick={makeAvatar} disabled={!!avatarJob || !voiceFresh} data-testid="button-global-avatar">{avatarJob ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />} {avatarJob ? `${t("Making…", "እየተሠራ…")} ${Math.round(avatarJob.progress * 100)}%` : t("Make AI talking video", "AI የሚናገር ቪዲዮ ሥራ")}</Button>{!voiceFresh && <span className="text-muted-foreground">{t("Create the voice first.", "መጀመሪያ ድምፅ ይፍጠሩ።")}</span>}</div>}
               </div>
             )}
           </section>
 
           {/* 2. Story */}
           <section className="rounded-xl border border-border bg-card p-4 space-y-3">
-            <h2 className="font-semibold">2 · Story — live newsroom</h2>
-            <NewsroomPanel cat={cat} onCat={(c) => up({ category: c })} busy={!!busy} onWrite={writeStory} onItems={setLiveItems}
+            <h2 className="font-semibold">{t("2 · Story — live newsroom", "2 · ዜና — ቀጥታ የዜና ክፍል")}</h2>
+            <NewsroomPanel lang={ui} cat={cat} onCat={(c) => up({ category: c })} busy={!!busy} onWrite={writeStory} onItems={setLiveItems}
               fallback={{ items: heads.data?.items || [], loading: heads.isLoading, refetch: () => heads.refetch(), onPick: (h) => generate(h) }} />
             <div className="flex flex-wrap gap-2">
-              <Input value={p.topic} onChange={(e) => up({ topic: e.target.value, source: null })} placeholder="Or type your own story in English…" className="min-w-[200px] flex-1" data-testid="input-global-topic" />
+              <Input value={p.topic} onChange={(e) => up({ topic: e.target.value, source: null })} placeholder={t("Or type your own story in English…", "ወይም የራስዎን ዜና በእንግሊዝኛ ይጻፉ…")} className="min-w-[200px] flex-1" data-testid="input-global-topic" />
               <select value={p.seconds} onChange={(e) => up({ seconds: Number(e.target.value) })} className="rounded-md border border-border bg-background px-2 text-sm" data-testid="select-global-length">
                 {GLOBAL_LENGTHS.map((s) => <option key={s} value={s}>{lengthLabel(s)}</option>)}
               </select>
-              <Button onClick={() => generate()} disabled={!!busy} data-testid="button-global-generate">{busy === "pack" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Write</Button>
+              <Button onClick={() => generate()} disabled={!!busy} data-testid="button-global-generate">{busy === "pack" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} {t("Write", "ጻፍ")}</Button>
             </div>
           </section>
 
           {/* 2b. Text to video */}
           <section className="rounded-xl border border-border bg-card p-4 space-y-3">
-            <h2 className="font-semibold">Text to video — your own script</h2>
-            <p className="text-xs text-muted-foreground">Paste or write the full news script. Your words are kept: the first sentence becomes the hook, the rest is read by {a.name}.</p>
-            <Textarea value={p.myScript} onChange={(e) => up({ myScript: e.target.value })} placeholder="Type or paste your English news script here…" className="min-h-[340px] w-full text-base leading-relaxed" data-testid="input-global-myscript" />
+            <h2 className="font-semibold">{t("Text to video — your own script", "ጽሑፍ ወደ ቪዲዮ — የራስዎ ስክሪፕት")}</h2>
+            <p className="text-xs text-muted-foreground">{t(`Paste or write the full news script. Your words are kept: the first sentence becomes the hook, the rest is read by ${a.name}.`, `ሙሉውን የዜና ስክሪፕት (በእንግሊዝኛ) ይለጥፉ ወይም ይጻፉ። ቃላትዎ አይቀየሩም፤ የመጀመሪያው ዓረፍተ ነገር መክፈቻ ይሆናል፣ የቀረውን ${a.name} ያነባል።`)}</p>
+            <Textarea value={p.myScript} onChange={(e) => up({ myScript: e.target.value })} placeholder={t("Type or paste your English news script here…", "የእንግሊዝኛ ዜና ስክሪፕትዎን እዚህ ይጻፉ ወይም ይለጥፉ…")} className="min-h-[340px] w-full text-base leading-relaxed" data-testid="input-global-myscript" />
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">{p.myScript.trim() ? `${p.myScript.trim().split(/\s+/).length} words · ≈ ${fmtSec(p.myScript.trim().split(/\s+/).length / 2.4)}` : ""}</span>
-              <Button onClick={fromMyScript} disabled={!!busy} data-testid="button-global-fromscript">{busy === "script" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />} Make video from my script</Button>
+              <span className="text-xs text-muted-foreground">{p.myScript.trim() ? `${p.myScript.trim().split(/\s+/).length} ${t("words", "ቃላት")} · ≈ ${fmtSec(p.myScript.trim().split(/\s+/).length / 2.4)}` : ""}</span>
+              <Button onClick={fromMyScript} disabled={!!busy} data-testid="button-global-fromscript">{busy === "script" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />} {t("Make video from my script", "ከስክሪፕቴ ቪዲዮ ሥራ")}</Button>
             </div>
           </section>
 
           {/* 2c. Evidence */}
           <section className="rounded-xl border border-border bg-card p-4 space-y-3" data-testid="panel-global-evidence">
             <div className="flex items-center justify-between">
-              <h2 className="font-semibold">Supporting photos & video (evidence / B-roll)</h2>
-              <Button size="sm" variant="secondary" onClick={() => fileIn.current?.click()} disabled={!!busy} data-testid="button-global-upload">{busy === "upload" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Add</Button>
+              <h2 className="font-semibold">{t("Supporting photos & video (evidence / B-roll)", "ደጋፊ ፎቶና ቪዲዮ (ማስረጃ / B-roll)")}</h2>
+              <Button size="sm" variant="secondary" onClick={() => fileIn.current?.click()} disabled={!!busy} data-testid="button-global-upload">{busy === "upload" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} {t("Add", "ጨምር")}</Button>
               <input ref={fileIn} type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => addEvidence(e.target.files)} data-testid="input-global-files" />
             </div>
-            <p className="text-xs text-muted-foreground">Shown full screen during the report, in this order, with a “SOURCE” credit. Only use media you have the right to use.</p>
+            <p className="text-xs text-muted-foreground">{t("Shown full screen during the report, in this order, with a “SOURCE” credit. Only use media you have the right to use.", "በዘገባው ወቅት በሙሉ ስክሪን፣ በዚህ ቅደም ተከተል፣ ከ“SOURCE” ምንጭ ጋር ይታያሉ። መብት ያለዎትን ሚዲያ ብቻ ይጠቀሙ።")}</p>
             {p.evidence.map((e, i) => (
               <div key={e.id} className="flex gap-2 rounded-lg border border-border p-2">
                 <div className="relative h-20 w-14 shrink-0 overflow-hidden rounded bg-black">
@@ -799,8 +808,8 @@ export default function GlobalStudio() {
                   <span className="absolute bottom-0 left-0 rounded-tr bg-black/70 p-0.5 text-white">{e.kind === "video" ? <Film className="h-3 w-3" /> : <ImageIcon className="h-3 w-3" />}</span>
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
-                  <Input value={e.desc} onChange={(x) => editEv(e.id, { desc: x.target.value })} placeholder="What it shows (e.g. Protesters outside the embassy)" className="h-8 text-xs" />
-                  <Input value={e.note} onChange={(x) => editEv(e.id, { note: x.target.value })} placeholder="Source (e.g. Reuters, City Police)" className="h-8 text-xs" />
+                  <Input value={e.desc} onChange={(x) => editEv(e.id, { desc: x.target.value })} placeholder={t("What it shows (e.g. Protesters outside the embassy)", "ምን ያሳያል (ለምሳሌ፡ Protesters outside the embassy)")} className="h-8 text-xs" />
+                  <Input value={e.note} onChange={(x) => editEv(e.id, { note: x.target.value })} placeholder={t("Source (e.g. Reuters, City Police)", "ምንጭ (ለምሳሌ፡ Reuters, City Police)")} className="h-8 text-xs" />
                 </div>
                 <div className="flex flex-col gap-1">
                   <button type="button" onClick={() => moveEv(e.id, -1)} disabled={i === 0} className="rounded border border-border px-1 text-xs disabled:opacity-30">↑</button>
@@ -814,24 +823,24 @@ export default function GlobalStudio() {
           {/* 3. Script + post */}
           {p.pack && (
             <section className="rounded-xl border border-border bg-card p-4 space-y-3">
-              <h2 className="font-semibold">3 · Script & post</h2>
-              {p.pack.summaryOnly && <p className="rounded-md border border-amber-500/50 bg-amber-500/15 p-2 text-xs font-medium text-amber-900 dark:text-amber-200" data-testid="notice-summary-only">Summary-only source — verify details before publishing.</p>}
-              {p.pack.grounded && !!p.pack.sources?.length && <p className="text-xs text-muted-foreground" data-testid="notice-grounded">Written only from: {p.pack.sources.map((x, i) => <span key={i}>{i ? " · " : ""}<a href={x.url} target="_blank" rel="noopener noreferrer" className="text-sky-700 hover:underline dark:text-sky-300">{x.name} ↗</a></span>)}</p>}
-              <label className="block text-xs font-medium">3-second hook</label>
+              <h2 className="font-semibold">{t("3 · Script & post", "3 · ስክሪፕትና ፖስት")}</h2>
+              {p.pack.summaryOnly && <p className="rounded-md border border-amber-500/50 bg-amber-500/15 p-2 text-xs font-medium text-amber-900 dark:text-amber-200" data-testid="notice-summary-only">{t("Summary-only source — verify details before publishing.", "የማጠቃለያ ምንጭ ብቻ — ከማተምዎ በፊት ዝርዝሩን ያረጋግጡ።")}</p>}
+              {p.pack.grounded && !!p.pack.sources?.length && <p className="text-xs text-muted-foreground" data-testid="notice-grounded">{t("Written only from:", "የተጻፈው ከእነዚህ ምንጮች ብቻ ነው:")} {p.pack.sources.map((x, i) => <span key={i}>{i ? " · " : ""}<a href={x.url} target="_blank" rel="noopener noreferrer" className="text-sky-700 hover:underline dark:text-sky-300">{x.name} ↗</a></span>)}</p>}
+              <label className="block text-xs font-medium">{t("3-second hook", "የ3 ሰከንድ መክፈቻ (hook)")}</label>
               <Input value={p.pack.hook} onChange={(e) => editPack({ hook: e.target.value })} data-testid="input-global-hook" />
-              <label className="block text-xs font-medium">Body (one sentence per line)</label>
+              <label className="block text-xs font-medium">{t("Body (one sentence per line)", "ዋናው ክፍል (በአንድ መስመር አንድ ዓረፍተ ነገር)")}</label>
               <Textarea value={p.pack.body.join("\n")} onChange={(e) => editPack({ body: e.target.value.split("\n") })} className="min-h-[320px] text-base leading-relaxed" data-testid="input-global-body" />
-              <label className="block text-xs font-medium">Closing question (CTA)</label>
+              <label className="block text-xs font-medium">{t("Closing question (CTA)", "የመዝጊያ ጥያቄ (CTA)")}</label>
               <Input value={p.pack.cta} onChange={(e) => editPack({ cta: e.target.value })} data-testid="input-global-cta" />
               <div className="grid gap-3 sm:grid-cols-2">
-                <div><label className="block text-xs font-medium">BREAKING banner</label><Input value={p.pack.banner} onChange={(e) => editPack({ banner: e.target.value })} data-testid="input-global-banner" /></div>
-                <div><label className="block text-xs font-medium">Post title</label><Input value={p.pack.title} onChange={(e) => editPack({ title: e.target.value })} data-testid="input-global-title" /></div>
+                <div><label className="block text-xs font-medium">{t("BREAKING banner", "የሰበር ዜና ባነር (BREAKING)")}</label><Input value={p.pack.banner} onChange={(e) => editPack({ banner: e.target.value })} data-testid="input-global-banner" /></div>
+                <div><label className="block text-xs font-medium">{t("Post title", "የፖስት ርዕስ")}</label><Input value={p.pack.title} onChange={(e) => editPack({ title: e.target.value })} data-testid="input-global-title" /></div>
               </div>
-              <label className="block text-xs font-medium">Caption</label>
+              <label className="block text-xs font-medium">{t("Caption", "መግለጫ (Caption)")}</label>
               <Textarea rows={4} value={p.pack.caption} onChange={(e) => editPack({ caption: e.target.value })} data-testid="input-global-caption" />
-              <label className="block text-xs font-medium">Hashtags (3–5)</label>
+              <label className="block text-xs font-medium">{t("Hashtags (3–5)", "ሃሽታጎች (3–5)")}</label>
               <Input value={p.pack.hashtags.join(" ")} onChange={(e) => editPack({ hashtags: e.target.value.split(" ") })} data-testid="input-global-hashtags" />
-              <p className="text-xs text-muted-foreground">Sign-off read at the end: “I'm {a.name}, for {GLOBAL_BRAND}.” Edited the script? Tap “Create voice” again.</p>
+              <p className="text-xs text-muted-foreground">{t(`Sign-off read at the end: “I'm ${a.name}, for ${GLOBAL_BRAND}.” Edited the script? Tap “Create voice” again.`, `በመጨረሻ የሚነበበው፦ “I'm ${a.name}, for ${GLOBAL_BRAND}.” ስክሪፕቱን ካስተካከሉ “ድምፅ ፍጠር”ን እንደገና ይጫኑ።`)}</p>
             </section>
           )}
         </div>
@@ -841,23 +850,23 @@ export default function GlobalStudio() {
           <div className="rounded-xl border border-border bg-card p-3 space-y-3">
             <canvas ref={canvas} width={W} height={H} className="mx-auto block w-full max-w-[340px] rounded-xl bg-black" data-testid="canvas-global-preview" />
             <div className="flex flex-wrap justify-center gap-2">
-              <Button variant="secondary" onClick={() => makeVoice()} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-voice">{busy === "voice" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />} {busy === "voice" ? "Creating voice…" : voiceFresh ? "Voice ✓ (redo)" : "Create voice"}</Button>
-              {playing ? <Button variant="destructive" onClick={stop} data-testid="button-global-stop"><Square className="h-4 w-4" /> Stop</Button>
-                : <Button variant="outline" onClick={() => start(false)} disabled={!p.pack || !!busy} data-testid="button-global-play"><Play className="h-4 w-4" /> Preview</Button>}
+              <Button variant="secondary" onClick={() => makeVoice()} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-voice">{busy === "voice" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />} {busy === "voice" ? t("Creating voice…", "ድምፅ እየተፈጠረ…") : voiceFresh ? t("Voice ✓ (redo)", "ድምፅ ✓ (እንደገና)") : t("Create voice", "ድምፅ ፍጠር")}</Button>
+              {playing ? <Button variant="destructive" onClick={stop} data-testid="button-global-stop"><Square className="h-4 w-4" /> {t("Stop", "አቁም")}</Button>
+                : <Button variant="outline" onClick={() => start(false)} disabled={!p.pack || !!busy} data-testid="button-global-play"><Play className="h-4 w-4" /> {t("Preview", "ቅድመ እይታ")}</Button>}
               {exportPct !== null
-                ? <Button variant="destructive" onClick={() => { cancelExport.current = true; }} data-testid="button-global-cancel-export"><Loader2 className="h-4 w-4 animate-spin" /> {exportStage || `Exporting ${exportPct}%`} · Cancel</Button>
-                : <Button onClick={exportVideo} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Export video</Button>}
+                ? <Button variant="destructive" onClick={() => { cancelExport.current = true; }} data-testid="button-global-cancel-export"><Loader2 className="h-4 w-4 animate-spin" /> {exportStage || `${t("Exporting", "በመዘጋጀት ላይ")} ${exportPct}%`} · {t("Cancel", "ሰርዝ")}</Button>
+                : <Button onClick={exportVideo} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} {t("Export video", "ቪዲዮ አውጣ")}</Button>}
             </div>
-            {voiceFresh && <p className="text-center text-xs text-muted-foreground">Voice: {a.voice.replace(/^en-US-|Neural$/g, "").replace("Multilingual", " (natural)")} · {fmtSec(p.duration)}</p>}
-            {exportPct !== null && <p className="text-center text-xs text-muted-foreground">Fast export — usually much quicker than the video length. Keep this tab open.</p>}
-            {playing === "rec" && exportPct === null && <p className="text-center text-xs text-muted-foreground">Recording in real time ({fmtSec(dur)}) — keep this tab open and the screen on.</p>}
+            {voiceFresh && <p className="text-center text-xs text-muted-foreground">{t("Voice", "ድምፅ")}: {a.voice.replace(/^en-US-|Neural$/g, "").replace("Multilingual", " (natural)")} · {fmtSec(p.duration)}</p>}
+            {exportPct !== null && <p className="text-center text-xs text-muted-foreground">{t("Fast export — usually much quicker than the video length. Keep this tab open.", "ፈጣን Export — ብዙውን ጊዜ ከቪዲዮው ርዝመት ያነሰ ጊዜ ይወስዳል። ይህን ገጽ ክፍት ያድርጉት።")}</p>}
+            {playing === "rec" && exportPct === null && <p className="text-center text-xs text-muted-foreground">{t(`Recording in real time (${fmtSec(dur)}) — keep this tab open and the screen on.`, `በቀጥታ እየተቀረጸ ነው (${fmtSec(dur)}) — ገጹን ክፍት፣ ስክሪኑንም እንደበራ ያቆዩት።`)}</p>}
             {p.pack && (
               <div className={`space-y-2 rounded-lg border p-2.5 transition-colors ${video && exportedAt ? "border-amber-500/70 bg-amber-500/10 ring-2 ring-amber-400/60" : "border-border bg-secondary/40"}`} data-testid="panel-global-proof">
-                <div className="flex items-center gap-1.5 text-xs font-semibold"><ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> Source Proof & Archive</div>
-                <p className="text-[11px] text-muted-foreground">{statusLabel(p.pack.proof)}{p.pack.proof?.verifiedBy && p.pack.proof.verifiedBy > 1 ? ` · Verified by ${p.pack.proof.verifiedBy} sources` : ""}{video && exportedAt ? " · Video exported — save the proof now." : ""}</p>
+                <div className="flex items-center gap-1.5 text-xs font-semibold"><ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> {t("Source Proof & Archive", "የምንጭ ማረጋገጫና ማህደር")}</div>
+                <p className="text-[11px] text-muted-foreground">{ui === "am" ? (!p.pack.proof ? "ከዜና ክፍሉ ምንጭ ጋር አልተገናኘም (የራስዎ ርዕስ/ስክሪፕት) — ራስዎ ያረጋግጡ" : p.pack.proof.status === "full-article" ? "ሙሉ ጽሑፉ ተረጋግጧል" : "የማጠቃለያ ምንጭ ብቻ — ከማተምዎ በፊት ዝርዝሩን ያረጋግጡ") : statusLabel(p.pack.proof)}{p.pack.proof?.verifiedBy && p.pack.proof.verifiedBy > 1 ? (ui === "am" ? ` · በ${p.pack.proof.verifiedBy} ምንጮች የተረጋገጠ` : ` · Verified by ${p.pack.proof.verifiedBy} sources`) : ""}{video && exportedAt ? t(" · Video exported — save the proof now.", " · ቪዲዮው ወጥቷል — አሁን ማረጋገጫውን ያስቀምጡ።") : ""}</p>
                 <div className="grid grid-cols-2 gap-2">
-                  <Button size="sm" variant={video && exportedAt ? "default" : "outline"} onClick={copyProofDoc} data-testid="button-global-proof-copy">{proofCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {proofCopied ? "Copied ✓" : "Copy for Google Docs"}</Button>
-                  <Button size="sm" variant="outline" onClick={downloadProofDoc} data-testid="button-global-proof-download"><FileText className="h-4 w-4" /> Download Proof (.docx)</Button>
+                  <Button size="sm" variant={video && exportedAt ? "default" : "outline"} onClick={copyProofDoc} data-testid="button-global-proof-copy">{proofCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {proofCopied ? t("Copied ✓", "ተቀድቷል ✓") : t("Copy for Google Docs", "ለGoogle Docs ቅዳ")}</Button>
+                  <Button size="sm" variant="outline" onClick={downloadProofDoc} data-testid="button-global-proof-download"><FileText className="h-4 w-4" /> {t("Download Proof (.docx)", "ማረጋገጫ አውርድ (.docx)")}</Button>
                 </div>
               </div>
             )}
@@ -866,15 +875,15 @@ export default function GlobalStudio() {
           {/* 4. Share / post — same final step as the Amharic page */}
           {video && (
             <div className="rounded-xl border border-border bg-card p-3 space-y-2" data-testid="panel-global-share">
-              <h3 className="text-sm font-semibold">4 · Share & post</h3>
+              <h3 className="text-sm font-semibold">{t("4 · Share & post", "4 · አጋራና ፖስት አድርግ")}</h3>
               <video src={video.url} controls playsInline className="w-full rounded" />
-              {video.converting && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> Making the MP4 for all platforms…</p>}
-              {video.sharePrep && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> Making a lighter copy for the phone's share menu (Android allows up to ~50 MB)…</p>}
+              {video.converting && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> {t("Making the MP4 for all platforms…", "ለሁሉም መድረኮች MP4 እየተሠራ…")}</p>}
+              {video.sharePrep && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> {t("Making a lighter copy for the phone's share menu (Android allows up to ~50 MB)…", "ለስልኩ ማጋሪያ ቀለል ያለ ቅጂ እየተሠራ (Android እስከ ~50 MB ይፈቅዳል)…")}</p>}
               <div className="grid grid-cols-2 gap-2">
-                <Button onClick={shareVideo} disabled={video.converting || video.sharePrep} data-testid="button-global-share">{video.sharePrep ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} {video.sharePrep ? "Preparing…" : "Share"}</Button>
-                <a href={video.url} download={video.name} className="block"><Button variant="secondary" className="w-full" data-testid="button-global-download"><Download className="h-4 w-4" /> Download</Button></a>
+                <Button onClick={shareVideo} disabled={video.converting || video.sharePrep} data-testid="button-global-share">{video.sharePrep ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} {video.sharePrep ? t("Preparing…", "በመዘጋጀት ላይ…") : t("Share", "አጋራ")}</Button>
+                <a href={video.url} download={video.name} className="block"><Button variant="secondary" className="w-full" data-testid="button-global-download"><Download className="h-4 w-4" /> {t("Download", "አውርድ")}</Button></a>
               </div>
-              <p className="text-[11px] text-muted-foreground">Share opens your phone's menu (TikTok, YouTube, Instagram, Facebook, WhatsApp…). The caption and hashtags are copied automatically — just paste.</p>
+              <p className="text-[11px] text-muted-foreground">{t("Share opens your phone's menu (TikTok, YouTube, Instagram, Facebook, WhatsApp…). The caption and hashtags are copied automatically — just paste.", "“አጋራ” የስልክዎን ምናሌ ይከፍታል (TikTok, YouTube, Instagram, Facebook, WhatsApp…)። መግለጫውና ሃሽታጎቹ በራሳቸው ይቀዳሉ — Paste ብቻ ያድርጉ።")}</p>
               <div className="flex flex-wrap gap-1.5">
                 {PLATFORMS.map((x) => (
                   <a key={x.id} href={x.url} target="_blank" rel="noopener noreferrer" onClick={() => { void navigator.clipboard?.writeText(postCaption).catch(() => {}); }} className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-secondary" data-testid={`link-global-${x.id}`}><ExternalLink className="h-3 w-3" /> {x.label}</a>
@@ -885,22 +894,22 @@ export default function GlobalStudio() {
 
           {p.pack && (
             <div className="rounded-xl border border-border bg-card p-3 space-y-2">
-              <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Post template</h3>
-                <Button size="sm" variant="ghost" onClick={copyPost} data-testid="button-global-copy">{copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} Copy</Button></div>
+              <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">{t("Post template", "የፖስት ጽሑፍ")}</h3>
+                <Button size="sm" variant="ghost" onClick={copyPost} data-testid="button-global-copy">{copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {t("Copy", "ቅዳ")}</Button></div>
               <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded bg-secondary/60 p-2 text-xs" data-testid="text-global-post">{post}</pre>
             </div>
           )}
 
           {p.pack && (
             <div className="rounded-xl border border-border bg-card p-3 space-y-1.5" data-testid="panel-global-checks">
-              <h3 className="text-sm font-semibold">Viral & account-safety check</h3>
+              <h3 className="text-sm font-semibold">{t("Viral & account-safety check", "የቫይራልና የአካውንት ደህንነት ፍተሻ")}</h3>
               {checks.map((c) => (
                 <div key={c.label} className="flex items-start gap-2 text-xs">
                   {c.ok ? <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-green-600" /> : <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />}
-                  <div><span className="font-medium">{c.label}</span>{c.tip ? <span className="text-muted-foreground"> · {c.tip}</span> : null}</div>
+                  <div><span className="font-medium">{ui === "am" ? (CHECK_AM[c.label] || c.label) : c.label}</span>{c.tip ? <span className="text-muted-foreground"> · {c.tip}</span> : null}</div>
                 </div>
               ))}
-              <p className="pt-1 text-[11px] text-muted-foreground">Tip: post 1–3 times a day at consistent times, reply to early comments, and turn on “AI-generated content” labels where the platform asks.</p>
+              <p className="pt-1 text-[11px] text-muted-foreground">{t("Tip: post 1–3 times a day at consistent times, reply to early comments, and turn on “AI-generated content” labels where the platform asks.", "ምክር፦ በቀን 1–3 ጊዜ በተመሳሳይ ሰዓት ይለጥፉ፣ ለመጀመሪያ አስተያየቶች መልስ ይስጡ፣ መድረኩ በሚጠይቅበት ቦታ “AI-generated content” የሚለውን ያብሩ።")}</p>
             </div>
           )}
         </div>
