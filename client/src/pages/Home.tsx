@@ -1856,7 +1856,7 @@ function ArticleReadNote({ r, seconds, busy, onPaste }: { r: AmRead; seconds: nu
   return (
     <div className={`rounded-lg border p-3 text-xs ${r.full ? "border-emerald-500/40 bg-emerald-500/5" : "border-amber-500/50 bg-amber-500/10"}`} data-testid="panel-article-read">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium">{r.full ? `✅ ሙሉ ጽሑፍ ተስቧል · ${r.pulledWords} ቃላት ከ${r.sources.filter((x) => x.words >= 60).length} ምንጭ` : `⚠️ ${r.notice}`} → ስክሪፕት {r.scriptWords} ቃላት (≈ {min} ደቂቃ){r.unverifiedRemoved ? ` · ${r.unverifiedRemoved} ያልተረጋገጠ ዓረፍተ ነገር ወጥቷል` : ""}</span>
+        <span className="font-medium">{r.full ? `✅ ሙሉ ጽሑፍ ተስቧል · ${r.pulledWords} ቃላት ከ${r.sources.filter((x) => x.words >= 60).length} ምንጭ` : `⚠️ ${r.notice}`} → ስክሪፕት {r.scriptWords} ቃላት (≈ {min} ደቂቃ){r.unverifiedRemoved ? ` · ${r.unverifiedRemoved} ያልተረጋገጠ ዓረፍተ ነገር ወጥቷል` : ""}{r.figuresMissing?.length ? ` · ⚠️ በስክሪፕቱ ያልገቡ ቁጥሮች፦ ${r.figuresMissing.join("፣ ")}` : ""}</span>
         <button type="button" className="text-primary hover:underline" onClick={() => setOpen(!open)} data-testid="button-article-read-details">{open ? "ደብቅ" : "ዝርዝር"}</button>
       </div>
       {open && (

@@ -6,6 +6,14 @@ import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews,
 import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom";
 import { scriptJSON, sysFor } from "./features";
 
+// stray characters from other writing systems (the model occasionally leaks e.g. Bengali letters into Amharic words)
+const clean = (t: string) => t.replace(/[\u0370-\u03FF\u0400-\u052F\u0590-\u08FF\u0900-\u0DFF\u0E00-\u0FFF\u1000-\u109F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]+/g, "").replace(/\s{2,}/g, " ").trim();
+/** figures (2+ digits) in the article that the script does not contain */
+function missingNumbers(source: string, out: string): string[] {
+  const norm = (n: string) => n.replace(/,/g, "").replace(/\.$/, "");
+  const have = out.replace(/,/g, "");
+  return Array.from(new Set((source.match(/\d[\d,.]*\d/g) || []).map(norm).filter((n) => n.length >= 2 && !/^(19|20)\d\d$/.test(n) && !have.includes(n))));
+}
 type Ctx = { llmJSON: (s: string, p: string) => Promise<any>; SYS: string; fail: (res: Response, e: any) => void };
 type Src = { name: string; badge?: string; url: string; words: number; method: string; status: string; error?: string; role: "primary" | "corroborating" };
 
@@ -110,28 +118,40 @@ STRUCTURE (use only the parts the material supports):
 ${lengthRule}
 TRANSLATION (English sources): translate into natural, clear Amharic news language. Keep every number, amount, name, title, place and date EXACTLY as in the source (e.g. 7.735 billion birr = 7.735 ቢሊዮን ብር; 14 individuals = 14 ግለሰቦች). Do not round or change any figure.
 FORBIDDEN: padding or filler such as "ተጨማሪ መረጃዎች እየወጡ ሲሆን ዝርዝሮች ገና በመጣራት ላይ ናቸው", "ጉዳዩን እየተከታተልን ነው", "details are developing"; repeating the same fact; anything not in the material (no outside background, no guessed causes, no invented quotes or numbers).
+NUMBERS: write every number, amount, percentage and year as digits (e.g. 6,000 ብር, 14, 7.735) so they can be checked against the source.
 Each body sentence is one subtitle line (8–16 words). Also give 2 alternative hooks.${studio === "panel" ? `\n"speakers" lists who says each line, in order: hook, every body line, cta (values "A" or "B", alternate).` : ""}
 Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B"]' : ""}}`;
       const grounding = `${g.title} ${g.summary} ${g.texts.map((t) => t.text).join(" ")}`;
       let data: any = await scriptJSON(ctx.llmJSON, ctx.SYS, prompt, "am", grounding);
       const allOut = (d: any) => [d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta].join(" \n ");
-      let bad = inventedNumbers(allOut(data), grounding);
-      if (bad.length) { data = await ctx.llmJSON(sysFor(ctx.SYS, "am"), `${prompt}\n\nIMPORTANT: your previous draft contained numbers that are NOT in the source material: ${bad.join(", ")}. Remove or correct them. Every number must appear in the material.`); bad = inventedNumbers(allOut(data), grounding); }
+      // completeness + accuracy of figures: every number in the article must be in the script, and none may be invented
+      const srcText = g.texts.length ? g.texts.map((t) => t.text).join(" ") : `${g.title} ${g.summary}`;
+      const missing = (d: any) => missingNumbers(srcText, allOut(d));
+      let bad = inventedNumbers(allOut(data), grounding), miss = missing(data);
+      if (bad.length || miss.length) {
+        const fix = `${prompt}\n\nIMPORTANT — revise your previous draft:${bad.length ? `\n- It contained numbers that are NOT in the source material: ${bad.join(", ")}. Remove or correct them.` : ""}${miss.length ? `\n- It left out these figures that ARE in the material: ${miss.slice(0, 15).join(", ")}. Add sentences that report each of them correctly, with what they refer to.` : ""}\nKeep everything else accurate and complete.`;
+        const d2 = await ctx.llmJSON(sysFor(ctx.SYS, "am"), fix);
+        const b2 = inventedNumbers(allOut(d2), grounding), m2 = missing(d2);
+        if (Array.isArray(d2?.body) && d2.body.length && b2.length + m2.length < bad.length + miss.length) { data = d2; bad = b2; miss = m2; }
+      }
       // safety nets: no filler sentences; drop any line still carrying an invented number
       let body: string[] = dropFiller((Array.isArray(data?.body) ? data.body : []).map((x: any) => String(x || "").trim()));
       let droppedLines = 0;
       if (bad.length) { const n0 = body.length; body = body.filter((l) => !bad.some((n) => l.replace(/,/g, "").includes(n))); droppedLines = n0 - body.length; }
       const hook = dropFiller([String(data?.hook || "")])[0] || "";
-      const cta = dropFiller([String(data?.cta || "")])[0] || "";
-      const script: any = { title: String(data?.title || g.title).trim(), hook, body, cta, altHooks: Array.isArray(data?.altHooks) ? data.altHooks.slice(0, 3) : [] };
+      // the writer's closing sentence ends the body; the CTA line itself is the anchor's Mizan Media sign-off (added in the browser)
+      const closing = dropFiller([String(data?.cta || "")])[0] || "";
+      if (closing && !body.includes(closing)) body.push(closing);
+      const script: any = { title: clean(String(data?.title || g.title)), hook: clean(hook), body: body.map(clean).filter(Boolean), cta: "", altHooks: Array.isArray(data?.altHooks) ? data.altHooks.slice(0, 3).map((x: any) => clean(String(x || ""))) : [] };
+      body = script.body;
       if (studio === "panel" && Array.isArray(data?.speakers)) script.speakers = data.speakers.slice(0, body.length + 2);
-      const scriptWords = wordCount([hook, ...body, cta].join(" "));
+      const scriptWords = wordCount([script.hook, ...body].join(" "));
       res.json({
         script,
         seconds: Math.max(20, Math.round((scriptWords / 1.9) / 5) * 5), // ≈1.9 spoken Amharic words per second
         article: {
           full, pulledWords: g.pulled, primaryWords: g.primaryWords, scriptWords, sources: g.sources,
-          unverifiedRemoved: droppedLines,
+          unverifiedRemoved: droppedLines, figuresMissing: miss.slice(0, 10),
           notice: full ? "" : "ሙሉ ጽሑፍ አልተገኘም — አጭር መረጃ ብቻ፤ ከፈለጉ ሙሉውን ጽሑፍ ይለጥፉ",
         },
       });
