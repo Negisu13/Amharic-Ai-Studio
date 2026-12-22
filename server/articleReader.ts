@@ -113,10 +113,31 @@ function bestContainer(html: string): string {
   }
   return best;
 }
+/** the largest run of ADJACENT <p> paragraphs — article bodies are contiguous, sidebars/related lists are not */
 function densest(html: string): string {
-  const body = html.replace(/<(script|style|noscript|svg|nav|footer|header|aside|form)[\s\S]*?<\/\1>/gi, " ");
-  return paragraphs(body).filter((p) => p.length >= 60).join("\n\n");
+  const body = html.replace(/<(script|style|noscript|svg|nav|footer|header|aside|form|figure|iframe)[\s\S]*?<\/\1>/gi, " ");
+  const ps = Array.from(body.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)).map((m) => ({ at: m.index || 0, end: (m.index || 0) + m[0].length, t: strip(m[1]) }))
+    .filter((x) => x.t.length >= 25 && !BOILER.test(x.t));
+  let best: string[] = [], cur: string[] = [], last = -1;
+  const flush = () => { if (wordCount(cur.join(" ")) > wordCount(best.join(" "))) best = cur; cur = []; };
+  for (const x of ps) {
+    const gap = last < 0 ? 0 : body.slice(last, x.at).replace(/<\/?(div|span|strong|b|em|i|a|br|section)\b[^>]*>/gi, "").replace(/\s+/g, "").length;
+    if (last >= 0 && gap > 400) flush(); // something other than text sits between them → a new block
+    cur.push(x.t); last = x.end;
+  }
+  flush();
+  return Array.from(new Set(best)).join("\n\n");
 }
+/** debug: which containers hold how much text (to tune selectors for a site) */
+export function containerReport(html: string) {
+  const out: { tag: string; words: number; start: string }[] = [];
+  for (const m of Array.from(html.matchAll(/<(div|section|article|main)\b[^>]*(class|id)=["']([^"']*(content|post|article|entry|body|text|story|news|detail|main|single)[^"']*)["'][^>]*>/gi)).slice(0, 150)) {
+    const txt = paragraphs(balanced(html, m.index || 0)).join(" ");
+    out.push({ tag: `${m[1]}.${m[3].slice(0, 70)}`, words: wordCount(txt), start: txt.slice(0, 80) });
+  }
+  return out.sort((a, b) => b.words - a.words).slice(0, 12);
+}
+export async function fetchPage(url: string) { return fetchHtml(await resolveGoogleNews(url)); }
 
 /** read one article page; `rssText` (full RSS content:encoded) is used when it beats the page */
 export async function readArticle(url: string, rssText = ""): Promise<ReadResult> {
