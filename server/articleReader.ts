@@ -46,17 +46,21 @@ async function fetchHtml(url: string): Promise<{ html: string; url: string }> {
 // ---------------------------------------------------------------- Google News link → publisher URL
 export const gnTrace: string[] = [];
 const trace = (m: string) => { gnTrace.push(`${new Date().toISOString().slice(11, 19)} ${m}`); if (gnTrace.length > 20) gnTrace.shift(); };
+let gnBlockedUntil = 0; // Google answered 429: stop asking for a while (asking again only extends the block)
 export async function resolveGoogleNews(u: string): Promise<string> {
   if (!/news\.google\.com\/(rss\/)?articles\//.test(u)) return u;
+  if (Date.now() < gnBlockedUntil && !/^CBMi.{0,6}aHR0/.test(u.split("/articles/")[1] || "")) { /* old-style ids decode offline below */ }
   const id = u.split("/articles/")[1].split(/[?#]/)[0];
   try {
     const raw = Buffer.from(id.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("latin1");
     const m = raw.match(/https?:\/\/[\x21-\x7e]+/); if (m && !m[0].includes("news.google.")) return m[0].replace(/[\x00-\x20"]+.*$/, "");
   } catch { /* new-style id */ }
+  if (Date.now() < gnBlockedUntil) return u;
   try {
     const pr = await fetch(`https://news.google.com/articles/${id}`, { headers: HEADERS, signal: AbortSignal.timeout(12_000) });
     const page = await pr.text();
     const sg = page.match(/data-n-a-sg="([^"]+)"/)?.[1], ts = page.match(/data-n-a-ts="([^"]+)"/)?.[1];
+    if (pr.status === 429 || /google\.com\/sorry/.test(pr.url)) gnBlockedUntil = Date.now() + 30 * 60_000;
     if (!sg || !ts) { trace(`article page ${pr.status} ${pr.url.slice(0, 60)} len=${page.length} no sg/ts: ${page.replace(/\s+/g, " ").slice(0, 160)}`); return u; }
     const req = [[["Fbv4je", `["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],"X","X",1,[1,1,1],1,1,null,0,0,null,0],"${id}",${ts},"${sg}"]`, null, "generic"]]];
     const r = await fetch("https://news.google.com/_/DotsSplashUi/data/batchexecute", { method: "POST", headers: { ...HEADERS, "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" }, body: `f.req=${encodeURIComponent(JSON.stringify(req))}`, signal: AbortSignal.timeout(12_000) });

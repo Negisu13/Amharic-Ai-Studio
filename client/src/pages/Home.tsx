@@ -757,14 +757,14 @@ export default function Home() {
     setCustomTopic(""); setGuard(null); up(patch); setStep(2); writeFromArticle({ ...data, ...patch });
   };
   /** "ጻፍ" from the live newsroom: the server reads the FULL article (+ corroborating reports) and the script follows its depth */
-  const writeFromArticle = (d: ProjectData) => {
+  const writeFromArticle = (d: ProjectData, pastedText = "") => {
     const ns = d.newsSource;
     if (!ns?.badge || (d.language && d.language !== "am")) return genScript(d);
     return run("script", async () => {
       const template = library.find((t) => t.name === d.template)?.text || "";
       const r = await postJSON<{ script: Script; seconds: number; article: AmRead }>("/api/amharic/write", {
         story: { id: ns.storyId, url: ns.link, title: ns.title, source: ns.source, badge: ns.badge, summary: ns.summary, publishedAt: ns.at, others: ns.others || [] },
-        studio: d.studio, brand: d.brand, template,
+        studio: d.studio, brand: d.brand, template, pastedText,
       });
       const s = signScript(d, normalizeSpeakers(r.script, d.studio));
       const segs = buildSegments(s, 0);
@@ -942,7 +942,7 @@ export default function Home() {
       </div>
       {busy === "script" && !s && <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground" data-testid="text-writing">{data.newsSource?.badge ? <><Loader2 className="h-4 w-4 animate-spin" /> ሙሉውን ጽሑፍ ከ{data.newsSource.source} እያነበብኩ ነው፤ ከዚያ ስክሪፕቱን እጽፋለሁ…</> : "AI ስክሪፕቱን በአማርኛ እየጻፈ ነው..."}</div>}
       {busy === "script" && s && data.newsSource?.badge && <div className="flex items-center gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> ሙሉውን ጽሑፍ እንደገና እያነበብኩና እየጻፍኩ ነው…</div>}
-      {data.newsSource?.read && <ArticleReadNote r={data.newsSource.read} seconds={data.seconds} />}
+      {data.newsSource?.read && <ArticleReadNote r={data.newsSource.read} seconds={data.seconds} busy={!!busy} onPaste={(t) => writeFromArticle(data, t)} />}
       {s && (
         <>
           <div className="space-y-1.5">
@@ -1849,8 +1849,9 @@ export default function Home() {
 }
 
 /** what "ጻፍ" pulled from the source(s): words read, full text or not, script length — shown above the script, never inside it */
-function ArticleReadNote({ r, seconds }: { r: AmRead; seconds: number }) {
+function ArticleReadNote({ r, seconds, busy, onPaste }: { r: AmRead; seconds: number; busy: boolean; onPaste: (text: string) => void }) {
   const [open, setOpen] = useState(false);
+  const [paste, setPaste] = useState("");
   const min = Math.max(0.1, Math.round(seconds / 6) / 10);
   return (
     <div className={`rounded-lg border p-3 text-xs ${r.full ? "border-emerald-500/40 bg-emerald-500/5" : "border-amber-500/50 bg-amber-500/10"}`} data-testid="panel-article-read">
@@ -1860,8 +1861,14 @@ function ArticleReadNote({ r, seconds }: { r: AmRead; seconds: number }) {
       </div>
       {open && (
         <ul className="mt-2 space-y-1">
-          {r.sources.map((x, i) => <li key={i}><b>{x.role === "primary" ? "ዋና" : "ተጨማሪ"}፦ {x.name}</b> {x.badge ? `(${x.badge})` : ""} — {x.words} ቃላት · {x.status === "ok" ? "ሙሉ" : x.status === "short" ? "አጭር" : "አልተነበበም"}{x.method ? ` · ${x.method}` : ""}{x.error ? ` · ${x.error}` : ""} <a href={x.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">↗</a></li>)}
+          {r.sources.map((x, i) => <li key={i} data-testid={`read-source-${i}`}><b>{x.role === "primary" ? "ዋና" : "ተጨማሪ"}፦ {x.name}</b> {x.badge ? `(${x.badge})` : ""} — {x.words} ቃላት · {x.status === "ok" ? "ሙሉ" : x.status === "short" ? "አጭር" : "አልተነበበም"}{x.method ? ` · ${x.method}` : ""}{x.error ? ` · ${x.error}` : ""} <a href={x.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">↗</a></li>)}
         </ul>
+      )}
+      {!r.full && (
+        <div className="mt-2 space-y-1.5" data-testid="panel-paste-article">
+          <Textarea value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="ሙሉውን የዜና ጽሑፍ ከድረ-ገጹ ገልብጠው እዚህ ይለጥፉ…" className="min-h-[120px] text-sm" data-testid="input-paste-article" />
+          <Button size="sm" onClick={() => onPaste(paste)} disabled={busy || paste.trim().split(/\s+/).length < 40} data-testid="button-paste-article">በተለጠፈው ጽሑፍ እንደገና ጻፍ</Button>
+        </div>
       )}
     </div>
   );

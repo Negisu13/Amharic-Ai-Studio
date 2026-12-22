@@ -54,7 +54,10 @@ async function gather(body: any) {
   const sources: Src[] = [];
   const texts: { name: string; text: string }[] = [];
 
-  const prim = await readStory(primaryUrl, mem?.sourceKey || primaryPub?.key, title, mem ? amRssText(mem.id) : "");
+  // the creator pasted the article (site blocked us): that text is the primary source
+  const pasted = String(body?.pastedText || "").replace(/\r/g, "").trim().slice(0, 30_000);
+  const prim = pasted ? { url: primaryUrl, text: pasted, words: wordCount(pasted), method: "pasted by the creator", status: wordCount(pasted) >= 150 ? "ok" : "short", error: undefined } as ReadResult
+    : await readStory(primaryUrl, mem?.sourceKey || primaryPub?.key, title, mem ? amRssText(mem.id) : "");
   sources.push({ name, badge, url: prim.url || primaryUrl, words: prim.words, method: prim.method, status: prim.status, error: prim.error, role: "primary" });
   if (prim.text) texts.push({ name, text: prim.text });
 
