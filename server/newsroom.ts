@@ -503,14 +503,6 @@ export function registerNewsroom(app: Express) {
   }));
 
   // source health (which feeds answer, how fresh, errors) — used to verify the matrix on the live server
-  // reader diagnostics: what is stored for one story and what a fresh read gets (no secrets, public article text only)
-  app.get("/api/newsroom/read-debug", wrap(async (req, res) => {
-    const id = Number(req.query.id); if (!id) return res.status(400).json({ message: "id required" });
-    const row = (await q("SELECT id, source_id, source_url, full_text_status, length(coalesce(full_text,'')) AS stored FROM news_items WHERE id=$1", [id]))[0];
-    if (!row) return res.status(404).json({ message: "not found" });
-    const t0 = Date.now(); const a = await readArticle(row.source_url).catch((e: any) => ({ status: "threw", error: String(e?.message || e), words: 0 } as any));
-    res.json({ ...row, fresh: { status: a.status, words: a.words, error: a.error, url: a.url, ms: Date.now() - t0 } });
-  }));
   app.get("/api/newsroom/sources", wrap(async (_req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const saved = dbOk ? new Map((await q("SELECT * FROM news_sources")).map((r) => [r.id, r])) : new Map();
