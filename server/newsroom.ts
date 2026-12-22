@@ -56,7 +56,7 @@ export const SOURCES: Src[] = [
   { id: "bbc-sport", name: "BBC Sport", tier: "major", url: "https://feeds.bbci.co.uk/sport/rss.xml", cats: ["sports"], every: SLOW },
   { id: "aljazeera", name: "Al Jazeera", tier: "major", url: "https://www.aljazeera.com/xml/rss/all.xml", cats: ["world"], every: FAST },
   { id: "dw", name: "DW", tier: "major", url: "https://rss.dw.com/rdf/rss-en-all", cats: ["world"], every: MID },
-  { id: "ft", name: "Financial Times", tier: "major", url: "https://www.ft.com/world?format=rss", cats: ["world", "economy"], every: SLOW },
+  { id: "ft", name: "Financial Times", tier: "major", url: "https://www.ft.com/world?format=rss", cats: ["world"], every: SLOW },
   { id: "bloomberg", name: "Bloomberg", tier: "major", url: GQ("site:bloomberg.com"), cats: ["economy"], every: GOOGLE, domain: ["bloomberg.com"] },
   { id: "nyt-world", name: "The New York Times", tier: "major", url: "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", cats: ["world"], every: FAST },
   { id: "nyt-us", name: "The New York Times · U.S.", tier: "major", url: "https://rss.nytimes.com/services/xml/rss/nyt/US.xml", cats: ["us"], every: MID },
@@ -71,7 +71,8 @@ export const SOURCES: Src[] = [
   { id: "guardian-tech", name: "The Guardian · Tech", tier: "major", url: "https://www.theguardian.com/uk/technology/rss", cats: ["tech"], every: SLOW },
   { id: "guardian-sport", name: "The Guardian · Sport", tier: "major", url: "https://www.theguardian.com/uk/sport/rss", cats: ["sports"], every: SLOW },
   { id: "npr", name: "NPR", tier: "major", url: "https://feeds.npr.org/1001/rss.xml", cats: ["us", "world"], every: MID },
-  { id: "africa-wire", name: "Africa · wires", tier: "wire", url: GQ("(Ethiopia OR Eritrea OR Sudan OR Somalia OR \"Horn of Africa\") (site:reuters.com OR site:apnews.com OR site:bbc.com OR site:aljazeera.com)"), cats: ["africa", "world"], every: GOOGLE, domain: WIRE_DOMAINS },
+  { id: "africa-wire", name: "Africa · wires", tier: "wire", url: GQ("(Ethiopia OR Eritrea OR Sudan OR Somalia OR \"Horn of Africa\") (site:reuters.com OR site:apnews.com OR site:bbc.com OR site:aljazeera.com)"), cats: ["world"], every: GOOGLE, domain: WIRE_DOMAINS },
+  { id: "africa-press", name: "Africa · press", tier: "major", url: GQ("(Africa OR Ethiopia OR Kenya OR Nigeria OR Sudan OR Somalia OR \"African Union\") (site:aljazeera.com OR site:dw.com OR site:france24.com OR site:bbc.com)"), cats: ["world"], every: GOOGLE, domain: WIRE_DOMAINS },
   // ---- Tier 3 — leaders & high-profile figures (statements reported by wires; official offices above) ----
   { id: "leaders-wire", name: "Leaders · wires", tier: "leader", url: GQ(leaderQ), cats: ["leaders", "world", "politics"], every: GOOGLE, domain: WIRE_DOMAINS },
   { id: "vip-wire", name: "VIPs · wires", tier: "leader", url: GQ(vipQ), cats: ["leaders", "world"], every: GOOGLE, domain: WIRE_DOMAINS },
@@ -80,31 +81,40 @@ const sourceList = (): Src[] => { try { const x = process.env.NEWSROOM_SOURCES_J
 
 // ======================================================================= classification
 const RX = {
-  africa: /\b(ethiopia|ethiopian|addis ababa|tigray|amhara|oromia|eritrea|sudan|south sudan|somalia|somaliland|djibouti|kenya|nigeria|egypt|congo|drc|uganda|rwanda|tanzania|ghana|senegal|mali|niger|burkina faso|sahel|libya|tunisia|algeria|morocco|south africa|zimbabwe|mozambique|cameroon|chad|horn of africa|african union|africa|african)\b/i,
-  us: /\b(u\.s\.|united states|americans?|washington|white house|congress|senate|house of representatives|pentagon|supreme court|federal reserve|fbi|trump|vance|rubio|democrats?|republicans?|gop)\b/i,
-  politics: /\b(election|vote|parliament|congress|senate|minister|president|prime minister|government|policy|sanctions?|diplomat|talks|treaty|ceasefire|coalition|opposition|campaign|legislation|bill)\b/i,
-  economy: /\b(econom|inflation|interest rates?|central bank|gdp|markets?|stocks?|shares|oil prices?|trade|tariffs?|jobs|unemployment|imf|world bank|budget|debt|currency|dollar|bitcoin|earnings)\b/i,
-  tech: /\b(ai|artificial intelligence|openai|google|apple|microsoft|nvidia|meta|chip|semiconductor|software|cyber|hack|smartphone|tesla|spacex|robot|tech)\b/i,
-  sports: /\b(football|soccer|nba|nfl|mlb|premier league|champions league|world cup|olympic|tennis|golf|cricket|marathon|athletics|fifa|uefa|grand slam|match|tournament)\b/i,
-  analysis: /\b(analysis|explainer|explained|what we know|why it matters|what to know|q&a|in depth|the big picture)\b/i,
+  africa: /\b(ethiopian?s?|addis ababa|tigray|amhara|oromia|afar region|eritreans?|eritrea|sudan(ese)?|south sudan|khartoum|darfur|somalia|somali|mogadishu|somaliland|puntland|djibouti|kenyan?s?|nairobi|nigerian?s?|lagos|abuja|egypt(ian)?s?|cairo|dr congo|congolese|congo|kinshasa|ugandan?s?|kampala|rwandan?s?|kigali|tanzanian?s?|ghanaian?s?|ghana|senegal(ese)?|malian?|bamako|niger|niamey|burkina faso|sahel|libyan?s?|tripoli|tunisian?s?|algerian?s?|morocc(o|an)s?|south africa(n)?s?|pretoria|johannesburg|zimbabwe(an)?s?|mozambique|cameroon(ian)?s?|n'?djamena|zambian?s?|malawi|angolan?s?|namibian?s?|botswana|madagascar|burundi|horn of africa|african union|ecowas|igad|afcfta|africa|africans?)\b/i,
+  us: /(\bu\.s\.|\b(usa|united states|americans?|washington|white house|congress(ional)?|senate|senators?|house of representatives|pentagon|supreme court|federal reserve|fbi|cia|ice agents?|trump|vance|rubio|hegseth|democrats?|republicans?|gop|new york|california|texas|florida|chicago|seattle|los angeles|nfl|nba|mlb)\b)/i,
+  politics: /\b(elections?|electoral|votes?|voters|voting|parliament(ary)?|congress|senate|ministers?|president(ial)?|prime minister|government|policy|sanctions?|diplomat(s|ic)?|treaty|ceasefire|coalition|opposition|campaign|legislation|lawmakers|referendum|cabinet|coup|summit)\b/i,
+  economy: /\b(econom(y|ic|ies|ists?)|inflation|interest rates?|rate (hike|cut)s?|central bank|gdp|recession|stock markets?|markets wrap|stocks?|shares|bonds?|oil prices?|gold prices?|trade (deal|war)|tariffs?|jobs report|unemployment|imf|world bank|budget|debt|currency|dollar|bitcoin|crypto|earnings|investors?|credit facility|bank(ing)?)\b/i,
+  tech: /\b(ai|a\.i\.|artificial intelligence|openai|anthropic|chatgpt|google|apple|microsoft|nvidia|meta platforms|chips?|semiconductors?|software|cyber(attack|security)?s?|hack(ers?|ed|ing)?|smartphones?|iphone|tesla|spacex|robots?|robotics|tech(nology)?|startups?|data cent(er|re)s?|quantum)\b/i,
+  sports: /\b(football|soccer|nba|nfl|mlb|nhl|premier league|champions league|la liga|serie a|bundesliga|world cup|olympics?|tennis|golf|cricket|test match|wickets?|innings|marathon|athletics|fifa|uefa|grand slam|tournament|playoffs?|super bowl|quarterback|touchdown|rugby|boxing|ufc|formula one|f1|grand prix|afl|coach|striker|goalkeeper|transfer window|patriots|chiefs|lakers|knicks|arsenal|liverpool|chelsea|man(chester)? (united|city)|real madrid|barcelona)\b/i,
+  analysis: /\b(analysis|explainer|explained|what we know|why it matters|what to know|q&a|in depth|the big picture|how .{3,40} (works|happened)|opinion)\b|\|\s*[A-Z][a-z]+ [A-Z][a-z]+$/i,
 };
 const LEADER_RX = new RegExp(`\\b(${LEADER_NAMES.map((n) => n.split(" ").slice(-1)[0].replace(/[-]/g, "\\-")).join("|")})\\b`, "i");
+// Feeds whose whole remit is one topic may tag every item with it; everything else must earn a tag from its own headline/lede.
+const SOURCE_SCOPED = new Set(["official", "leaders", "africa", "us", "economy", "tech", "sports"]);
+const lede = (summary: string) => (summary.split(/(?<=[.!?])\s|\s•\s/)[0] || "").slice(0, 220);
 function classify(src: Src, title: string, summary: string): { category: string; categories: string[] } {
-  const text = `${title} ${summary}`, set = new Set(src.cats);
-  if (src.tier === "official") set.add("official");
+  const head = `${title} ${lede(summary)}`, set = new Set<string>();
+  for (const c of src.cats) if (SOURCE_SCOPED.has(c) || c === "politics") set.add(c);
+  if (src.tier === "official") set.add("official"); else set.delete("official");
   if (src.tier === "leader" || LEADER_RX.test(title)) set.add("leaders");
-  for (const k of ["africa", "us", "politics", "economy", "tech", "sports", "analysis"] as const) if (RX[k].test(k === "analysis" ? title : text)) set.add(k);
-  if (!set.has("sports") && !set.has("tech")) set.add("world");
+  for (const k of ["africa", "us", "politics", "economy", "tech", "sports"] as const) if (RX[k].test(k === "us" ? head.replace(/\bUS\b/g, "U.S.") : head)) set.add(k);
+  if (RX.analysis.test(title)) set.add("analysis");
+  if (set.has("sports")) { set.delete("politics"); }
+  if (!set.has("sports") && !set.has("tech") && (src.cats.includes("world") || set.has("africa") || !set.has("us"))) set.add("world");
   const order = ["official", "leaders", "africa", "us", "politics", "economy", "tech", "sports", "analysis", "world"];
   const categories = order.filter((c) => set.has(c));
   return { category: categories[0] || "world", categories };
 }
+// Google-News scraped official sites also return menu pages and other-language editions: keep English news headlines only.
+const englishHeadline = (t: string) => !/[\u0600-\u06FF\u1200-\u137F\u0400-\u04FF]/.test(t) && /\b(the|of|and|to|in|with|for|on|at|by|from|is|as|a|an|new|says?|holds?|meets?)\b/i.test(t) && t.split(/\s+/).length >= 5;
 
 // ======================================================================= parsing
-const unxml = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, " ")
+const unxml = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+  .replace(/<\/li>\s*(?=<li[\s>])/gi, " • ").replace(/<\/(p|h\d|div)>\s*(?=<(p|ul|ol|div|h\d)[\s>])/gi, " • ").replace(/<\/?(ul|ol)[^>]*>/gi, " ").replace(/<[^>]+>/g, " ")
   .replace(/&nbsp;/gi, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
   .replace(/&#(\d+);/g, (_m, d) => String.fromCodePoint(Number(d))).replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCodePoint(parseInt(h, 16)))
-  .replace(/&amp;/g, "&").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim();
+  .replace(/&amp;/g, "&").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").replace(/\s*Continue reading\.*…?\s*$/i, "").replace(/(\s•\s*)+$/, "").replace(/^(\s*•\s)+/, "").replace(/(\s•){2,}\s/g, " • ").trim();
 const tagText = (x: string, t: string) => unxml(unxml((x.match(new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)</${t}>`, "i")) || [])[1] || ""));
 const attr = (x: string, t: string, a: string, where?: RegExp) => {
   for (const m of Array.from(x.matchAll(new RegExp(`<${t}\\b([^>]*)/?>`, "gi")))) { if (where && !where.test(m[1])) continue; const v = m[1].match(new RegExp(`${a}\\s*=\\s*["']([^"']+)["']`, "i")); if (v) return v[1].replace(/&amp;/g, "&"); }
@@ -202,6 +212,7 @@ async function ingestNow(src: Src, parsed: Parsed[]): Promise<number> {
   let added = 0; const now = Date.now();
   for (const it of parsed) {
     let title = it.title.replace(/\s+/g, " ").trim(); if (!title || title.length < 12 || JUNK.test(title) || title.split(" ").length < 4) continue;
+    if (src.domain && src.tier === "official" && !englishHeadline(title)) continue;
     const published = Date.parse(it.published); if (!published || isNaN(published)) continue;          // no valid date → rejected
     const ageH = (now - published) / 3600e3; if (ageH > MAX_AGE_H || ageH < -0.25) continue;            // older than 72 h (or in the future) → rejected
     let sourceName = src.name, tier: Tier = src.tier;
@@ -281,6 +292,24 @@ async function poll(src: Src) {
   }
 }
 
+// re-apply the current classifier to everything stored (fixes tags written by older rules; drops non-English/menu pages)
+async function reclassifyStored() {
+  try {
+    const byId = new Map(sourceList().map((x) => [x.id, x]));
+    const rows = await q("SELECT id, source_id, source_tier, title, summary, categories, category, cluster_id FROM news_items WHERE published_at >= now() - interval '72 hours'");
+    let changed = 0, dropped = 0; const touched = new Set<number>();
+    for (const r of rows) {
+      const src = byId.get(r.source_id); if (!src) continue;
+      if ((src.domain && src.tier === "official" && !englishHeadline(r.title)) || JUNK.test(r.title)) { await q("DELETE FROM news_items WHERE id=$1", [r.id]); dropped++; if (r.cluster_id) touched.add(Number(r.cluster_id)); continue; }
+      const summary = unxml(String(r.summary || ""));
+      const { category, categories } = classify({ ...src, tier: r.source_tier }, r.title, summary);
+      if (summary !== r.summary || category !== r.category || categories.join() !== (r.categories || []).join()) { await q("UPDATE news_items SET category=$1, categories=$2, summary=$3 WHERE id=$4", [category, categories, summary, r.id]); changed++; }
+    }
+    for (const c of Array.from(touched)) await q(`UPDATE news_items SET source_count=(SELECT COUNT(DISTINCT source_name) FROM news_items WHERE cluster_id=$1) WHERE cluster_id=$1`, [c]);
+    console.log(`[newsroom] reclassified ${changed} stored stories, dropped ${dropped} non-news/non-English rows`);
+  } catch (e: any) { console.error("[newsroom] reclassify:", e.message); }
+}
+
 // ---------- Google News links → the outlet's real article URL (gentle background queue, newest first) ----------
 const resolveQueue: number[] = [];
 async function resolveNext() {
@@ -340,6 +369,7 @@ async function startWorker() {
     UPDATE news_items SET source_name=regexp_replace(source_name, '\\.(com|org|net)$', '') WHERE source_name ~ '\\.(com|org|net)$';
     UPDATE news_items SET source_tier=CASE WHEN source_name IN ('Reuters','AP News','AFP') THEN 'wire' ELSE 'major' END WHERE source_id IN ('africa-wire','leaders-wire','vip-wire');
     DELETE FROM news_items WHERE title ~* '(news and video from|^breaking news, world news)';`).catch((e) => console.error("[newsroom] tidy:", e.message));
+  await reclassifyStored();
   await purge(); setInterval(purge, 60 * 60_000).unref();
   setInterval(() => broadcast("status", statusPayload()), 15_000).unref();
   console.log(`[newsroom] worker started · ${list.length} sources`);
@@ -354,7 +384,8 @@ function toStory(rows: any[]) {
   const bySource = new Map<string, any>(); for (const r of rows) if (!bySource.has(r.source_name)) bySource.set(r.source_name, r);
   const sources = Array.from(bySource.values()).map((r) => ({ id: Number(r.id), name: r.source_name, tier: r.source_tier, url: r.source_url, published_at: new Date(r.published_at).toISOString(), title: r.title }));
   const first = rows.reduce((m, r) => Math.min(m, +new Date(r.published_at)), Infinity), latest = rows.reduce((m, r) => Math.max(m, +new Date(r.published_at)), 0);
-  const cats = Array.from(new Set(rows.flatMap((r) => r.categories || [])));
+  const tally = new Map<string, number>(); for (const r of rows) for (const c of r.categories || []) tally.set(c, (tally.get(c) || 0) + 1);
+  const cats = Array.from(tally.keys()).filter((c) => (rep.categories || []).includes(c) || (tally.get(c) || 0) * 2 > rows.length);
   const independent = new Set(sources.map((s) => s.name.split(" · ")[0])).size; // one outlet counts once (NYT World + NYT US = 1)
   return {
     id: Number(rep.id), cluster_id: Number(rep.cluster_id || rep.id), title: rep.title, summary: rep.summary, source_name: rep.source_name, source_tier: rep.source_tier, source_url: rep.source_url,

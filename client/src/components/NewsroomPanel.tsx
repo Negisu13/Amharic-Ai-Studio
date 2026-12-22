@@ -50,15 +50,20 @@ export function NewsroomPanel({ cat, onCat, busy, onWrite, fallback, onItems }: 
   useEffect(() => { const t = setTimeout(() => setQq(q.trim()), 300); return () => clearTimeout(t); }, [q]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
 
+  const seq = useRef(0);
   async function load(silent = false) {
+    const my = ++seq.current;
     if (!silent) setLoading(true);
     try {
       const u = new URLSearchParams({ view, cat, ...(view === "history" && qq ? { q: qq } : {}), ...(view === "history" && source ? { source } : {}) });
       const r = await fetch(`${API_BASE}/api/newsroom/stories?${u}`, { cache: "no-store" });
-      const j: Resp = await r.json(); setData(j); if (j.lastChecked) setLastChecked(j.lastChecked);
-    } catch { /* offline — keep what we have */ } finally { setLoading(false); }
+      const j: Resp = await r.json();
+      if (my !== seq.current) return; // a newer tab/filter was chosen meanwhile — never show this older answer
+      setData(j); if (j.lastChecked) setLastChecked(j.lastChecked);
+    } catch { /* offline — keep what we have */ } finally { if (my === seq.current) setLoading(false); }
   }
-  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [view, cat, qq, source]);
+  // switching tab/filter: clear the old list first so another category's stories are never shown under this tab
+  useEffect(() => { setData((d) => d && { ...d, items: [] }); void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [view, cat, qq, source]);
   useEffect(() => { onItems?.(data?.items || []); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [data]);
 
   // real-time push: a new or newly-corroborated story appears at the top the moment the server stores it
@@ -93,7 +98,7 @@ export function NewsroomPanel({ cat, onCat, busy, onWrite, fallback, onItems }: 
   }, []);
 
   const ago = lastChecked ? Math.max(0, Math.round((now - +new Date(lastChecked)) / 1000)) : null;
-  const items = data?.items || [];
+  const items = (data?.items || []).filter((s) => cat === "breaking" || s.categories.includes(cat)); // strict: only this tab's category
   const persistent = data?.persistent !== false;
   const toggle = (id: number) => setOpen((o) => { const n = new Set(o); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const cats = useMemo(() => GLOBAL_CATEGORIES, []);
