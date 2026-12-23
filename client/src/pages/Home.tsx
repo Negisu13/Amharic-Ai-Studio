@@ -203,7 +203,7 @@ export default function Home() {
   const [reviewComment, setReviewComment] = useState("");
   const [downloadName, setDownloadName] = useState("");
   // title / caption / hashtags that belong to the finished video (news, prank or lyrics video), so the Post screen is never empty
-  type PostMeta = { name: string; title: string; caption: string; hashtags: string[]; external?: boolean };
+  type PostMeta = { name: string; title: string; caption: string; hashtags: string[]; external?: boolean; cg?: string };
   const [postMeta, setPostMeta] = useState<PostMeta | null>(null);
   const [postAsk, setPostAsk] = useState(false);
   const [guard, setGuard] = useState<Guard>(null);
@@ -472,7 +472,7 @@ export default function Home() {
   });
   const tiktokUpload = () => run("tiktok", async () => {
     const meta = await ensureMeta();
-    const r = await api<any>("POST", "/api/tiktok/upload", { video: downloadName, projectId: pid }, cgH());
+    const r = await api<any>("POST", "/api/tiktok/upload", { video: downloadName, projectId: pid }, pubH());
     copy(`${meta.caption}\n\n${meta.hashtags.join(" ")}`); // TikTok's inbox upload cannot carry a caption: it is copied for pasting
     toast({ title: "ወደ TikTok Inbox ተልኳል", description: `መግለጫውና ታጎቹ ተቀድተዋል — በTikTok መተግበሪያህ ውስጥ ረቂቁን ከፍተህ ለጥፋቸው (publish_id: ${r.publishId})።` });
   });
@@ -519,11 +519,13 @@ export default function Home() {
     return { caption, hashtags };
   };
   /** Ask "Video is ready! Shall I take you to Post?" for any finished video. */
+  /** publish header: a prank/music video carries the token issued for that exact file; a news render uses the page token */
+  const pubH = (): Record<string, string> => (postMeta?.external && postMeta.name === downloadName ? (postMeta.cg ? { "x-compliance": postMeta.cg } : {}) : cgH());
   const offerPost = (m: PostMeta) => { setDownloadName(m.name); setDownload(`/api/download/${m.name}`); setPostMeta(m); setPostAsk(true); };
   const publishAll = () => run("publish", async () => {
     const targets = platformsOf(data);
     const meta = await ensureMeta();
-    const r = await api<{ results: { platform: string; ok: boolean; mode: string; message: string; ref?: string }[] }>("POST", "/api/publish", { video: downloadName, platforms: targets, caption: meta.caption, title: (postMeta?.name === downloadName && postMeta.title) || s?.title || data.topic, hashtags: meta.hashtags, projectId: pid }, cgH());
+    const r = await api<{ results: { platform: string; ok: boolean; mode: string; message: string; ref?: string }[] }>("POST", "/api/publish", { video: downloadName, platforms: targets, caption: meta.caption, title: (postMeta?.name === downloadName && postMeta.title) || s?.title || data.topic, hashtags: meta.hashtags, projectId: pid }, pubH());
     setPublishRes(r.results);
     const posted = { ...(data.posted || {}) };
     r.results.forEach((x) => { if (x.ok) posted[x.platform] = { at: new Date().toISOString(), ref: x.ref }; });
@@ -723,10 +725,10 @@ export default function Home() {
   }, [data]);
   const cgPayload = useMemo<GatePayload | null>(() => (s ? {
     ref: String(pid || ""), lang: data.language === "en" ? "en" : "am", title: s.title || data.topic || "", hook: s.hook || "", script: scriptText(s),
-    caption: data.check?.caption || "", hashtags: data.check?.hashtags || [],
+    caption: data.check?.caption || "", hashtags: data.check?.hashtags || [], thumbnail_text: data.check?.thumbnailText || "", thumbnail_url: data.thumbUrl || "",
     source: data.newsSource ? { name: data.newsSource.source || "", url: data.newsSource.link || "", at: data.newsSource.at || "" } : null,
     sources: (data.newsSource?.read?.sources || []).filter((x: any) => x.url).map((x: any) => ({ name: x.name, url: x.url, at: "" })),
-  } : null), [s, pid, data.language, data.topic, data.check?.caption, data.check?.hashtags, data.newsSource]);
+  } : null), [s, pid, data.language, data.topic, data.check?.caption, data.check?.hashtags, data.check?.thumbnailText, data.thumbUrl, data.newsSource]);
   /** rule 14 fix: the outlet's name at the start of the title and the caption (the hook already carries it from the writer) */
   const cgAutoFix = () => {
     const src = (data.newsSource?.source || "").trim(); if (!src || !s) return;
@@ -741,7 +743,7 @@ export default function Home() {
     { ok: !!data.check && !checkStale, t: "የቅርብ ጊዜ የደህንነት ፍተሻ ተካሂዷል" },
     { ok: !!data.check && data.check.status !== "red", t: "ፍተሻው ቀይ (የተከለከለ) አይደለም" },
     { ok: data.approval.aiLabel, t: "AI ይዘት መሆኑን በመድረኩ ላይ ለማሳወቅ ተስማምቻለሁ (AIGC label)" },
-    { ok: !!cgToken, t: "TikTok የሕግ ፍተሻ (22 ሕጎች) አልፏል — ያለዚህ ማጽደቅ/Export/ማተም አይቻልም" },
+    { ok: !!cgToken, t: "ሚዛን Heal Patrol (TikTok · YouTube · Facebook) አልፏል — ያለዚህ ማጽደቅ/Export/ማተም አይቻልም" },
     { ok: data.approval.by.trim().length > 1, t: "የአጽዳቂው ስም ገብቷል" },
     ...(needsConsent ? [{ ok: consentOk, t: "የፊት/ድምጽ ባለቤት ፈቃድ ተመዝግቧል" }] : []),
     ...(authStatus.data?.hasUsers ? [{ ok: !!me && (me.role === "approver" || me.role === "admin"), t: "እንደ አጽዳቂ ወይም አስተዳዳሪ ገብተሃል" }] : []),
@@ -1812,12 +1814,12 @@ export default function Home() {
       <ErrorBoundary label="Prank Studio" onReset={() => setPrankOpen(false)}>
       <PrankStudio open={prankOpen} onOpenChange={setPrankOpen} onExported={(r) => {
         setPrankOpen(false);
-        offerPost({ name: r.name, title: (r.caption.split("\n")[0] || "ፕራንክ").slice(0, 90), caption: r.caption, hashtags: r.hashtags, external: true });
+        offerPost({ name: r.name, title: (r.caption.split("\n")[0] || "ፕራንክ").slice(0, 90), caption: r.caption, hashtags: r.hashtags, external: true, cg: r.cg });
       }} />
       </ErrorBoundary>
       <MusicStudio open={musicOpen} onOpenChange={setMusicOpen} logoUrl={data.logoUrl} onVideo={(r) => {
         setMusicOpen(false);
-        offerPost({ name: r.name, title: r.title, caption: r.caption, hashtags: r.hashtags, external: true });
+        offerPost({ name: r.name, title: r.title, caption: r.caption, hashtags: r.hashtags, external: true, cg: r.cg });
       }} onUse={(t) => up({ music: { volume: data.music?.volume ?? 0.3, duck: data.music?.duck ?? true, style: "custom", url: t.url, name: t.title, lyrics: t.lyrics } })} />
       <Dialog open={postAsk} onOpenChange={setPostAsk}>
         <DialogContent className="max-h-[90vh] overflow-y-auto" data-testid="dialog-post-ask">

@@ -1,5 +1,6 @@
 // Music / lyrics video maker: a 9:16 video as long as the song, with a title + producer cover, an audio-reactive background,
 // karaoke-style synchronized Amharic lyrics inside the TikTok safe zone, a permanent AI badge, then export -> post.
+import { ComplianceGate, type GatePayload } from "@/components/ComplianceGate";
 import { shareVideoFile } from "@/lib/share";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { media, postJSON } from "@/lib/studio";
@@ -31,7 +32,7 @@ const PLATFORMS = [
 ];
 
 export type LyricTrack = { url: string; title: string; lyrics: string };
-export type VideoExport = { name: string; title: string; caption: string; hashtags: string[] };
+export type VideoExport = { name: string; title: string; caption: string; hashtags: string[]; cg?: string };
 type Cue = { text: string; start: number; end: number };
 
 /** Strip section tags ([Verse 1], (Chorus)) and empty lines. */
@@ -93,6 +94,12 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
   const [res, setRes] = useState<Record<string, { ok: boolean; message: string }>>({});
   const [sending, setSending] = useState("");
   const [copied, setCopied] = useState(false);
+  // Mizan Heal Patrol: the video is only exported (and posted) after title, lyrics, caption and tags pass the check
+  const [cgTok, setCgTok] = useState<string | null>(null);
+  const [aiLbl, setAiLbl] = useState(true); // AI music + permanent "AI" badge
+  const cgRef = useRef(""); cgRef.current = cgTok || "";
+  const [pubTok, setPubTok] = useState("");
+  const session = useRef(`music-${Math.random().toString(36).slice(2, 10)}`);
 
   const [logoOv, setLogoOv] = useState<string>(() => { try { return localStorage.getItem("lyricsLogo") || ""; } catch { return ""; } });
   const [logoBusy, setLogoBusy] = useState(false);
@@ -227,10 +234,10 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
     x.r.onstop = async () => {
       try {
         const ext = x.mime.includes("mp4") ? "mp4" : "webm"; const blob = new Blob(x.chunks, { type: x.mime });
-        const r = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1`, { method: "POST", headers: { "Content-Type": blob.type, ...authHeaders() }, body: blob });
-        if (!r.ok) throw new Error((await r.text()).slice(0, 200)); const j = await r.json(); setFile(j.name); setPost(true);
+        const r = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1`, { method: "POST", headers: { "Content-Type": blob.type, ...authHeaders(), ...(cgRef.current ? { "x-compliance": cgRef.current } : {}) }, body: blob });
+        if (!r.ok) throw new Error(((await r.json().catch(() => null))?.message || "").slice(0, 200) || `HTTP ${r.status}`); const j = await r.json(); setFile(j.name); setPost(true); setPubTok(j.publish_token || "");
         // finished: hand the video with its title, producer credit, caption and hashtags to the "ready to post?" prompt
-        onExported({ name: j.name, title, caption: fullCaption(), hashtags: tagList() }); onOpenChange(false);
+        onExported({ name: j.name, title, caption: fullCaption(), hashtags: tagList(), cg: j.publish_token || "" }); onOpenChange(false);
       } catch (e: any) { toast({ title: "ቪዲዮው አልወጣም", description: String(e?.message || e).slice(0, 200), variant: "destructive" }); }
       finally { setBusy(false); }
     };
@@ -276,10 +283,11 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
     const credit = producer.trim() && !base.includes(producer.trim()) ? `\nፕሮዲውሰር / Producer: ${producer.trim()}` : "";
     return `${base}${credit}\n\n🤖 በ AI የተሰራ / AI-generated`;
   };
+  const cgPayload = useMemo<GatePayload>(() => ({ ref: session.current, lang: "am", title: title || "ሙዚቃ", caption: fullCaption(), hashtags: tagList(), script: lyrics.slice(0, 6000) }), [title, caption, producer, tags, lyrics]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = async (platforms: string[]) => {
     setSending(platforms.length > 1 ? "all" : platforms[0]);
     try {
-      const r = await fetch(`${API_BASE}/api/publish`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ video: `/api/media/${file}`, platforms, caption: fullCaption(), title, hashtags: tagList() }) });
+      const r = await fetch(`${API_BASE}/api/publish`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders(), ...(pubTok ? { "x-compliance": pubTok } : {}) }, body: JSON.stringify({ video: `/api/media/${file}`, platforms, caption: fullCaption(), title, hashtags: tagList() }) });
       if (!r.ok) throw new Error((await r.json().catch(() => ({ message: r.statusText }))).message);
       const j = await r.json(); const m: any = { ...res }; (j.results || []).forEach((x: any) => (m[x.platform] = { ok: x.ok, message: x.message }));
       setRes(m); try { await navigator.clipboard.writeText(`${fullCaption()}\n\n${tagList().join(" ")}`); setCopied(true); } catch {}
@@ -300,7 +308,7 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
             <div className="flex gap-2">
               {!playing ? (<>
                 <Button className="flex-1" variant="secondary" onClick={() => start(false)} disabled={busy || !dur} data-testid="button-lyrics-play"><Play className="h-4 w-4" /> ተጫወት</Button>
-                <Button className="flex-1" onClick={() => start(true)} disabled={busy || !dur} data-testid="button-lyrics-record">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />} {busy ? "እየወጣ ነው..." : "ቪዲዮ አውጣ"}</Button>
+                <Button className="flex-1" onClick={() => start(true)} disabled={busy || !dur || !cgTok} data-testid="button-lyrics-record">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />} {busy ? "እየወጣ ነው..." : "ቪዲዮ አውጣ"}</Button>
               </>) : <Button className="w-full" variant="destructive" onClick={stopAll}><Square className="h-4 w-4" /> አቁም</Button>}
             </div>
             {dur > 0 && <p className="text-center text-xs text-muted-foreground">ርዝመት {Math.floor(dur / 60)}:{String(Math.floor(dur % 60)).padStart(2, "0")} — ቪዲዮው እስኪያልቅ ድረስ መጠበቅ ያስፈልጋል</p>}
@@ -323,6 +331,8 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
             <Textarea rows={5} value={lyrics} onChange={(e) => setLyrics(e.target.value)} placeholder="ግጥም (እያንዳንዱ መስመር በየተራ ይታያል)" data-testid="input-lyrics-text" />
             <Textarea rows={2} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="መግለጫ" />
             <Input value={tags} onChange={(e) => setTags(e.target.value)} />
+            <ComplianceGate module="prank_music" payload={cgPayload} onToken={setCgTok} aiLabeled={aiLbl} onAiLabeled={setAiLbl} />
+            {!cgTok && !file && <p className="text-xs text-red-600" data-testid="text-lyrics-locked">🔒 «ቪዲዮ አውጣ» የሚከፈተው ፍተሻው ሲያልፍ ብቻ ነው።</p>}
             {post && file && (
               <div className="space-y-2 rounded-lg border-2 border-primary p-3" data-testid="panel-lyrics-post">
                 <div className="text-sm font-semibold">ቪዲዮው ተዘጋጅቷል! ወደ Post ልምራህ?</div>
@@ -341,7 +351,7 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" asChild><a href={media(`/api/download/${file}`)} download><Download className="h-4 w-4" /> አውርድ</a></Button>
                   <Button size="sm" variant="outline" onClick={async () => { await navigator.clipboard.writeText(`${fullCaption()}\n\n${tagList().join(" ")}`).catch(() => {}); setCopied(true); }}><Copy className="h-4 w-4" /> {copied ? "ተቀድቷል" : "መግለጫ ቅዳ"}</Button>
-                  <Button size="sm" variant="outline" onClick={() => { onExported({ name: file, title, caption: fullCaption(), hashtags: tagList() }); onOpenChange(false); }} data-testid="button-lyrics-handoff">ወደ ማጽደቅና መላክ ገጽ</Button>
+                  <Button size="sm" variant="outline" onClick={() => { onExported({ name: file, title, caption: fullCaption(), hashtags: tagList(), cg: pubTok }); onOpenChange(false); }} data-testid="button-lyrics-handoff">ወደ ማጽደቅና መላክ ገጽ</Button>
                 </div>
                 <p className="text-[11px] text-muted-foreground">ያልተገናኘ መድረክ ካለ «አውርድና በእጅ ጫን» ይላል፤ መግለጫው ራሱ ይቀዳል — በመተግበሪያው ውስጥ ለጥፈው።</p>
               </div>

@@ -11,22 +11,26 @@ import { lazy, Suspense, useState } from "react";
 const GlobalStudio = lazy(() => import("@/components/GlobalStudio"));
 // Mizan Desk (editorial & verification) — its own module, loaded only when chosen
 const MizanDesk = lazy(() => import("@/components/MizanDesk"));
+// Mizan Heal Patrol: policy watcher + live gate dashboard
+const HealPatrol = lazy(() => import("@/components/HealPatrol"));
 
-/** "አማርኛ ገጽ | English Page | ሚዛን ዴስክ" switch above the separate pages. */
+/** "አማርኛ ገጽ | English Page | ሚዛን ዴስክ | Heal Patrol" switch above the separate pages. */
 function PageSwitch() {
-  const [page, setPage] = useState<"am" | "en" | "desk">(() => { try { const v = localStorage.getItem("mizanPage"); return v === "en" || v === "desk" ? v : "am"; } catch { return "am"; } });
-  const pick = (v: "am" | "en" | "desk") => { setPage(v); try { localStorage.setItem("mizanPage", v); } catch { /* ignore */ } window.scrollTo(0, 0); };
+  const [page, setPage] = useState<"am" | "en" | "desk" | "heal">(() => { try { const v = localStorage.getItem("mizanPage"); return v === "en" || v === "desk" || v === "heal" ? v : "am"; } catch { return "am"; } });
+  const pick = (v: "am" | "en" | "desk" | "heal") => { setPage(v); try { localStorage.setItem("mizanPage", v); } catch { /* ignore */ } window.scrollTo(0, 0); };
   return (
     <>
       <div className="relative z-40 flex justify-center border-b border-border bg-background/95 px-3 py-1.5 backdrop-blur" data-testid="bar-page-switch">
-        <div className="inline-flex overflow-hidden rounded-full border border-border text-sm">
-          <button type="button" onClick={() => pick("am")} className={`px-4 py-1 ${page === "am" ? "bg-primary text-primary-foreground" : ""}`} data-testid="button-page-am">አማርኛ ገጽ</button>
-          <button type="button" onClick={() => pick("en")} className={`px-4 py-1 ${page === "en" ? "bg-primary text-primary-foreground" : ""}`} data-testid="button-page-en">English Page</button>
-          <button type="button" onClick={() => pick("desk")} className={`px-4 py-1 ${page === "desk" ? "bg-primary text-primary-foreground" : ""}`} data-testid="button-page-desk">ሚዛን ዴስክ</button>
+        <div className="inline-flex overflow-hidden rounded-full border border-border text-[13px] sm:text-sm">
+          <button type="button" onClick={() => pick("am")} className={`px-2.5 py-1 sm:px-4 ${page === "am" ? "bg-primary text-primary-foreground" : ""}`} data-testid="button-page-am">አማርኛ ገጽ</button>
+          <button type="button" onClick={() => pick("en")} className={`px-2.5 py-1 sm:px-4 ${page === "en" ? "bg-primary text-primary-foreground" : ""}`} data-testid="button-page-en">English Page</button>
+          <button type="button" onClick={() => pick("desk")} className={`px-2.5 py-1 sm:px-4 ${page === "desk" ? "bg-primary text-primary-foreground" : ""}`} data-testid="button-page-desk">ሚዛን ዴስክ</button>
+          <button type="button" onClick={() => pick("heal")} className={`px-2.5 py-1 sm:px-4 ${page === "heal" ? "bg-primary text-primary-foreground" : ""}`} data-testid="button-page-heal">Heal Patrol</button>
         </div>
       </div>
       {page === "am" ? <Home /> : page === "en" ? <Suspense fallback={<div className="p-8 text-center text-sm">Loading Mizan Media Global…</div>}><GlobalStudio /></Suspense>
-        : <Suspense fallback={<div className="p-8 text-center text-sm">Loading ሚዛን ዴስክ…</div>}><MizanDesk /></Suspense>}
+        : page === "desk" ? <Suspense fallback={<div className="p-8 text-center text-sm">Loading ሚዛን ዴስክ…</div>}><MizanDesk /></Suspense>
+        : <Suspense fallback={<div className="p-8 text-center text-sm">Loading Heal Patrol…</div>}><HealPatrol /></Suspense>}
     </>
   );
 }

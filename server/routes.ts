@@ -7,7 +7,7 @@ import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { storage, sqlite } from "./storage";
-import { geminiEnabled, geminiText, geminiTTS, geminiImage, geminiMusic, NO_AI_MESSAGE, QuotaError } from "./gemini";
+import { geminiEnabled, geminiText, geminiTTS, geminiImage, geminiMusic, geminiVision, NO_AI_MESSAGE, QuotaError } from "./gemini";
 import { insertProjectSchema } from "@shared/schema";
 import { registerAvatar } from "./avatar";
 import { registerGlobal } from "./global";
@@ -18,7 +18,8 @@ import { registerSite, setSiteAI } from "./site";
 import { registerNewsroom } from "./newsroom";
 import { registerAmNewsroom } from "./amNewsroom";
 import { registerAmWrite } from "./amWrite";
-import { registerCompliance, requireCompliance } from "./complianceGate";
+import { registerCompliance, requireCompliance, requirePublishToken, makeToken } from "./complianceGate";
+import { registerHealPatrol } from "./healPatrol";
 import { registerFeatures, LANGS, scriptJSON, sysFor, speak } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
 
@@ -167,13 +168,15 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   const PUB = [path.resolve(process.cwd(), "dist/public"), path.resolve(process.cwd(), "client/public")].find((d) => fs.existsSync(path.join(d, "presenters"))) || path.resolve(process.cwd(), "client/public");
   for (const sub of ["presenters", "backdrops", "studio"]) app.use(`/api/assets/${sub}`, (_req, res, next) => { res.setHeader("Access-Control-Allow-Origin", "*"); res.setHeader("Cache-Control", _req.path.endsWith(".json") ? "no-cache" : "public, max-age=86400"); next(); }, express.static(path.join(PUB, sub)));
 
-  // ---- TikTok Compliance Gate (22 rules, no override) — registered BEFORE the routes it guards
-  registerCompliance(app, { llmJSON });
-  // Amharic page: approval, the news render (bumpers=1) and publishing of a news render (*-io.mp4) need an "allowed" token
+  // ---- Mizan Heal Patrol (TikTok 22 + YouTube 3 + Facebook 3 + promoted policy updates, no override) — registered BEFORE the routes it guards
+  registerCompliance(app, { llmJSON, vision: geminiVision, media: MEDIA });
+  registerHealPatrol(app, { llmJSON });
+  // Amharic page: approval and the news render (bumpers=1) need an "allowed" Amharic-page token
   app.post("/api/projects/:id/approve", requireCompliance("amharic_page", (r) => String(r.params.id)));
-  app.post("/api/export", (req, res, next) => (req.query.bumpers === "1" ? requireCompliance("amharic_page")(req, res, next) : next()));
-  const newsVideo = (req: any) => /-io\.mp4$/i.test(path.basename(String(req.body?.video || "")));
-  app.post(["/api/publish", "/api/tiktok/upload"], (req, res, next) => (newsVideo(req) ? requireCompliance("amharic_page")(req, res, next) : next()));
+  // every other video export (Prank Studio, music/lyrics video) needs an "allowed" Prank/Music token
+  app.post("/api/export", (req, res, next) => (req.query.bumpers === "1" ? requireCompliance("amharic_page")(req, res, next) : req.query.video === "1" ? requireCompliance("prank_music")(req, res, next) : next()));
+  // nothing reaches TikTok / YouTube / Facebook / Instagram without a token for that video (news render or that exact prank/music file)
+  app.post(["/api/publish", "/api/tiktok/upload"], requirePublishToken());
   // English page: the finished MP4 (voice + picture) is only made for a checked script
   app.post("/api/global/finish", requireCompliance("english_page"));
   // Mizan Desk: verification and the hand-off copy to the pages
@@ -412,7 +415,9 @@ Return ONE JSON object: {"topic":"...","script":${sb.shape},"check":${cb.shape},
         const b = `amharic-studio-${id}-io.mp4`;
         if (await addBumpers(path.join(MEDIA, out), path.join(MEDIA, b), PUB)) final = b;
       }
-      res.json({ name: final, download: `/api/download/${final}` });
+      // a Prank/Music export gets a publish token bound to exactly this file
+      const cg = (req as any).compliance;
+      res.json({ name: final, download: `/api/download/${final}`, ...(cg?.m === "prank_music" ? { publish_token: makeToken("prank_music", final, cg.a) } : {}) });
     } catch (e) { fail(res, e); }
   });
 

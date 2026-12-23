@@ -92,7 +92,7 @@ function userFromReq(req: Request): User | null {
 export function audit(user: string | null, action: string, projectId: number | null, detail = "") {
   sqlite.prepare("INSERT INTO audit_log (at, user, action, project_id, detail) VALUES (?,?,?,?,?)").run(now(), user, action, projectId, detail.slice(0, 500));
 }
-function requireRole(req: Request, res: Response, roles: string[]): User | null | false {
+export function requireRole(req: Request, res: Response, roles: string[]): User | null | false {
   if (usersCount() === 0) return null; // owner mode: no team configured yet
   const u = userFromReq(req);
   if (!u) { res.status(401).json({ message: "እባክህ መጀመሪያ ግባ (Login)" }); return false; }

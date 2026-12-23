@@ -4,6 +4,7 @@
 // Studios only send DRAFTS; nothing appears on the site until an admin (NEWS_ADMIN_PASSWORD) publishes it.
 // Own tables (site_*), own routes; it does not use or change Mizan Reward or Mizan Desk.
 import express, { type Express, type Request, type Response, type NextFunction } from "express";
+import { screen } from "./complianceGate";
 import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
@@ -717,6 +718,10 @@ Return JSON: {"title":"...","summary":"...","paragraphs":["...","...","..."],"ca
         const paras = o.paragraphs.map((x: any) => String(x).trim()).filter(Boolean);
         o.category = topicCategory(String(o.category), `${o.title} ${o.summary} ${paras.join(" ")}`, `${o.title} ${o.summary}`);
         const ex = cleanExtras({ takeaways: o.takeaways, why: o.why, persp: o.perspectives, poll: o.poll ? { q: o.poll.q, opts: o.poll.options } : null });
+        // Mizan Heal Patrol: every Auto-Pilot story passes the same TikTok · YouTube · Facebook gate (stored in the audit log); blocked = not published
+        const cg = await screen({ module: "auto_pilot", ref: clip(r.url || c.link, 120), lang: "en", title: String(o.title), caption: String(o.summary), hook: "", script: paras.join("\n"),
+          source: { name: c.feed.name, url: r.url || c.link, at: c.at.toISOString() }, aigc: { uses_ai: true, labeled: true }, commercial: { disclosed: false } });
+        if (!cg.publish_allowed) { log.skipped++; log.items.push({ title: c.title, source: c.feed.name, why: `Heal Patrol #${cg.audit_id}: ` + cg.rules.filter((x) => x.blocking).map((x) => `${x.platform} ${x.rule_id} ${x.reason}`).join("; ").slice(0, 180) }); continue; }
         const row = await one(`INSERT INTO site_articles(status,lang,category,region,title,summary,body,source_name,source_url,source_title,studio_card,breaking,origin,published_at,takeaways,why,persp,poll)
           VALUES ('published','en',$1,$2,$3,$4,$5,$6,$7,$8,true,$9,'autopilot',now(),$10,$11,$12,$13) RETURNING id`,
           [o.category, o.region, clip(o.title, 220), clip(o.summary, 600), clip(paras.join("\n"), 40000), c.feed.name, clip(r.url || c.link, 500), clip(c.title, 300), !!o.breaking, JSON.stringify(ex.takeaways), ex.why, ex.persp ? JSON.stringify(ex.persp) : null, ex.poll ? JSON.stringify(ex.poll) : null]);

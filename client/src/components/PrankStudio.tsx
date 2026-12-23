@@ -1,6 +1,7 @@
 // Prank Studio (የፕራንክ ስቱዲዮ): split-screen / green-screen reaction videos with an AI transformation clip,
 // prank sound effects, optional live head-tracked creature face (host's OWN face), a permanent "AI" badge, and export -> publish.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ComplianceGate, type GatePayload } from "@/components/ComplianceGate";
 import { postJSON, media } from "@/lib/studio";
 import { authHeaders, API_BASE } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -175,7 +176,7 @@ function loadSrc(file: File, url: string): Promise<Src> {
   });
 }
 
-export type PrankExport = { name: string; caption: string; hashtags: string[] };
+export type PrankExport = { name: string; caption: string; hashtags: string[]; cg?: string };
 
 export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean; onOpenChange: (v: boolean) => void; onExported: (r: PrankExport) => void }) {
   const { toast } = useToast();
@@ -200,6 +201,15 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
   const [recording, setRecording] = useState(false);
   const [caption, setCaption] = useState("");
   const [tags, setTags] = useState("#ፕራንክ #Prank #MizanMedia");
+  // Mizan Heal Patrol: recording/export is locked until the caption, tags and the AI prompt pass the TikTok · YouTube · Facebook check
+  const [cgTok, setCgTok] = useState<string | null>(null);
+  const [aiLbl, setAiLbl] = useState(true); // the video always carries a permanent "AI" badge
+  const pubTok = useRef<string>("");
+  const cgRef = useRef(""); cgRef.current = cgTok || ""; // read when the recording stops (the draw loop may hold an older closure)
+  const session = useRef(`prank-${Math.random().toString(36).slice(2, 10)}`);
+  const capOf = () => (caption.trim() ? caption.trim() : "ፕራንክ! 😂") + "\n\n🤖 በ AI የተሰራ / AI-generated";
+  const tagsOf = () => { const tg = tags.split(/[\s,]+/).map((x) => x.replace(/^#*/, "")).filter(Boolean); if (!tg.some((x) => /^ai/i.test(x))) tg.push("AIgenerated"); return tg.map((x) => `#${x}`); };
+  const cgPayload = useMemo<GatePayload>(() => ({ ref: session.current, lang: "am", title: (caption.trim().split("\n")[0] || "ፕራንክ").slice(0, 90), caption: capOf(), hashtags: tagsOf(), script: prompt.trim() }), [caption, tags, prompt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cv = useRef<HTMLCanvasElement>(null);
   const R = useRef<any>({});
@@ -343,9 +353,9 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
         try {
           const ext = r.mime.includes("mp4") ? "mp4" : "webm";
           const blob = new Blob(r.chunks, { type: r.mime });
-          const res = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1`, { method: "POST", headers: { "Content-Type": blob.type, ...authHeaders() }, body: blob });
-          if (!res.ok) throw new Error((await res.text()).slice(0, 200));
-          const j = await res.json(); setExported(j.name);
+          const res = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1`, { method: "POST", headers: { "Content-Type": blob.type, ...authHeaders(), ...(cgRef.current ? { "x-compliance": cgRef.current } : {}) }, body: blob });
+          if (!res.ok) throw new Error(((await res.json().catch(() => null))?.message || (await res.text().catch(() => ""))).slice(0, 200));
+          const j = await res.json(); pubTok.current = j.publish_token || ""; setExported(j.name);
           handoffRef.current(j.name); // straight to the "ready to post?" prompt with caption + AI label
 
         } catch (e: any) { toast({ title: "ማውጣት አልተሳካም", description: String(e?.message || e).slice(0, 200), variant: "destructive" }); }
@@ -408,10 +418,7 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
     finally { setBusy(""); }
   };
   const handoff = (name = exported) => {
-    const tg = tags.split(/[\s,]+/).map((x) => x.replace(/^#*/, "")).filter(Boolean);
-    if (!tg.some((x) => /^ai/i.test(x))) tg.push("AIgenerated");
-    const cap = (caption.trim() ? caption.trim() : "ፕራንክ! 😂") + "\n\n🤖 በ AI የተሰራ / AI-generated";
-    onExported({ name, caption: cap, hashtags: tg.map((x) => `#${x}`) });
+    onExported({ name, caption: capOf(), hashtags: tagsOf(), cg: pubTok.current });
     onOpenChange(false);
   };
   const handoffRef = useRef(handoff); handoffRef.current = handoff; // latest caption/tags when the recording finishes
@@ -432,7 +439,7 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
             <div className="flex gap-2">
               {!playing ? (<>
                 <Button className="flex-1" variant="secondary" onClick={() => begin(false)} data-testid="button-prank-play"><Play className="h-4 w-4" /> ተጫወት</Button>
-                <Button className="flex-1" onClick={() => begin(true)} disabled={!!busy} data-testid="button-prank-record">{busy === "export" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />} ቅዳና አውጣ</Button>
+                <Button className="flex-1" onClick={() => begin(true)} disabled={!!busy || !cgTok} title={cgTok ? "" : "መጀመሪያ የHeal Patrol ፍተሻውን ያሳልፉ (ደረጃ 5)"} data-testid="button-prank-record">{busy === "export" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />} ቅዳና አውጣ</Button>
               </>) : <Button className="w-full" variant="destructive" onClick={recording ? finish : stop} data-testid="button-prank-stop"><Square className="h-4 w-4" /> {recording ? "አቁምና አውጣ" : "አቁም"}</Button>}
             {msg && <p className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive" data-testid="text-prank-msg">{msg}</p>}
             </div>
@@ -495,6 +502,8 @@ export function PrankStudio({ open, onOpenChange, onExported }: { open: boolean;
               <div className="text-sm font-medium">5 · መግለጫና ታጎች</div>
               <Textarea rows={2} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="መግለጫ (አማርኛ / English) — «በ AI የተሰራ» ራሱ ይጨመራል" data-testid="input-prank-caption" />
               <Input value={tags} onChange={(e) => setTags(e.target.value)} data-testid="input-prank-tags" />
+              <ComplianceGate module="prank_music" payload={cgPayload} onToken={setCgTok} aiLabeled={aiLbl} onAiLabeled={setAiLbl} />
+              {!cgTok && !exported && <p className="text-xs text-red-600" data-testid="text-prank-locked">🔒 «ቅዳና አውጣ» የሚከፈተው ፍተሻው ሲያልፍ ብቻ ነው።</p>}
               {exported ? (
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" asChild><a href={media(`/api/download/${exported}`)} download data-testid="link-prank-download"><Download className="h-4 w-4" /> አውርድ</a></Button>
