@@ -540,16 +540,29 @@ const TOPIC_RX: [string, RegExp][] = [
   ["tech", /\b(tech\w*|digital|internet|telecom\w*|software|cyber\w*|satellite|AI|artificial intelligence|startups?|smartphones?|chips?|semiconductor\w*|data cent(er|re)s?)\b/g],
   ["sports", /\b(sports?|football|soccer|league|marathon|athlet\w*|olympic\w*|tournament|fifa|caf|nba|nfl|tennis|championship|world cup|goals?|coach)\b/gi],
 ];
-function topicCategory(cat: string, text: string): string {
+/** the topic must lead the story (≥2 hits in headline + summary) and hold overall (≥3) — a passing mention of "inflation" in a diplomacy story is not enough */
+function topicCategory(cat: string, text: string, lead = ""): string {
   if (!["ethiopia", "world", "us"].includes(cat)) return cat;
-  const best = TOPIC_RX.map(([k, rx]) => [k, (text.match(rx) || []).length] as [string, number]).sort((a, b) => b[1] - a[1])[0];
-  return best[1] >= 3 ? best[0] : cat;
+  const score = (s: string, rx: RegExp) => (s.match(rx) || []).length;
+  const best = TOPIC_RX.map(([k, rx]) => [k, score(text, rx), score(lead, rx)] as [string, number, number]).sort((a, b) => b[2] - a[2] || b[1] - a[1])[0];
+  return best[2] >= 2 && best[1] >= 3 ? best[0] : cat;
 }
+const regionHome = (region: string) => (region === "us" ? "us" : ["ethiopia", "east-africa", "africa"].includes(region) ? "ethiopia" : "world");
 // one-time tidy of Auto-Pilot stories published before this rule
 void ready.then(async () => {
   if (!dbOk) return;
-  try { for (const r of await q("SELECT id, category, title, summary, body FROM site_articles WHERE origin='autopilot' AND category IN ('ethiopia','world','us')")) {
-    const c = topicCategory(r.category, `${r.title} ${r.title} ${r.summary} ${r.body}`); if (c !== r.category) await q("UPDATE site_articles SET category=$1 WHERE id=$2", [c, r.id]); } } catch { /* next start */ }
+  try {
+    // once: undo moves made by the first (too loose) version of the rule
+    if (!(await kvGet<boolean>("topic_tidy2", false))) {
+      for (const r of await q("SELECT id, category, region, title, summary, body FROM site_articles WHERE origin='autopilot' AND category IN ('economy','tech','sports') AND created_at < now()")) {
+        const home = regionHome(r.region), c = topicCategory(home, `${r.title} ${r.summary} ${r.body}`, `${r.title} ${r.summary}`);
+        if (c !== r.category) await q("UPDATE site_articles SET category=$1 WHERE id=$2", [c, r.id]);
+      }
+      await kvSet("topic_tidy2", true);
+    }
+    for (const r of await q("SELECT id, category, title, summary, body FROM site_articles WHERE origin='autopilot' AND category IN ('ethiopia','world','us')")) {
+      const c = topicCategory(r.category, `${r.title} ${r.summary} ${r.body}`, `${r.title} ${r.summary}`); if (c !== r.category) await q("UPDATE site_articles SET category=$1 WHERE id=$2", [c, r.id]); }
+  } catch { /* next start */ }
 });
 let apBusy = false;
 async function apRun(trigger: string): Promise<ApLog> {
@@ -600,7 +613,7 @@ Return JSON: {"title":"...","summary":"...","paragraphs":["...","...","..."],"ca
         if (bad.length) { o = await AIH.llmJSON(AP_SYS, `${prompt}\n\nYour previous draft failed these checks — fix every one:\n- ${bad.join("\n- ")}`); bad = apChecks(o, src); }
         if (bad.length) { log.skipped++; log.items.push({ title: c.title, source: c.feed.name, why: bad.join("; ").slice(0, 200) }); continue; }
         const paras = o.paragraphs.map((x: any) => String(x).trim()).filter(Boolean);
-        o.category = topicCategory(String(o.category), `${o.title} ${o.title} ${o.summary} ${paras.join(" ")}`);
+        o.category = topicCategory(String(o.category), `${o.title} ${o.summary} ${paras.join(" ")}`, `${o.title} ${o.summary}`);
         const ex = cleanExtras({ takeaways: o.takeaways, why: o.why, persp: o.perspectives, poll: o.poll ? { q: o.poll.q, opts: o.poll.options } : null });
         const row = await one(`INSERT INTO site_articles(status,lang,category,region,title,summary,body,source_name,source_url,source_title,studio_card,breaking,origin,published_at,takeaways,why,persp,poll)
           VALUES ('published','en',$1,$2,$3,$4,$5,$6,$7,$8,true,$9,'autopilot',now(),$10,$11,$12,$13) RETURNING id`,
