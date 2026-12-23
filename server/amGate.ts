@@ -134,7 +134,10 @@ export const dropWeekday = (l: string) => l.replace(new RegExp(`${NB}(?:ዕለ�
 // ---------------------------------------------------------------- punctuation, spelling, names, numbers
 const TYPOS: [RegExp, string][] = [
   [new RegExp(`${NB}ሆረዋል${NA}`, "g"), "ሆነዋል"], [new RegExp(`${NB}ማገገምቢያ${NA}`, "g"), "ማገገሚያ"], [new RegExp(`${NB}ሆናዋል${NA}`, "g"), "ሆኗል"],
+  [new RegExp(`${NB}ለአደጋ(?:ው)?\\s+ማገቢያ${NA}`, "g"), "ለአደጋ ምላሽ"], [new RegExp(`${NB}ብቅ\\s+(?:እንደሚሉ|ብለው|ይላሉ|አሉ)${NA}`, "g"), "ቀርበው ማብራሪያ እንደሚሰጡ"],
 ];
+// a verb glued to the word before it: "አጠናክረውቀጥለዋል" → "አጠናክረው ቀጥለዋል"
+const GLUED_VERB = new RegExp(`(${E}{3,}?(?:ው|ት|ሽ|ን|ም))(ቀጥለዋል|ቀጥሏል|ቀጥላለች|ጀምረዋል|ጀምሯል|ጀምራለች|ይገኛሉ|ይገኛል|ቆይተዋል|ቆይቷል|ነበር|ነበሩ|ሰጥተዋል|አድርገዋል|ገልጸዋል)(?![\\u1200-\\u135A])`, "g"); // letters only: "።" (U+1362) may follow
 // "ኢትዮጵያልዩ" → "ኢትዮጵያ ልዩ" (a name glued to the next word; real suffixes of ኢትዮጵያ are kept)
 const GLUE = new RegExp(`(ኢትዮጵያ)(?=[^ንናምዊውዉ\\s።፣])(${E}{2,})`, "g");
 export function punct(l: string): string {
@@ -144,6 +147,7 @@ export function spelling(l: string): { line: string; fixes: number } {
   let out = l, fixes = 0;
   for (const [rx, to] of TYPOS) out = out.replace(rx, () => { fixes++; return to; });
   out = out.replace(GLUE, (_a, a, b) => { fixes++; return `${a} ${b}`; });
+  out = out.replace(GLUED_VERB, (_a, a, b) => { fixes++; return `${a} ${b}`; });
   return { line: out, fixes };
 }
 /** "ማዕከላዊ ባንክ" → "የኢትዮጵያ ብሔራዊ ባንክ" when the story is about Ethiopia's central bank */
@@ -271,17 +275,52 @@ export function gregYears(line: string): { line: string; fixes: number } {
 // ---------------- long fee / tax lists spread over several lines; law numbers ----------------
 const FEE_RX = /(ታክስ|ግብር|መዋጮ|ተቆራጭ|ክፍያ|ቀረጥ|ቀረጥ|ዕዳ|ገቢ|fee|levy|levies|tax)/gi;
 const items = (l: string) => l.split(/፣|\s(?:እና|ና)\s|(?<=[\u1200-\u137F])ና\s/).filter((p) => /(ታክስ|ግብር|መዋጮ|ተቆራጭ|ክፍያ|ቀረጥ|fee|levy|tax)/i.test(p)).length;
-/** 3+ consecutive lines that together list more than 5 kinds of payment → {from,to,count} */
-export function feeListRun(body: string[]): { from: number; to: number; count: number } | null {
+const FEE_LINE = /(ተቆራጭ|መዋጮ|ተጨማሪ ክፍያ|ገቢ እንዲሆን|ታክስ|ክፍያ|ቀረጥ|ግብር|levy|levies|fee|tax)/i;
+/** 3+ consecutive lines about payments/deductions/taxes (in a deduction story also any line with "በመቶ"/"ብር") → {from,to,count} */
+export function feeListRun(body: string[], deductionStory = false): { from: number; to: number; count: number } | null {
+  const isFee = (l: string) => FEE_LINE.test(l) || (deductionStory && /በመቶ|(?:\d|ሺህ|ሚሊዮን)\s*ብር/.test(l));
   let best: { from: number; to: number; count: number } | null = null;
   for (let i = 0; i < body.length; i++) {
     let j = i, n = 0;
-    while (j < body.length && (body[j].match(FEE_RX) || []).length >= 1 && items(body[j]) >= 1) { n += Math.max(1, items(body[j])); j++; }
-    if (j - i >= 3 && n > 5 && (!best || n > best.count)) best = { from: i, to: j - 1, count: n };
+    while (j < body.length && isFee(body[j])) { n += Math.max(1, items(body[j])); j++; }
+    if (j - i >= 3 && (!best || j - i > best.to - best.from + 1)) best = { from: i, to: j - 1, count: n };
     if (j > i) i = j - 1;
   }
   return best;
 }
+/** a total the sources state for a list, e.g. "17 የሚጠጉ የገቢ ምንጮች" → "17" */
+export function listTotals(src: string): string[] {
+  const out = new Set<string>();
+  for (const m of Array.from(src.matchAll(/(\d{1,3})\s*(?:የሚጠጉ|ገደማ|ያህል|በላይ|ያክል)?\s*(?:የገቢ\s+ምንጮች|የገቢ\s+አይነቶች|የገቢ\s+ዓይነቶች|ዓይነት|አይነት|ዓይነቶች|አይነቶች|ታክሶች|መዋጮዎች|ክፍያዎች|ተቆራጮች)/g))) out.add(m[1]);
+  for (const m of Array.from(src.matchAll(/(\d{1,3})\s+(?:different\s+|kinds of\s+|types of\s+)?(?:taxes|levies|fees|contributions|deductions|revenue sources)/gi))) out.add(m[1]);
+  return Array.from(out).slice(0, 4);
+}
+
+// heavy news concepts the model must not add when no source mentions them
+const CONCEPTS: [RegExp, RegExp, string][] = [
+  [/የ?ዋጋ\s*ንረት|ግሽበት|ኢንፍሌሽን/, /ዋጋ\s*ንረት|ግሽበት|ኢንፍሌሽን|inflation|price rise|rising prices/i, "የዋጋ ንረት"],
+  [/እገዳ|ታገደ|ታግዷል/, /እገዳ|ታገደ|ታግዷል|ከልክ|ban|suspend|prohibit/i, "እገዳ"],
+  [/ማዕቀብ|ማእቀብ/, /ማዕቀብ|ማእቀብ|sanction/i, "ማዕቀብ"],
+  [/[አዓ]መፅ|[አዓ]መጽ|ሁከት|ብጥብጥ/, /[አዓ]መፅ|[አዓ]መጽ|ሁከት|ብጥብጥ|riot|unrest|violence|clash/i, "አመፅ/ሁከት"],
+  [/ረሃብ|ርሃብ/, /ረሃብ|ርሃብ|famine|starv/i, "ረሃብ"],
+  [/ሙስና/, /ሙስና|corrupt/i, "ሙስና"],
+  [/ኪሳራ|ክስረት/, /ኪሳራ|ክስረት|loss|bankrupt/i, "ኪሳራ"],
+  [/ጦርነት/, /ጦርነት|war\b|fighting/i, "ጦርነት"],
+];
+export function addedConcepts(line: string, src: string): string[] {
+  return CONCEPTS.filter(([out, inSrc]) => out.test(line) && !inSrc.test(src)).map(([, , label]) => label);
+}
+/** last resort: drop an unsupported "price inflation" from a phrase ("ከባድ የምግብ ዋጋ ንረትና ቀውስ" → "ከባድ የምግብ ቀውስ") */
+export const dropInflation = (l: string) => l.replace(/(?:የ)?ዋጋ\s*ንረት(?:ና|\s+እና)?\s*/g, "").replace(/\s{2,}/g, " ").trim();
+
+/** 3+ consecutive lines that open with the same word ("ዩኒሴፍ … ዩኒሴፍ … ዩኒሴፍ …") */
+export function sameOpenings(body: string[]): { from: number; to: number; word: string } | null {
+  const first = (l: string) => (l.trim().split(/\s+/)[0] || "").replace(/[፣።,]/g, "").replace(/^(?:በ|የ|ከ|ለ)(?=[\u1200-\u137F]{3,})/, "");
+  for (let i = 0; i + 2 < body.length; i++) { const w = first(body[i]); if (w.length < 2) continue; let j = i + 1; while (j < body.length && first(body[j]) === w) j++; if (j - i >= 3) return { from: i, to: j - 1, word: w }; }
+  return null;
+}
+/** the opening names the country/actor instead of a vague "ሀገሪቱ" */
+export const vagueOpening = (l: string) => /^(?:[^\s]+\s+){0,3}(?:ሀገሪቱ|አገሪቱ|ሃገሪቱ)/.test(l.trim()) && !/ኢትዮጵያ/.test(l);
 /** proclamation / regulation / directive numbers named in the sources, e.g. "1386/2017" */
 export function lawNumbers(src: string): string[] {
   const out = new Set<string>();

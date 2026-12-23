@@ -5,7 +5,7 @@ import type { Express, Request, Response } from "express";
 import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities, findOnPublisher, type ReadResult } from "./articleReader";
 import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom";
 import { scriptJSON, sysFor } from "./features";
-import { dateFacts, dateTable, sourceWeekdays, fixDates, dropWeekday, punct, spelling, institutions, isNbeStory, roundLong, groupThousands, roundedForms, hookProblems, endStop, LONG_TOKEN, unverifiedDates, ngramIndex, copiedRun, todayEt, futureFacts, futureAsPast, longList, widenedScope, gregYears, droppedZones, zoneNames, feeListRun, lawNumbers, percentDigits } from "./amGate";
+import { dateFacts, dateTable, sourceWeekdays, fixDates, dropWeekday, punct, spelling, institutions, isNbeStory, roundLong, groupThousands, roundedForms, hookProblems, endStop, LONG_TOKEN, unverifiedDates, ngramIndex, copiedRun, todayEt, futureFacts, futureAsPast, longList, widenedScope, gregYears, droppedZones, zoneNames, feeListRun, lawNumbers, percentDigits, listTotals, addedConcepts, dropInflation, sameOpenings, vagueOpening } from "./amGate";
 
 // stray characters from other writing systems (the model occasionally leaks e.g. Bengali letters into Amharic words)
 const clean = (t: string) => t.replace(/[^\u0000-\u024F\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F\u2000-\u20CF\u2100-\u214F\u2190-\u21FF\s]+/g, "").replace(/\s{2,}/g, " ").trim(); // allow-list: Ethiopic, Latin, punctuation only
@@ -177,7 +177,7 @@ export function registerAmWrite(app: Express, ctx: Ctx) {
       const allTexts = g.texts.map((t) => t.text);
       const facts = dateFacts([g.title, ...allTexts], g.at || undefined), table = dateTable(facts), srcDays = sourceWeekdays([g.title, ...allTexts]);
       const srcIdx = ngramIndex(allTexts, 8), future = futureFacts(facts), today = todayEt();
-      const srcJoined = allTexts.join("\n"), zones = zoneNames(srcJoined), laws = lawNumbers(srcJoined);
+      const srcJoined = allTexts.join("\n"), zones = zoneNames(srcJoined), laws = lawNumbers(srcJoined), totals = listTotals(srcJoined);
       // the outlet that broke the story is named in the first sentence ("ዋዜማ ራዲዮ እንደዘገበው")
       const outlet = /^(ምንጩ|google news)$/i.test(String(g.name || "").trim()) ? "" : String(g.name || "").trim();
       const outletCore = outlet.split(/\s+/)[0] || "";
@@ -212,6 +212,9 @@ TENSE: today is ${today}. Anything the material gives as planned, scheduled, ten
 LISTS: when the material lists many items (taxes, fees, levies, projects, names…), name only the 3–4 most important and give the total ONLY if the material states it (e.g. "17 የገቢ ምንጮች") or say "እና ሌሎችም" — never enumerate a long list across lines. Still keep the background (history, proclamation/law numbers) and every side's position.
 SCOPE: keep every place limit exactly as the material states it — if a measure applies to specific zones, woredas or cities (e.g. "በምሥራቅና በምዕራብ ሐረርጌ ዞኖች"), never widen it to the whole region or country.
 ${outlet ? `SOURCE NAME: the first body sentence must name the outlet that reported the story — "${outlet} እንደዘገበው፣ …" — never replace it with a vague "ምንጮች እንደገለጹት".\n` : ""}MEANING: never swap a word for one that changes the meaning${deduction ? ` — this story is about deductions/contributions/payments (ተቆራጭ / መዋጮ / ክፍያ): keep those words; never call them "ቅናሽ" (discount) or describe work/fees as "አዋጭ" (profitable)` : ""}. Every percentage is written in digits: "5 በመቶ", never "አምስት በመቶ".
+LISTS (strict): payments, taxes, deductions and contributions are summarized in AT MOST 2 sentences naming the 3–4 most important examples${totals.length ? ` plus the total the material states (${totals.join(", ")}, e.g. "${totals[0]} የሚጠጉ የገቢ ምንጮች")` : ""} — never spread such a list over 3 or more sentences.
+NO ADDED CONCEPTS: never add an economic/political term the material does not contain (e.g. "የዋጋ ንረት", "እገዳ", "ማዕቀብ", "አመፅ") — if the source says "የተባባሰ የምግብ ቀውስ", write exactly that, not "የዋጋ ንረትና ቀውስ".
+STYLE: formal national-broadcast Amharic only (e.g. "ቀርበው ማብራሪያ እንደሚሰጡ", never colloquial "ብቅ እንደሚሉ"). The first sentence names the country or main actor explicitly ("ኢትዮጵያ", the ministry, the region) — never opens with a vague "ሀገሪቱ". Never start 3 sentences in a row with the same word or organisation ("ዩኒሴፍ… ዩኒሴፍ… ዩኒሴፍ…") — merge them into 1–2 flowing sentences. Every sentence has one clear subject; no self-referring or contradictory phrases ("በደንብ ቁጥር … መሠረት የተቋቋመው ይህ ደንብ").
 ${zones.length ? `ZONES: the material limits this to: ${zones.join(", ")} zone(s) — name them exactly; never turn it into a whole-region figure.\n` : ""}${laws.length ? `LAWS: mention the law/regulation numbers the material gives (${laws.join(", ")}) in the background.\n` : ""}YEARS: an Ethiopian-calendar year always carries "ዓ.ም." (2019 ዓ.ም.); a Gregorian year in Amharic text always carries "እ.ኤ.አ." ("በእ.ኤ.አ. 2027").
 DATES: write dates in the Ethiopian calendar exactly as in the DATE TABLE ("ታኅሣሥ 13 ቀን 2019 ዓ.ም."). Never put an Ethiopian month name with a Gregorian year, never write Gregorian month names, and write a weekday only if the DATE TABLE gives it for that date.
 NAMES: write every person's name and title exactly as in the material — never add, guess or offer alternative names.
@@ -273,6 +276,7 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
           if (LONG_TOKEN.test(l)) p.push("two words seem glued together — separate them");
           const cp = k > 0 ? copiedRun(l, srcIdx) : ""; if (cp) p.push(`copied word for word from the source ("${cp.split(" ").slice(0, 10).join(" ")}…") — rewrite this sentence completely in your own professional Amharic, same facts, as a complete sentence`);
           const fp = futureAsPast(l, future); if (fp) p.push(`${fp} is a future/planned date (today is ${today}) — write it as planned/expected, not as already done`);
+          const ac = addedConcepts(l, srcText); if (ac.length) p.push(`adds a concept no source mentions: ${ac.join(", ")} — remove it and keep the source's own wording`);
           if (longList(l)) p.push("lists too many items — name the 3–4 most important and summarize the rest (\"እና ሌሎችም\" or the total the source states)");
           if (p.length) out.push({ at: k === 0 ? "title" : `body ${k}`, text: l, problems: p });
         });
@@ -283,7 +287,10 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
         if (outletCore && !x.body.slice(0, 2).some((l) => l.includes(outletCore))) out.push({ at: "body 1", text: x.body[0] || "", problems: [`the first sentence must name the outlet: "${outlet} እንደዘገበው፣ …"`] });
         if (deduction && /ቅናሽ/.test(whole) && !/ቅናሽ/.test(srcText)) out.push({ at: "meaning", text: "(whole script)", problems: ["\"ቅናሽ\" (discount) is wrong here — these are deductions/contributions (ተቆራጭ / መዋጮ); use the source's meaning"] });
         if (deduction && /አዋጭ/.test(whole) && !/አዋጭ/.test(srcText)) out.push({ at: "meaning", text: "(whole script)", problems: ["\"አዋጭ\" (profitable) changes the meaning — use the source's wording"] });
-        const fl = feeListRun(x.body); if (fl) out.push({ at: `body ${fl.from + 1}–${fl.to + 1}`, text: x.body.slice(fl.from, fl.to + 1).join(" / "), problems: [`these ${fl.to - fl.from + 1} lines list about ${fl.count} kinds of payment — compress them into ONE or TWO sentences naming the 3–4 most important, plus the total only if the source states it (else "እና ሌሎችም")`] });
+        const fl = feeListRun(x.body, deduction); if (fl) out.push({ at: `body ${fl.from + 1}–${fl.to + 1}`, text: x.body.slice(fl.from, fl.to + 1).join(" / "), problems: [`these ${fl.to - fl.from + 1} consecutive sentences are all about payments/deductions/taxes — compress them into AT MOST TWO sentences naming the 3–4 most important examples${totals.length ? ` and the total the source states (${totals.join(", ")})` : ` (add "እና ሌሎችም")`}`] });
+        const tm = totals.filter((n) => !new RegExp(`(?<!\\d)${n}(?!\\d)`).test(whole)); if (tm.length) out.push({ at: "total", text: "(whole script)", problems: [`keep the total the source states for the list: ${tm.join(", ")} (e.g. "${tm[0]} የሚጠጉ የገቢ ምንጮች")`] });
+        const so = sameOpenings(x.body); if (so) out.push({ at: `body ${so.from + 1}–${so.to + 1}`, text: x.body.slice(so.from, so.to + 1).join(" / "), problems: [`${so.to - so.from + 1} sentences in a row start with "${so.word}" — merge them into 1–2 flowing sentences`] });
+        if ([x.hook, x.body[0] || ""].some(vagueOpening)) out.push({ at: "body 1", text: x.body[0] || x.hook, problems: ["the opening says \"ሀገሪቱ\" without naming the country — name it (\"ኢትዮጵያ\") or the main actor explicitly"] });
         const lm = laws.filter((n) => !whole.replace(/\s/g, "").includes(n)); if (lm.length) out.push({ at: "background", text: "(whole script)", problems: [`add the law/regulation number(s) from the source: ${lm.join(", ")} (e.g. "በአዋጅ ቁጥር ${lm[0]}")`] });
         // completeness (soft): key figures of the main article that the script leaves out
         const mi = missing({ ...x, cta: "" }); if (mi.length) out.push({ at: "completeness", text: "(whole script)", problems: [`these figures from the main source are missing — add one clear sentence for each, saying what it refers to: ${mi.slice(0, 12).join(", ")}`] });
@@ -308,6 +315,17 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
           if (hard(after) <= hard(list) && (hard(after) < hard(list) || missing({ ...cand, cta: "" }).length < missing({ ...d, cta: "" }).length)) { Object.assign(d, cand); fixed += list.length; } else fixed = before;
         } catch { break; }
       }
+      // final proofread — language only: glued words, distorted phrases, unclear subjects; facts and numbers locked
+      try {
+        const before = issues(d).filter((x) => x.at !== "completeness").length;
+        const pr = await ctx.llmJSON(sysFor(ctx.SYS, "am"), `You are the final proofreader of an Amharic TV news script. Fix ONLY language: words glued together (e.g. "አጠናክረውቀጥለዋል" → "አጠናክረው ቀጥለዋል"), distorted or wrong phrases (e.g. "ለአደጋው ማገቢያ" → "ለአደጋ ምላሽ"), confused subjects or possessives (e.g. "የነበረችው ኢትዮጵያ፣ መንግሥታት…"), self-referring or contradictory phrases (e.g. "በደንብ ቁጥር 576/2018 መሠረት የተቋቋመው ይህ ደንብ" → "ደንብ ቁጥር 576/2018"), colloquial words (→ formal broadcast Amharic). Do NOT change any fact, number, date, name or unit; do not add or remove information; keep one sentence per line and the same number of lines.\n${JSON.stringify({ title: d.title, hook: d.hook, body: d.body })}\nReturn JSON: {"title":"...","hook":"...","body":["..."]}`);
+        if (pr && Array.isArray(pr.body) && pr.body.length === d.body.length) {
+          const take = (orig: string, nw: any) => { const s = String(nw || "").trim(); if (!s || needsRepair(s) || digitsOf(s) !== digitsOf(orig)) return orig; const r = wordCount(s) / Math.max(1, wordCount(orig)); return r < 0.6 || r > 1.5 ? orig : s; };
+          const cand: Draft = { title: take(d.title, pr.title), hook: take(d.hook, pr.hook), body: d.body.map((l, k) => take(l, pr.body[k])), altHooks: d.altHooks };
+          codeFix(cand);
+          if (issues(cand).filter((x) => x.at !== "completeness").length <= before) { Object.assign(d, cand); fixed++; }
+        }
+      } catch { /* proofreader unavailable */ }
       // last line of defence — whatever is still wrong is fixed in code (never shown to the creator as a warning)
       if (hookProblems(d.hook).length) {
         const alt = [...d.altHooks, ...d.body.slice(0, 2), endStop(d.title)].find((h) => !hookProblems(h).length && !inventedNumbers(h, grounding).length);
@@ -317,6 +335,7 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       d.body = d.body.map((l) => (fixDates(l, facts, srcDays).unsupportedDay ? (fixed++, endStop(dropWeekday(l))) : l))
         .filter((l) => { const badLine = inventedNumbers(l, grounding).length || unitMismatches(srcText, l).length || unverifiedDates(l, facts).length; if (badLine) dropped++; return !badLine; })
         .map((l) => (needsRepair(l) ? (fixed++, clean(l)) : l));
+      d.body = d.body.map((l) => (addedConcepts(l, srcText).includes("የዋጋ ንረት") ? (fixed++, endStop(dropInflation(l))) : l));
       if (outletCore && d.body.length && !d.body.slice(0, 2).some((l) => l.includes(outletCore))) { d.body[0] = `${outlet} እንደዘገበው፣ ${d.body[0].replace(/^(ምንጮች|መረጃዎች)\s+እንደ(ገለጹት|ጠቆሙት|ዘገቡት)[፣,]?\s*/, "")}`; fixed++; }
       const rnd = (l: string) => { const r = roundLong(l); fixed += r.fixes; return groupThousands(r.line); };
       const script: any = { title: rnd(clean(d.title)), hook: rnd(clean(d.hook)), body: d.body.map((l) => rnd(clean(l))).filter(Boolean), cta: "", altHooks: d.altHooks.filter((h) => !hookProblems(h).length).map((h) => clean(h)) };
