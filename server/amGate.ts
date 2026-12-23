@@ -335,3 +335,36 @@ export function percentDigits(l: string): { line: string; fixes: number } {
   const line = l.replace(new RegExp(`(^|\\s|[በከየለ])(${keys})\\s+በመቶ`, "g"), (_a, pre, w) => { fixes++; return `${pre}${AM_NUM[w]} በመቶ`; });
   return { line, fixes };
 }
+
+/** typed law references in the sources: [{kind:"አዋጅ"|"ደንብ"|"መመሪያ", no:"1386/2017"}] */
+export function lawRefs(src: string): { kind: string; no: string }[] {
+  const out: { kind: string; no: string }[] = [];
+  const kindOf = (w: string) => (/አዋጅ|proclamation/i.test(w) ? "አዋጅ" : /ደንብ|regulation/i.test(w) ? "ደንብ" : "መመሪያ");
+  for (const m of Array.from(src.matchAll(/(አዋጅ|ደንብ|መመሪያ|proclamation|regulation|directive)[^\d\n]{0,14}?(\d{2,4}\s?\/\s?\d{2,4})/gi))) {
+    const no = m[2].replace(/\s/g, ""); if (!out.some((x) => x.no === no)) out.push({ kind: kindOf(m[1]), no });
+  }
+  return out.slice(0, 6);
+}
+/** last resort: put a missing law number right after the first bare mention of its kind ("ደንብ" → "ደንብ ቁጥር 576/2018") */
+export function insertLawNumbers(body: string[], refs: { kind: string; no: string }[]): { body: string[]; fixes: number } {
+  let fixes = 0; const out = [...body];
+  for (const r of refs) {
+    if (out.join(" ").replace(/\s/g, "").includes(r.no)) continue;
+    const rx = new RegExp(`(${r.kind}(?:ው|ዎች|ዎቹ)?)(?!\\s*ቁጥር)`);
+    const k = out.findIndex((l) => rx.test(l) && !/\d{2,4}\/\d{2,4}/.test(l));
+    if (k < 0) continue;
+    out[k] = out[k].replace(rx, (_a, w) => `${r.kind} ቁጥር ${r.no}${w.slice(r.kind.length) ? "" : ""}`); fixes++;
+  }
+  return { body: out, fixes };
+}
+/** short Amharic label for a remaining problem (shown to the creator only in the sources panel) */
+export function problemLabel(p: string): string {
+  const L: [RegExp, string][] = [
+    [/copied word for word/, "ከምንጩ ቃል በቃል የተገለበጠ ሐረግ"], [/future\/planned date/, "የወደፊት ቀን በኃላፊ ጊዜ ተጽፏል"], [/zone/, "የዞን ገደብ/ስም ጠፍቷል"],
+    [/law\/regulation/, "የአዋጅ/ደንብ ቁጥር ጠፍቷል"], [/payments\/deductions|lists too many/, "ረጅም የክፍያ/ታክስ ዝርዝር"], [/keep the total/, "የዝርዝሩ ጠቅላላ ቁጥር ጠፍቷል"],
+    [/concept no source/, "በምንጩ የሌለ ፅንሰ-ሐሳብ ተጨምሯል"], [/in a row start/, "ተከታታይ ዓረፍተ ነገሮች በአንድ ቃል ይጀምራሉ"], [/ሀገሪቱ/, "መክፈቻው «ሀገሪቱ» ብቻ ይላል"],
+    [/name the outlet/, "የምንጩ ሚዲያ ስም አልተጠቀሰም"], [/discount|profitable/, "ትርጉም የሚቀይር ቃል"], [/weekday/, "ያልተረጋገጠ የሳምንት ቀን"], [/date\(s\) not in/, "በምንጩ የሌለ ቀን"],
+    [/numbers not in/, "በምንጩ የሌለ ቁጥር"], [/wrong unit/, "የተሳሳተ መለኪያ"], [/foreign letters/, "የውጭ ፊደል/ያልተተረጎመ ቃል"], [/glued/, "የተጣበቁ ቃላት"],
+  ];
+  return (L.find(([rx]) => rx.test(p)) || [, "የቋንቋ/የሃክ ችግር"])[1] as string;
+}

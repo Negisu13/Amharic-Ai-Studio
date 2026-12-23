@@ -5,7 +5,7 @@ import type { Express, Request, Response } from "express";
 import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities, findOnPublisher, type ReadResult } from "./articleReader";
 import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom";
 import { scriptJSON, sysFor } from "./features";
-import { dateFacts, dateTable, sourceWeekdays, fixDates, dropWeekday, punct, spelling, institutions, isNbeStory, roundLong, groupThousands, roundedForms, hookProblems, endStop, LONG_TOKEN, unverifiedDates, ngramIndex, copiedRun, todayEt, futureFacts, futureAsPast, longList, widenedScope, gregYears, droppedZones, zoneNames, feeListRun, lawNumbers, percentDigits, listTotals, addedConcepts, dropInflation, sameOpenings, vagueOpening } from "./amGate";
+import { dateFacts, dateTable, sourceWeekdays, fixDates, dropWeekday, punct, spelling, institutions, isNbeStory, roundLong, groupThousands, roundedForms, hookProblems, endStop, LONG_TOKEN, unverifiedDates, ngramIndex, copiedRun, todayEt, futureFacts, futureAsPast, longList, widenedScope, gregYears, droppedZones, zoneNames, feeListRun, lawNumbers, percentDigits, listTotals, addedConcepts, dropInflation, sameOpenings, vagueOpening, lawRefs, insertLawNumbers, problemLabel } from "./amGate";
 
 // stray characters from other writing systems (the model occasionally leaks e.g. Bengali letters into Amharic words)
 const clean = (t: string) => t.replace(/[^\u0000-\u024F\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F\u2000-\u20CF\u2100-\u214F\u2190-\u21FF\s]+/g, "").replace(/\s{2,}/g, " ").trim(); // allow-list: Ethiopic, Latin, punctuation only
@@ -336,18 +336,21 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
         .filter((l) => { const badLine = inventedNumbers(l, grounding).length || unitMismatches(srcText, l).length || unverifiedDates(l, facts).length; if (badLine) dropped++; return !badLine; })
         .map((l) => (needsRepair(l) ? (fixed++, clean(l)) : l));
       d.body = d.body.map((l) => (addedConcepts(l, srcText).includes("የዋጋ ንረት") ? (fixed++, endStop(dropInflation(l))) : l));
+      { const li = insertLawNumbers(d.body, lawRefs(srcJoined)); d.body = li.body; fixed += li.fixes; }
       if (outletCore && d.body.length && !d.body.slice(0, 2).some((l) => l.includes(outletCore))) { d.body[0] = `${outlet} እንደዘገበው፣ ${d.body[0].replace(/^(ምንጮች|መረጃዎች)\s+እንደ(ገለጹት|ጠቆሙት|ዘገቡት)[፣,]?\s*/, "")}`; fixed++; }
       const rnd = (l: string) => { const r = roundLong(l); fixed += r.fixes; return groupThousands(r.line); };
       const script: any = { title: rnd(clean(d.title)), hook: rnd(clean(d.hook)), body: d.body.map((l) => rnd(clean(l))).filter(Boolean), cta: "", altHooks: d.altHooks.filter((h) => !hookProblems(h).length).map((h) => clean(h)) };
       if (studio === "panel" && Array.isArray(data?.speakers)) script.speakers = data.speakers.slice(0, script.body.length + 2);
-      const remaining = issues({ title: script.title, hook: script.hook, body: script.body, altHooks: [] }).filter((x) => x.at !== "completeness" && !x.problems.every((p) => /glued/.test(p))).length;
+      const left = issues({ title: script.title, hook: script.hook, body: script.body, altHooks: [] }).filter((x) => x.at !== "completeness" && !x.problems.every((p) => /glued/.test(p)));
+      const remaining = left.length;
+      const notes = left.flatMap((x) => x.problems.map((p) => `${x.at === "hook" ? "Hook" : x.at === "title" ? "ርዕስ" : /^body/.test(x.at) ? `መስመር ${x.at.replace("body ", "")}` : "ጠቅላላ"}፦ ${problemLabel(p)}`)).slice(0, 8);
       const scriptWords = wordCount([script.hook, ...script.body].join(" "));
       res.json({
         script,
         seconds: Math.max(20, Math.round((scriptWords / 1.9) / 5) * 5), // ≈1.9 spoken Amharic words per second
         article: {
           full: true, pulledWords: g.pulled, primaryWords: g.primaryWords, scriptWords, sources: g.sources,
-          verified: { sources: fullSources, errors: remaining, fixed: fixed + dropped },
+          verified: { sources: fullSources, errors: remaining, fixed: fixed + dropped, notes },
           unverifiedRemoved: dropped, notice: "",
         },
       });
