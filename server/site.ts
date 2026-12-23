@@ -417,6 +417,23 @@ function apChecks(o: any, src: string): string[] {
   if (!REGIONS[String(o?.region)]) p.push("region must be one of the listed keys");
   return p;
 }
+// topic beats geography: an Ethiopian bank / tech / sport story goes to Business / Tech & AI / Sports (its region stays "ethiopia")
+const TOPIC_RX: [string, RegExp][] = [
+  ["economy", /\b(econom\w*|banks?|banking|bonds?|eurobond|debt|loans?|forex|foreign exchange|currency|birr|inflation|markets?|stocks?|shares|invest\w*|budget|tax\w*|tariffs?|trade|exports?|imports?|revenue|imf|world bank|financ\w*|business|compan(y|ies)|gdp|auction|bids?|exchange rate|profits?)\b/gi],
+  ["tech", /\b(tech\w*|digital|internet|telecom\w*|software|cyber\w*|satellite|AI|artificial intelligence|startups?|smartphones?|chips?|semiconductor\w*|data cent(er|re)s?)\b/g],
+  ["sports", /\b(sports?|football|soccer|league|marathon|athlet\w*|olympic\w*|tournament|fifa|caf|nba|nfl|tennis|championship|world cup|goals?|coach)\b/gi],
+];
+function topicCategory(cat: string, text: string): string {
+  if (!["ethiopia", "world", "us"].includes(cat)) return cat;
+  const best = TOPIC_RX.map(([k, rx]) => [k, (text.match(rx) || []).length] as [string, number]).sort((a, b) => b[1] - a[1])[0];
+  return best[1] >= 3 ? best[0] : cat;
+}
+// one-time tidy of Auto-Pilot stories published before this rule
+void ready.then(async () => {
+  if (!dbOk) return;
+  try { for (const r of await q("SELECT id, category, title, summary, body FROM site_articles WHERE origin='autopilot' AND category IN ('ethiopia','world','us')")) {
+    const c = topicCategory(r.category, `${r.title} ${r.title} ${r.summary} ${r.body}`); if (c !== r.category) await q("UPDATE site_articles SET category=$1 WHERE id=$2", [c, r.id]); } } catch { /* next start */ }
+});
 let apBusy = false;
 async function apRun(trigger: string): Promise<ApLog> {
   const log: ApLog = { at: new Date().toISOString(), trigger, fetched: 0, checked: 0, published: 0, skipped: 0, items: [] };
@@ -452,8 +469,8 @@ SOURCE (${c.feed.name}):
 ${src}
 === END ===
 Rules: report ONLY facts in the source — every number, name, title, place and date exactly as in the source; no outside background, no guesses, no opinion. Write in your OWN words and sentence structure — never copy sentences (short direct quotes of officials may stay in quotation marks). Neutral, clear, professional; attribute claims ("according to ${c.feed.name}", "officials said"). 3–5 paragraphs of 2–4 sentences, 150–450 words in total. Headline: factual, 20–110 characters, no clickbait. Summary: 1–2 sentences.
-Choose "category" from: ${cats} — use "ethiopia" for Ethiopia and Africa stories, "us" for U.S. domestic news, "politics" for elections/governments/diplomacy outside those, "economy" for business, markets and finance, "social" for health, education and society. The source section suggests "${c.feed.cat}".
-Choose "region" from: ${regs}.
+Choose "category" by TOPIC first, from: ${cats}. Business, markets, banks, currency, debt, trade and finance = "economy"; technology, telecom, internet and AI = "tech"; sport = "sports"; health, education and society = "social" — even when the story is about Ethiopia or Africa. Use "ethiopia" only for other Ethiopia/Africa news (politics, security, government, diplomacy, general news), "us" for other U.S. domestic news, "world" for other international news. The source section suggests "${c.feed.cat}".
+Choose "region" from: ${regs} — the place the story is about (an Ethiopian bank story is category "economy" with region "ethiopia").
 "breaking": true only for a major, urgent event (disaster, war escalation, head-of-state change); otherwise false.
 Return JSON: {"title":"...","summary":"...","paragraphs":["...","...","..."],"category":"...","region":"...","breaking":false}`;
       try {
@@ -461,6 +478,7 @@ Return JSON: {"title":"...","summary":"...","paragraphs":["...","...","..."],"ca
         if (bad.length) { o = await AIH.llmJSON(AP_SYS, `${prompt}\n\nYour previous draft failed these checks — fix every one:\n- ${bad.join("\n- ")}`); bad = apChecks(o, src); }
         if (bad.length) { log.skipped++; log.items.push({ title: c.title, source: c.feed.name, why: bad.join("; ").slice(0, 200) }); continue; }
         const paras = o.paragraphs.map((x: any) => String(x).trim()).filter(Boolean);
+        o.category = topicCategory(String(o.category), `${o.title} ${o.title} ${o.summary} ${paras.join(" ")}`);
         const row = await one(`INSERT INTO site_articles(status,lang,category,region,title,summary,body,source_name,source_url,source_title,studio_card,breaking,origin,published_at)
           VALUES ('published','en',$1,$2,$3,$4,$5,$6,$7,$8,true,$9,'autopilot',now()) RETURNING id`,
           [o.category, o.region, clip(o.title, 220), clip(o.summary, 600), clip(paras.join("\n"), 40000), c.feed.name, clip(r.url || c.link, 500), clip(c.title, 300), !!o.breaking]);
