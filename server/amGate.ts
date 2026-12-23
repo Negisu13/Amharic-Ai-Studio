@@ -153,6 +153,10 @@ export function roundLong(l: string): { line: string; fixes: number } {
   });
   return { line: out, fixes };
 }
+/** 1000000000 → 1,000,000,000 (amounts of 5+ digits are easier to read and to check) */
+export function groupThousands(l: string): string {
+  return l.replace(/(?<![\d.,+])(\d{5,})(?![\d,]|\.\d)/g, (n) => Number(n).toLocaleString("en-US"));
+}
 /** rounded forms of the source's long decimals (so the number checks accept 160.78 for 160.7764) */
 export const roundedForms = (src: string) => Array.from(src.matchAll(/(\d[\d,]*)\.(\d{4,})/g)).map((m) => roundLong(m[0]).line).join(" ");
 

@@ -1889,7 +1889,7 @@ function ArticleReadNote({ r, seconds }: { r: AmRead; seconds: number }) {
       </div>
       {open && (
         <ul className="mt-2 space-y-1">
-          {r.sources.filter((x) => x.words >= 60).map((x, i) => <li key={i} data-testid={`read-source-${i}`}><b>{x.role === "primary" ? "ዋና" : "ተጨማሪ"}፦ {x.name}</b> {x.badge ? `(${x.badge})` : ""} — {x.words} ቃላት <a href={x.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">↗</a></li>)}
+          {r.sources.map((x, i) => <li key={i} className={x.words >= 60 ? "" : "text-muted-foreground"} data-testid={`read-source-${i}`}><b>{x.role === "primary" ? "ዋና" : "ተጨማሪ"}፦ {x.name}</b> {x.badge ? `(${x.badge})` : ""} — {x.words >= 60 ? `${x.words} ቃላት · ተጣርቷል` : "አልተነበበም (አልተጠቀምንበትም)"} <a href={x.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">↗</a></li>)}
         </ul>
       )}
     </div>

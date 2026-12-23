@@ -5,7 +5,7 @@ import type { Express, Request, Response } from "express";
 import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities, findOnPublisher, type ReadResult } from "./articleReader";
 import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom";
 import { scriptJSON, sysFor } from "./features";
-import { dateFacts, dateTable, sourceWeekdays, fixDates, dropWeekday, punct, spelling, institutions, isNbeStory, roundLong, roundedForms, hookProblems, endStop, LONG_TOKEN } from "./amGate";
+import { dateFacts, dateTable, sourceWeekdays, fixDates, dropWeekday, punct, spelling, institutions, isNbeStory, roundLong, groupThousands, roundedForms, hookProblems, endStop, LONG_TOKEN } from "./amGate";
 
 // stray characters from other writing systems (the model occasionally leaks e.g. Bengali letters into Amharic words)
 const clean = (t: string) => t.replace(/[^\u0000-\u024F\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F\u2000-\u20CF\u2100-\u214F\u2190-\u21FF\s]+/g, "").replace(/\s{2,}/g, " ").trim(); // allow-list: Ethiopic, Latin, punctuation only
@@ -13,7 +13,14 @@ const clean = (t: string) => t.replace(/[^\u0000-\u024F\u1200-\u139F\u2D80-\u2DD
 function missingNumbers(source: string, out: string): string[] {
   const norm = (n: string) => n.replace(/,/g, "").replace(/\.$/, "");
   const have = out.replace(/,/g, "");
-  return Array.from(new Set((source.match(/\d[\d,.]*\d/g) || []).map(norm).filter((n) => n.length >= 2 && !/^(19|20)\d\d$/.test(n) && !have.includes(n))));
+  const UNIT = /^\s*(%|percent|per cent|million|billion|trillion|birr|br\b|etb|usd|dollars?|euros?|tons?|tonnes?|quintals?|hectares?|km|kilomet|met(er|re)s?|cubic|mw|megawatt|people|persons?|students?|banks?|institutions?|individuals?|households?|projects?|ቢሊዮን|ሚሊዮን|ብር|ዶላር|በመቶ|ሄክታር|ኪሎ|ሜትር|ቶን|ኩንታል|ሰዎች|ተማሪዎች|ባንኮች|ተቋማት)/i;
+  const out2: string[] = [];
+  for (const m of Array.from(source.matchAll(/(?:US\$|\$|ETB|Br)?\s?(\d[\d,.]*\d)/g))) {
+    const n = norm(m[1]); if (n.length < 2 || /^(19|20)\d\d$/.test(n) || have.includes(n)) continue;
+    const after = source.slice((m.index || 0) + m[0].length, (m.index || 0) + m[0].length + 16);
+    if (/^(US\$|\$|ETB|Br)/.test(m[0].trim()) || UNIT.test(after)) out2.push(n);
+  }
+  return Array.from(new Set(out2));
 }
 const FOREIGN = /[^\u0000-\u024F\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F\u2000-\u20CF\u2100-\u214F\u2190-\u21FF\s]/;
 // a Latin-script word inside an Amharic script line (e.g. "upstream", "económica"); all-caps acronyms (GERD, ENA, USD) are fine
@@ -52,20 +59,24 @@ function corrobPub(host: string): CPub | null {
 const tokens = (t: string) => Array.from(new Set(decodeEntities(t).toLowerCase().replace(/[።፣፤፥፦፧፨፡"“”‘’'«»()\[\]:;,.!?|–—\-]/g, " ").split(/\s+/).filter((w) => w.length > 2)));
 const jaccard = (a: string[], b: string[]) => { const B = new Set(b); const n = a.filter((w) => B.has(w)).length; return a.length && b.length ? n / (a.length + b.length - n) : 0; };
 type Cand = { name: string; badge: string; url: string; key: string; title: string; official?: boolean; rss?: string };
+const STOP = new Set("the and for with from that this into over after amid following announces announced announce says said say successful successfully completion complete completes completed new latest its their has have was were are will been being about against between more than also".split(" "));
+const SITES = ["capitalethiopia.com", "thereporterethiopia.com", "addisstandard.com", "ena.et", "fanamc.com", "fanabc.com", "ebc.et", "ethiopianmonitor.com", "ethiopiainsider.com", "reuters.com", "apnews.com", "bbc.com", "mofed.gov.et", "nbe.gov.et"];
 /** the same story on other verified outlets: Google News + Bing News search by headline keywords (no API keys, no cost) */
 async function searchSources(title: string, exclude: Set<string>): Promise<Cand[]> {
-  const words = tokens(title).slice(0, 9), q = words.join(" ");
-  if (!q) return [];
+  const all = tokens(title), keys = all.filter((w) => !STOP.has(w)).slice(0, 6);
+  if (!keys.length) return [];
   const am = /[\u1200-\u137F]/.test(title);
+  const k5 = keys.slice(0, 5).join(" "), k4 = keys.slice(0, 4).join(" ");
+  const gn = (q: string, loc = "hl=en-US&gl=US&ceid=US:en") => `https://news.google.com/rss/search?q=${encodeURIComponent(q)}+when:7d&${loc}`;
   const urls = [
-    `https://news.google.com/rss/search?q=${encodeURIComponent(q)}+when:14d&${am ? "hl=am&gl=ET&ceid=ET:am" : "hl=en-US&gl=US&ceid=US:en"}`,
-    `https://news.google.com/rss/search?q=${encodeURIComponent(words.slice(0, 5).join(" "))}+when:14d&hl=en-US&gl=US&ceid=US:en`,
-    `https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss&mkt=en-US`,
+    gn(k5, am ? "hl=am&gl=ET&ceid=ET:am" : undefined),
+    gn(`${k4} (${SITES.map((d) => `site:${d}`).join(" OR ")})`),
+    `https://www.bing.com/news/search?q=${encodeURIComponent(k5)}&format=rss&mkt=en-US`,
   ];
   const lists = await Promise.all(urls.map(async (u) => {
     try {
       const xml = (await (await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (compatible; MizanMediaAmharic/1.0)" }, signal: AbortSignal.timeout(10_000) })).text()).slice(0, 1_500_000);
-      return Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 25).map((m) => {
+      return Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 30).map((m) => {
         const g = (tag: string) => decodeEntities((m[1].match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`)) || [])[1] || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").trim();
         let link = g("link"), src = m[1].match(/<source url="([^"]+)"/)?.[1] || "";
         const direct = link.match(/[?&]url=([^&]+)/); if (/bing\.com/.test(link) && direct) { try { link = decodeURIComponent(direct[1]); } catch { /* keep */ } }
@@ -78,7 +89,8 @@ async function searchSources(title: string, exclude: Set<string>): Promise<Cand[
   for (const it of lists.flat()) {
     const pub = corrobPub(it.host);
     if (!pub || !it.link || exclude.has(pub.key)) continue;
-    if (jaccard(tokens(it.title), words) < 0.18) continue; // another story
+    const tt = new Set(tokens(it.title)), hit = keys.filter((w) => tt.has(w)).length;
+    if (hit < Math.min(3, Math.ceil(keys.length * 0.5))) continue; // another story
     exclude.add(pub.key); out.push({ name: pub.name, badge: pub.badge, url: it.link, key: pub.key, title: it.title, official: pub.official });
     if (out.length >= 6) break;
   }
@@ -143,6 +155,7 @@ async function gather(body: any) {
   return { title, name, badge, summary, at: mem?.publishedAt || st.publishedAt || "", sources, texts, pulled, primaryWords: prim.words };
 }
 
+const CONTACT = /\b(tel|telephone|phone|fax|e-?mail|attention|address|floor|street|road|suite|website|www\.|@|hong kong|london|direct participants?|clearstream|euroclear|DTC|ATOP|minimum denomination|integral multiples?)\b|\+\d{2,}/i;
 const BLOCKED = "በቂ የተረጋገጠ ምንጭ አልተገኘም — ሌላ ዜና ይምረጡ";
 type Draft = { title: string; hook: string; body: string[]; altHooks: string[] };
 const digitsOf = (l: string) => (l.match(/\d[\d,.]*\d|\d/g) || []).map((n) => n.replace(/,/g, "").replace(/\.$/, "")).sort().join("|");
@@ -191,6 +204,7 @@ UNITS: every figure keeps the unit it has in the material — billion cubic metr
 PLACES: standard Amharic place names, exactly the place the material names — e.g. Nile = ናይል (Nile Basin = የናይል ተፋሰስ), Abay = ዓባይ, GERD = ታላቁ የኢትዮጵያ ህዳሴ ግድብ, Roseires = ሮሴሪስ, Gezira = ጌዚራ, Lake Nasser = ናስር ሐይቅ, Aswan = አስዋን. Never blend two names into one.
 SCRIPT: ONLY Ge'ez (Amharic) letters, digits and normal Amharic punctuation (። ፣); the full stop is ። — never "::". Translate every word (irrigation = መስኖ, upstream = የላይኛው ተፋሰስ, economic = ኢኮኖሚያዊ); only official acronyms such as GERD may stay. Correct spelling, one space between words.
 TRANSLATION (English sources): natural, clear Amharic news language; keep every number, amount, name, title and place EXACTLY as in the source.
+SKIP (not news): contact details (addresses, phone/fax numbers, e-mails, websites), step-by-step procedures for applicants or bondholders (how to submit, clearing-system instructions, minimum denominations, agents' details), legal disclaimers and boilerplate.
 FORBIDDEN: padding such as "ተጨማሪ መረጃዎች እየወጡ ሲሆን…", "ጉዳዩን እየተከታተልን ነው", "details are developing"; repeating a fact; anything not in the material.
 NUMBERS: write every number, amount, percentage and year as digits (6,000 ብር, 14, 7.735) so they can be checked.
 Each body sentence is one subtitle line (8–16 words). Also give 2 alternative hooks (each a complete sentence of at most 9 words).${studio === "panel" ? `\n"speakers" lists who says each line, in order: hook, every body line, cta (values "A" or "B", alternate).` : ""}
@@ -200,7 +214,8 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       let data: any = await scriptJSON(ctx.llmJSON, ctx.SYS, prompt, "am", grounding);
       const allOut = (d: any) => [d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta].join(" \n ");
       // completeness: every figure of the main article (dates excluded — they are converted to the Ethiopian calendar)
-      let mainText = (g.texts.find((t) => t.words >= 150) || g.texts[0]).text;
+      // contact details and procedural boilerplate are not news: their numbers are never required
+      let mainText = (g.texts.find((t) => t.words >= 150) || g.texts[0]).text.split(/\n+|(?<=[.።])\s+/).filter((s) => !CONTACT.test(s)).join(" ");
       for (const f of facts) if (f.label !== "publication date") mainText = mainText.split(f.label).join(" ");
       const srcText = allTexts.join(" ");
       const missing = (d: any) => missingNumbers(mainText, allOut(d));
@@ -270,7 +285,7 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       d.body = d.body.map((l) => (fixDates(l, facts, srcDays).unsupportedDay ? (fixed++, endStop(dropWeekday(l))) : l))
         .filter((l) => { const badLine = inventedNumbers(l, grounding).length || unitMismatches(srcText, l).length; if (badLine) dropped++; return !badLine; })
         .map((l) => (needsRepair(l) ? (fixed++, clean(l)) : l));
-      const rnd = (l: string) => { const r = roundLong(l); fixed += r.fixes; return r.line; };
+      const rnd = (l: string) => { const r = roundLong(l); fixed += r.fixes; return groupThousands(r.line); };
       const script: any = { title: rnd(clean(d.title)), hook: rnd(clean(d.hook)), body: d.body.map((l) => rnd(clean(l))).filter(Boolean), cta: "", altHooks: d.altHooks.filter((h) => !hookProblems(h).length).map((h) => clean(h)) };
       if (studio === "panel" && Array.isArray(data?.speakers)) script.speakers = data.speakers.slice(0, script.body.length + 2);
       const remaining = issues({ title: script.title, hook: script.hook, body: script.body, altHooks: [] }).filter((x) => !x.problems.every((p) => /glued/.test(p))).length;
