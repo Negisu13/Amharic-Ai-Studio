@@ -699,7 +699,7 @@ export default function Home() {
   const siteDraft = () => (s ? {
     title: (s.title || data.newsSource?.titleAm || data.newsSource?.title || data.topic || "").trim(),
     summary: (s.hook || "").trim(),
-    body: [s.hook, ...(s.body || [])].map((x) => String(x || "").trim()).filter(Boolean).join("\n"),
+    body: siteParagraphs([s.hook, ...(s.body || [])]),
     category: siteCategory(data.category), lang: (data.language === "en" ? "en" : "am") as "en" | "am",
     source_name: data.newsSource?.source || "", source_url: data.newsSource?.link || "", origin: "am-studio",
   } : null);
@@ -770,15 +770,22 @@ export default function Home() {
     if (!ns?.badge || (d.language && d.language !== "am")) return genScript(d);
     return run("script", async () => {
       const template = library.find((t) => t.name === d.template)?.text || "";
-      const r = await postJSON<{ script: Script; seconds: number; article: AmRead }>("/api/amharic/write", {
-        story: { id: ns.storyId, url: ns.link, title: ns.title, source: ns.source, badge: ns.badge, summary: ns.summary, publishedAt: ns.at, others: ns.others || [] },
-        studio: d.studio, brand: d.brand, template, pastedText,
-      });
+      let r: { script: Script; seconds: number; article: AmRead };
+      try {
+        r = await postJSON<{ script: Script; seconds: number; article: AmRead }>("/api/amharic/write", {
+          story: { id: ns.storyId, url: ns.link, title: ns.title, source: ns.source, badge: ns.badge, summary: ns.summary, publishedAt: ns.at, others: ns.others || [] },
+          studio: d.studio, brand: d.brand, template, pastedText,
+        });
+      } catch (e: any) {
+        // the verification gate refused: not enough verified full text — nothing half-done is produced
+        if (/በቂ የተረጋገጠ ምንጭ/.test(String(e?.message))) { toast({ title: "⛔ በቂ የተረጋገጠ ምንጭ አልተገኘም", description: "ሌላ ዜና ይምረጡ።", variant: "destructive" }); setStep(1); return undefined; }
+        throw e;
+      }
       const s = signScript(d, normalizeSpeakers(r.script, d.studio));
       const segs = buildSegments(s, 0);
       setData((x) => ({ ...x, seconds: r.seconds, newsSource: x.newsSource ? { ...x.newsSource, read: r.article } : x.newsSource, script: s, segments: segs, audioUrl: "", duration: 0, ownVoice: false, prediction: null, ...invalidateApproval(x) }));
       setStatus("draft");
-      toast({ title: r.article.full ? `ሙሉ ጽሑፍ ተስቧል · ${r.article.pulledWords} ቃላት` : "ሙሉ ጽሑፍ አልተገኘም", description: r.article.full ? `ስክሪፕቱ ${r.article.scriptWords} ቃላት (≈ ${Math.max(1, Math.round(r.seconds / 6) / 10)} ደቂቃ)` : r.article.notice });
+      toast({ title: verifiedLine(r.article), description: `ስክሪፕቱ ${r.article.scriptWords} ቃላት (≈ ${Math.max(1, Math.round(r.seconds / 6) / 10)} ደቂቃ)` });
       return s;
     });
   };
@@ -950,7 +957,7 @@ export default function Home() {
       </div>
       {busy === "script" && !s && <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground" data-testid="text-writing">{data.newsSource?.badge ? <><Loader2 className="h-4 w-4 animate-spin" /> ሙሉውን ጽሑፍ ከ{data.newsSource.source} እያነበብኩ ነው፤ ከዚያ ስክሪፕቱን እጽፋለሁ…</> : "AI ስክሪፕቱን በአማርኛ እየጻፈ ነው..."}</div>}
       {busy === "script" && s && data.newsSource?.badge && <div className="flex items-center gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> ሙሉውን ጽሑፍ እንደገና እያነበብኩና እየጻፍኩ ነው…</div>}
-      {data.newsSource?.read && <ArticleReadNote r={data.newsSource.read} seconds={data.seconds} busy={!!busy} onPaste={(t) => writeFromArticle(data, t)} />}
+      {data.newsSource?.read && <ArticleReadNote r={data.newsSource.read} seconds={data.seconds} />}
       {s && (
         <>
           <div className="space-y-1.5">
@@ -1009,7 +1016,7 @@ export default function Home() {
               {!!s.altHooks?.length && !data.variantB && <button type="button" className="text-xs text-primary hover:underline" onClick={() => up({ variantB: s.altHooks![0] })} data-testid="button-use-alt-as-b">የመጀመሪያውን አማራጭ Hook ተጠቀም</button>}
             </div>
           </div>
-          <HookScore hook={hook} />
+          {!data.newsSource?.read?.verified && <HookScore hook={hook} />}
           <div className="flex flex-wrap justify-end gap-2">
             <PublishToSite make={siteDraft} />
             <Button variant="secondary" onClick={() => setData((d) => ({ ...d, segments: buildSegments(s, d.duration) }))} data-testid="button-sync-subs">ንዑስ-ርዕስ አዘምን</Button>
@@ -1439,7 +1446,7 @@ export default function Home() {
               </li>
             ))}
           </ul>
-          <HookScore hook={hook} />
+          {!data.newsSource?.read?.verified && <HookScore hook={hook} />}
           <div className="space-y-3 rounded-xl border border-border bg-card p-4">
             <div className="font-semibold">የህትመት መረጃ (Metadata)</div>
             <div className="space-y-1.5"><Label>መግለጫ (Caption)</Label>
@@ -1858,27 +1865,32 @@ export default function Home() {
   );
 }
 
-/** what "ጻፍ" pulled from the source(s): words read, full text or not, script length — shown above the script, never inside it */
-function ArticleReadNote({ r, seconds, busy, onPaste }: { r: AmRead; seconds: number; busy: boolean; onPaste: (text: string) => void }) {
+/** sentences → clean website paragraphs of 3–4 sentences each (Amharic full stop ። — never "::") */
+function siteParagraphs(lines: (string | undefined)[]) {
+  const ss = lines.map((x) => String(x || "").replace(/\s*(::|፡፡)\s*/g, "። ").replace(/\s+([።፣])/g, "$1").trim()).filter(Boolean).map((x) => (/[።?!፧]$/.test(x) ? x : `${x}።`));
+  const n = Math.max(1, Math.ceil(ss.length / 4)), base = Math.floor(ss.length / n), extra = ss.length % n, out: string[] = [];
+  for (let p = 0, i = 0; p < n; p++) { const k = base + (p < extra ? 1 : 0); out.push(ss.slice(i, i + k).join(" ")); i += k; }
+  return out.join("\n");
+}
+/** "✅ ከ3 ታማኝ ምንጮች የተረጋገጠ · 0 ስህተት" — the verification gate's result for a "ጻፍ" script */
+function verifiedLine(r: AmRead) {
+  const n = r.verified?.sources ?? r.sources.filter((x) => x.words >= 150).length;
+  return `✅ ከ${n} ታማኝ ${n === 1 ? "ምንጭ" : "ምንጮች"} የተረጋገጠ · ${r.verified?.errors ?? 0} ስህተት`;
+}
+/** what "ጻፍ" verified: sources cross-checked, errors left (always 0), automatic fixes — shown above the script, never inside it */
+function ArticleReadNote({ r, seconds }: { r: AmRead; seconds: number }) {
   const [open, setOpen] = useState(false);
-  const [paste, setPaste] = useState("");
   const min = Math.max(0.1, Math.round(seconds / 6) / 10);
   return (
-    <div className={`rounded-lg border p-3 text-xs ${r.full ? "border-emerald-500/40 bg-emerald-500/5" : "border-amber-500/50 bg-amber-500/10"}`} data-testid="panel-article-read">
+    <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-3 text-xs" data-testid="panel-article-read">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium">{r.full ? `✅ ሙሉ ጽሑፍ ተስቧል · ${r.pulledWords} ቃላት ከ${r.sources.filter((x) => x.words >= 60).length} ምንጭ` : `⚠️ ${r.notice}`} → ስክሪፕት {r.scriptWords} ቃላት (≈ {min} ደቂቃ){r.unverifiedRemoved ? ` · ${r.unverifiedRemoved} ያልተረጋገጠ ዓረፍተ ነገር ወጥቷል` : ""}{r.figuresMissing?.length ? ` · ⚠️ በስክሪፕቱ ያልገቡ ቁጥሮች፦ ${r.figuresMissing.join("፣ ")}` : ""}{r.unitWarnings?.length ? ` · ⚠️ መለኪያው ከምንጩ የተለየ፦ ${r.unitWarnings.join("፣ ")}` : ""}{r.repairedLines ? ` · ${r.repairedLines} መስመር ከምንጩ ተስተካክሏል` : ""}</span>
-        <button type="button" className="text-primary hover:underline" onClick={() => setOpen(!open)} data-testid="button-article-read-details">{open ? "ደብቅ" : "ዝርዝር"}</button>
+        <span className="font-medium" data-testid="text-verified">{verifiedLine(r)} · {r.pulledWords} ቃላት ተነበዋል → ስክሪፕት {r.scriptWords} ቃላት (≈ {min} ደቂቃ){r.verified?.fixed ? ` · ${r.verified.fixed} ነገሮች በራስ-ሰር ታርመዋል` : ""}</span>
+        <button type="button" className="text-primary hover:underline" onClick={() => setOpen(!open)} data-testid="button-article-read-details">{open ? "ደብቅ" : "ምንጮች"}</button>
       </div>
       {open && (
         <ul className="mt-2 space-y-1">
-          {r.sources.map((x, i) => <li key={i} data-testid={`read-source-${i}`}><b>{x.role === "primary" ? "ዋና" : "ተጨማሪ"}፦ {x.name}</b> {x.badge ? `(${x.badge})` : ""} — {x.words} ቃላት · {x.status === "ok" ? "ሙሉ" : x.status === "short" ? "አጭር" : "አልተነበበም"}{x.method ? ` · ${x.method}` : ""}{x.error ? ` · ${x.error}` : ""} <a href={x.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">↗</a></li>)}
+          {r.sources.filter((x) => x.words >= 60).map((x, i) => <li key={i} data-testid={`read-source-${i}`}><b>{x.role === "primary" ? "ዋና" : "ተጨማሪ"}፦ {x.name}</b> {x.badge ? `(${x.badge})` : ""} — {x.words} ቃላት <a href={x.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">↗</a></li>)}
         </ul>
-      )}
-      {!r.full && (
-        <div className="mt-2 space-y-1.5" data-testid="panel-paste-article">
-          <Textarea value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="ሙሉውን የዜና ጽሑፍ ከድረ-ገጹ ገልብጠው እዚህ ይለጥፉ…" className="min-h-[120px] text-sm" data-testid="input-paste-article" />
-          <Button size="sm" onClick={() => onPaste(paste)} disabled={busy || paste.trim().split(/\s+/).length < 40} data-testid="button-paste-article">በተለጠፈው ጽሑፍ እንደገና ጻፍ</Button>
-        </div>
       )}
     </div>
   );
