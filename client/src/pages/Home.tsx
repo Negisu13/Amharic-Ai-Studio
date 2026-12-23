@@ -696,6 +696,13 @@ export default function Home() {
   }
 
   const s = data.script;
+  const siteDraft = () => (s ? {
+    title: (s.title || data.newsSource?.titleAm || data.newsSource?.title || data.topic || "").trim(),
+    summary: (s.hook || "").trim(),
+    body: [s.hook, ...(s.body || [])].map((x) => String(x || "").trim()).filter(Boolean).join("\n"),
+    category: siteCategory(data.category), lang: (data.language === "en" ? "en" : "am") as "en" | "am",
+    source_name: data.newsSource?.source || "", source_url: data.newsSource?.link || "", origin: "am-studio",
+  } : null);
   // a finished prank / lyrics video can be posted straight away (it has its own title, caption and AI label)
   const externalReady = !!postMeta?.external && postMeta.name === downloadName && !!downloadName;
   const hook = useMemo(() => scoreHook(s?.hook || "", data.seconds, data.segments.length > 0), [s?.hook, data.seconds, data.segments.length]);
@@ -1004,13 +1011,7 @@ export default function Home() {
           </div>
           <HookScore hook={hook} />
           <div className="flex flex-wrap justify-end gap-2">
-            <PublishToSite make={() => ({
-              title: (s.title || data.newsSource?.titleAm || data.newsSource?.title || data.topic || "").trim(),
-              summary: (s.hook || "").trim(),
-              body: [s.hook, ...(s.body || [])].map((x) => String(x || "").trim()).filter(Boolean).join("\n"),
-              category: siteCategory(data.category), lang: data.language === "en" ? "en" : "am",
-              source_name: data.newsSource?.source || "", source_url: data.newsSource?.link || "", origin: "am-studio",
-            })} />
+            <PublishToSite make={siteDraft} />
             <Button variant="secondary" onClick={() => setData((d) => ({ ...d, segments: buildSegments(s, d.duration) }))} data-testid="button-sync-subs">ንዑስ-ርዕስ አዘምን</Button>
             <Button onClick={() => setStep(3)} data-testid="button-to-voice">ወደ ድምጽ</Button>
           </div>
@@ -1593,6 +1594,7 @@ export default function Home() {
               {downloadName && <Button onClick={async () => { const pc = externalReady && postMeta ? postMeta : c; const r = await shareVideoFile(downloadName, `${pc?.caption || ""}\n\n${(pc?.hashtags || []).join(" ")}`.trim()); toast({ title: r.ok ? "ማጋራት" : "ማጋራት አልተቻለም", description: r.message, variant: r.ok ? undefined : "destructive" }); }} data-testid="button-share-video"><Send className="h-4 w-4" /> ወደ TikTok አጋራ</Button>}
               {(c || externalReady) && <Button variant="secondary" onClick={() => { const pc = (externalReady && postMeta ? postMeta : c)!; copy(`${pc.caption}\n\n${pc.hashtags.join(" ")}`); }} data-testid="button-copy-caption"><Copy className="h-4 w-4" /> መግለጫ ቅዳ</Button>}
               <a href="https://www.tiktok.com/upload" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-secondary" data-testid="link-tiktok"><ExternalLink className="h-4 w-4" /> TikTok ላይ ክፈት</a>
+              {s && <PublishToSite make={siteDraft} />}
             </div>
             <AmProofBar data={data} exported={!!download} />
             {renderP !== null && <div className="space-y-1"><Progress value={renderP * 100} /><p className="text-xs text-muted-foreground">ቪዲዮው በእውነተኛ ጊዜ እየተቀረጸ ነው — ገጹን አትዝጋ።</p></div>}
