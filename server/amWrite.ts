@@ -208,7 +208,7 @@ UNITS: every figure keeps the unit it has in the material — billion cubic metr
 PLACES: standard Amharic place names, exactly the place the material names — e.g. Nile = ናይል (Nile Basin = የናይል ተፋሰስ), Abay = ዓባይ, GERD = ታላቁ የኢትዮጵያ ህዳሴ ግድብ, Roseires = ሮሴሪስ, Gezira = ጌዚራ, Lake Nasser = ናስር ሐይቅ, Aswan = አስዋን. Never blend two names into one.
 SCRIPT: ONLY Ge'ez (Amharic) letters, digits and normal Amharic punctuation (። ፣); the full stop is ። — never "::". Translate every word (irrigation = መስኖ, upstream = የላይኛው ተፋሰስ, economic = ኢኮኖሚያዊ); only official acronyms such as GERD may stay. Correct spelling, one space between words.
 TRANSLATION (English sources): natural, clear Amharic news language; keep every number, amount, name, title and place EXACTLY as in the source.
-SKIP (not news): contact details (addresses, phone/fax numbers, e-mails, websites), step-by-step procedures for applicants or bondholders (how to submit, clearing-system instructions, minimum denominations, agents' details), legal disclaimers and boilerplate.
+SKIP (not news) ONLY: contact details (addresses, phone/fax numbers, e-mails, websites), clearing-system / submission instructions (how and where to send forms) and legal disclaimers. KEEP every outcome, amount, rate, price, ratio, total, deadline and term of the deal or decision — those are the news.
 FORBIDDEN: padding such as "ተጨማሪ መረጃዎች እየወጡ ሲሆን…", "ጉዳዩን እየተከታተልን ነው", "details are developing"; repeating a fact; anything not in the material.
 NUMBERS: write every number, amount, percentage and year as digits (6,000 ብር, 14, 7.735) so they can be checked.
 Each body sentence is one subtitle line (8–16 words). Also give 2 alternative hooks (each a complete sentence of at most 9 words).${studio === "panel" ? `\n"speakers" lists who says each line, in order: hook, every body line, cta (values "A" or "B", alternate).` : ""}
@@ -261,6 +261,8 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
           if (LONG_TOKEN.test(l)) p.push("two words seem glued together — separate them");
           if (p.length) out.push({ at: k === 0 ? "title" : `body ${k}`, text: l, problems: p });
         });
+        // completeness (soft): key figures of the main article that the script leaves out
+        const mi = missing({ ...x, cta: "" }); if (mi.length) out.push({ at: "completeness", text: "(whole script)", problems: [`these figures from the main source are missing — add one clear sentence for each, saying what it refers to: ${mi.slice(0, 12).join(", ")}`] });
         return out;
       };
       codeFix(d);
@@ -278,7 +280,8 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
           if (!r || !Array.isArray(r.body) || r.body.length < Math.ceil(d.body.length * 0.7)) continue;
           const cand: Draft = { title: String(r.title || d.title), hook: String(r.hook || d.hook), body: dropFiller(r.body.map((x: any) => String(x || "").trim())), altHooks: d.altHooks };
           const before = fixed; codeFix(cand);
-          if (issues(cand).length < list.length && missing({ ...cand, cta: "" }).length <= missing({ ...d, cta: "" }).length + 1) { Object.assign(d, cand); fixed += list.length; } else fixed = before;
+          const hard = (l: Issue[]) => l.filter((x) => x.at !== "completeness").length, after = issues(cand);
+          if (hard(after) <= hard(list) && (hard(after) < hard(list) || missing({ ...cand, cta: "" }).length < missing({ ...d, cta: "" }).length)) { Object.assign(d, cand); fixed += list.length; } else fixed = before;
         } catch { break; }
       }
       // last line of defence — whatever is still wrong is fixed in code (never shown to the creator as a warning)
@@ -293,7 +296,7 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       const rnd = (l: string) => { const r = roundLong(l); fixed += r.fixes; return groupThousands(r.line); };
       const script: any = { title: rnd(clean(d.title)), hook: rnd(clean(d.hook)), body: d.body.map((l) => rnd(clean(l))).filter(Boolean), cta: "", altHooks: d.altHooks.filter((h) => !hookProblems(h).length).map((h) => clean(h)) };
       if (studio === "panel" && Array.isArray(data?.speakers)) script.speakers = data.speakers.slice(0, script.body.length + 2);
-      const remaining = issues({ title: script.title, hook: script.hook, body: script.body, altHooks: [] }).filter((x) => !x.problems.every((p) => /glued/.test(p))).length;
+      const remaining = issues({ title: script.title, hook: script.hook, body: script.body, altHooks: [] }).filter((x) => x.at !== "completeness" && !x.problems.every((p) => /glued/.test(p))).length;
       const scriptWords = wordCount([script.hook, ...script.body].join(" "));
       res.json({
         script,
