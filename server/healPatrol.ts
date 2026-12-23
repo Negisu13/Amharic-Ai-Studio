@@ -154,11 +154,20 @@ async function lastRun(): Promise<Run | null> {
 async function fetchPage(src: { platform: Platform; url: string }): Promise<string> {
   const fx = !process.env.RAILWAY_PROJECT_ID && !process.env.RAILWAY_ENVIRONMENT_NAME && process.env.HEAL_FIXTURE_DIR; // local tests only
   if (fx) { const f = path.join(fx, `${src.platform}-${sha(src.url).slice(0, 8)}.html`); if (!fs.existsSync(f)) throw new Error("HTTP 404 (fixture)"); return fs.readFileSync(f, "utf8"); }
-  const r = await fetch(src.url, { redirect: "follow", signal: AbortSignal.timeout(30_000), headers: {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 MizanHealPatrol/1.0",
-    Accept: "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9" } });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return (await r.text()).slice(0, 4_000_000);
+  // some sites (Meta) answer 400/403 to unusual clients: try a normal browser request first, then a plain one
+  const UAS = ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (compatible; MizanHealPatrol/1.0; +https://mmizanmedia.com)", "curl/8.5.0"];
+  let last = "";
+  for (const ua of UAS) {
+    try {
+      const r = await fetch(src.url, { redirect: "follow", signal: AbortSignal.timeout(30_000), headers: ua.startsWith("Mozilla/5.0 (Windows")
+        ? { "User-Agent": ua, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9", "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none", "Upgrade-Insecure-Requests": "1" }
+        : { "User-Agent": ua, Accept: "text/html" } });
+      if (r.ok) return (await r.text()).slice(0, 4_000_000);
+      last = `HTTP ${r.status}`;
+    } catch (e: any) { last = String(e?.message || e); }
+  }
+  throw new Error(last || "fetch failed");
 }
 
 // ---------------- digest ----------------
@@ -215,7 +224,7 @@ export async function runWatch(trigger: string): Promise<Check[]> {
       const at = new Date().toISOString();
       try {
         const page = parsePage(await fetchPage(src));
-        if (page.words < 150 || page.sections.length < 2) { checks.push({ platform: src.platform, url: src.url, at, status: "thin", error: `only ${page.words} words of readable text` }); continue; }
+        if (page.words < 150 || !page.sections.length) { checks.push({ platform: src.platform, url: src.url, at, status: "thin", error: `only ${page.words} words of readable text` }); continue; }
         const content_hash = sha(page.sections.map((s) => `${s.key}:${s.hash}`).join("|"));
         const prev = await latestSnap(src.url);
         if (prev && prev.content_hash === content_hash) { checks.push({ platform: src.platform, url: src.url, at, status: "unchanged", snapshot_id: prev.id }); continue; }
