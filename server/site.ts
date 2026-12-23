@@ -8,6 +8,7 @@ import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import pg from "pg";
+import { readArticle, wordCount, inventedNumbers, decodeEntities } from "./articleReader";
 
 // ---------- PostgreSQL ----------
 const DB_URL = process.env.SITE_DATABASE_URL || process.env.DATABASE_URL || "";
@@ -30,7 +31,10 @@ CREATE TABLE IF NOT EXISTS site_articles (
   views BIGINT NOT NULL DEFAULT 0, origin TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), published_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS site_articles_pub ON site_articles(status, lang, published_at DESC);
-CREATE INDEX IF NOT EXISTS site_articles_cat ON site_articles(status, lang, category, published_at DESC);`;
+CREATE INDEX IF NOT EXISTS site_articles_cat ON site_articles(status, lang, category, published_at DESC);
+ALTER TABLE site_articles ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT '';
+ALTER TABLE site_articles ADD COLUMN IF NOT EXISTS source_title TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS site_kv (k TEXT PRIMARY KEY, v JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
 let dbOk = false;
 const ready: Promise<void> = (async () => {
   if (!pool) { console.error("[site] DATABASE_URL is not set — the news website shows no articles until PostgreSQL is connected."); return; }
@@ -48,9 +52,16 @@ const LINKS = {
   youtube: "https://www.youtube.com/@MMizanMediaTV", tiktok: "https://www.tiktok.com/@.mizanmedia", telegram: "https://t.me/mmizanmediatv",
   facebook: "https://www.facebook.com/profile.php?id=61597733850841", reward: "https://reward.mmizanmedia.com",
 };
+// categories: "news" stays valid for older stories (general news); the bar shows the sections of each language
 const CATS: Record<string, { am: string; en: string; dot: string }> = {
-  news: { am: "ዜና", en: "News", dot: "#DC2626" }, politics: { am: "ፖለቲካ", en: "Politics", dot: "#22B8CF" }, economy: { am: "ኢኮኖሚ", en: "Economy", dot: "#D4AF37" },
-  sports: { am: "ስፖርት", en: "Sport", dot: "#F2C94C" }, tech: { am: "ቴክኖሎጂ", en: "Tech", dot: "#22B8CF" }, social: { am: "ማኅበራዊ", en: "Society", dot: "#D4AF37" },
+  ethiopia: { am: "ኢትዮጵያ", en: "Ethiopia & Africa", dot: "#22B8CF" }, world: { am: "ዓለም", en: "World", dot: "#D4AF37" }, us: { am: "አሜሪካ", en: "U.S.", dot: "#22B8CF" },
+  politics: { am: "ፖለቲካ", en: "Politics", dot: "#22B8CF" }, economy: { am: "ኢኮኖሚ", en: "Business", dot: "#D4AF37" }, tech: { am: "ቴክኖሎጂ", en: "Tech & AI", dot: "#22B8CF" },
+  sports: { am: "ስፖርት", en: "Sports", dot: "#F2C94C" }, social: { am: "ማኅበራዊ", en: "Health & Society", dot: "#D4AF37" }, news: { am: "ዜና", en: "News", dot: "#DC2626" },
+};
+const BAR: Record<"am" | "en", string[]> = { en: ["ethiopia", "world", "us", "politics", "economy", "tech", "sports", "social"], am: ["ethiopia", "world", "politics", "economy", "tech", "sports", "social"] };
+const REGIONS: Record<string, { am: string; en: string }> = {
+  ethiopia: { am: "ኢትዮጵያ", en: "Ethiopia" }, "east-africa": { am: "ምሥራቅ አፍሪካ", en: "East Africa" }, africa: { am: "አፍሪካ", en: "Africa" }, us: { am: "አሜሪካ", en: "U.S." },
+  "middle-east": { am: "መካከለኛው ምሥራቅ", en: "Middle East" }, europe: { am: "አውሮፓ", en: "Europe" }, global: { am: "ዓለም አቀፍ", en: "Global" },
 };
 type L = "am" | "en";
 const T: Record<string, [string, string]> = {
@@ -63,9 +74,16 @@ const T: Record<string, [string, string]> = {
   readMode: ["የንባብ ቀለም", "Reading mode"], watch: ["▶ YouTube ላይ ይመልከቱ", "▶ Watch on YouTube"], notFound: ["ገጹ አልተገኘም", "Page not found"],
   about: ["ስለ ሚዛን ሚዲያ", "About Mizan Media"], editorial: ["የአርትዖት መመሪያ", "Editorial guidelines"], privacy: ["የግላዊነት ፖሊሲ", "Privacy policy"], contact: ["ያግኙን", "Contact us"],
   rights: ["መብቱ በሕግ የተጠበቀ ነው", "All rights reserved"], follow: ["ይከተሉን", "Follow us"], published: ["የታተመው", "Published"], updated: ["የተሻሻለው", "Updated"],
+  top: ["ዋና ዜና", "Top Stories"], video: ["ቪዲዮ", "Video"], search: ["ፈልግ", "Search"], searchPh: ["ሚዛን ሚዲያን ይፈልጉ…", "Search Mizan Media..."], results: ["የፍለጋ ውጤቶች", "Search results"],
+  noResults: ["ምንም ውጤት አልተገኘም።", "No results found."], trending: ["🔥 በብዛት የተነበቡ", "🔥 Trending / Most Read"], viewAll: ["ሁሉንም ይመልከቱ →", "View All →"], readMin: ["ደቂቃ ንባብ", "min read"],
+  topics: ["ርዕሶች", "Topics"], regions: ["አካባቢዎች", "Regions"], programs: ["ፕሮግራሞችና ቪዲዮ", "Programs & Video"], company: ["ስለ እኛ", "Company"], studio: ["ይመልከቱ · ሚዛን ስቱዲዮ", "Watch / Mizan Studio"],
+  explainers: ["ማብራሪያዎች", "Explainers"], tips: ["ዜና ይጠቁሙን", "Share News Tips"], terms: ["የአጠቃቀም ደንብ", "Terms of Use"], adWith: ["ከእኛ ጋር ያስተዋውቁ", "Advertise with Us"],
+  cookie: ["ይህ ድረ-ገጽ ቋንቋና የንባብ ቀለም ለማስታወስ ብቻ cookie ይጠቀማል።", "This site uses cookies only to remember your language and reading mode."], accept: ["እሺ", "OK"],
+  sponsor: ["የስፖንሰር ቦታ", "Sponsored"], sponsorTx: ["ንግድዎን እዚህ ያስተዋውቁ — media@mmizanmedia.com", "Advertise your business here — media@mmizanmedia.com"], moreIn: ["ተጨማሪ", "More in"],
 };
 const t = (k: string, l: L) => (T[k] || [k, k])[l === "en" ? 1 : 0];
 const catName = (c: string, l: L) => (CATS[c] ? CATS[c][l] : c);
+const readMin = (s: string) => Math.max(1, Math.round(s.trim().split(/\s+/).length / 200));
 
 // ---------- helpers ----------
 const esc = (s: any) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
@@ -141,13 +159,15 @@ function isAdmin(req: Request) {
 const pwOk = (pw: string) => { if (!ADMIN_PW) return false; const a = crypto.createHash("sha256").update(pw).digest(), b = crypto.createHash("sha256").update(ADMIN_PW).digest(); return crypto.timingSafeEqual(a, b); };
 
 // ---------- article data ----------
-type Art = { id: number; status: string; lang: L; category: string; title: string; summary: string; body: string; source_name: string; source_url: string; image_id: number | null; studio_card: boolean; video_url: string; featured: boolean; breaking: boolean; views: number; published_at: string | null; updated_at: string; created_at: string; origin: string };
+type Art = { id: number; status: string; lang: L; category: string; title: string; summary: string; body: string; source_name: string; source_url: string; image_id: number | null; studio_card: boolean; video_url: string; featured: boolean; breaking: boolean; views: number; published_at: string | null; updated_at: string; created_at: string; origin: string; region: string; source_title: string };
 const rowToArt = (r: any): Art => ({ ...r, id: Number(r.id), views: Number(r.views), image_id: r.image_id == null ? null : Number(r.image_id), published_at: r.published_at ? new Date(r.published_at).toISOString() : null, updated_at: new Date(r.updated_at).toISOString(), created_at: new Date(r.created_at).toISOString() });
-const COLS = "id,status,lang,category,title,summary,body,source_name,source_url,image_id,studio_card,video_url,featured,breaking,views,published_at,updated_at,created_at,origin";
-async function published(lang: L, opts: { cat?: string; limit?: number; offset?: number; exclude?: number } = {}) {
+const COLS = "id,status,lang,category,title,summary,body,source_name,source_url,image_id,studio_card,video_url,featured,breaking,views,published_at,updated_at,created_at,origin,region,source_title";
+async function published(lang: L, opts: { cat?: string; limit?: number; offset?: number; exclude?: number; region?: string; video?: boolean } = {}) {
   if (!dbOk) return [] as Art[];
   const args: any[] = [lang]; let w = "status='published' AND lang=$1";
   if (opts.cat) { args.push(opts.cat); w += ` AND category=$${args.length}`; }
+  if (opts.region) { args.push(opts.region); w += ` AND region=$${args.length}`; }
+  if (opts.video) w += " AND video_url<>''";
   if (opts.exclude) { args.push(opts.exclude); w += ` AND id<>$${args.length}`; }
   args.push(opts.limit || 20, opts.offset || 0);
   return (await q(`SELECT ${COLS} FROM site_articles WHERE ${w} ORDER BY published_at DESC LIMIT $${args.length - 1} OFFSET $${args.length}`, args)).map(rowToArt);
@@ -160,7 +180,7 @@ function cleanInput(b: any, prev?: Art) {
     title: clip(b.title, 220) || prev?.title || "", summary: clip(b.summary, 600), body: clip(b.body, 40000), category: cat, lang,
     source_name: clip(b.source_name, 120), source_url: url(b.source_url), video_url: url(b.video_url),
     image_id: b.image_id == null || b.image_id === "" ? null : Number(b.image_id) || null, studio_card: !!b.studio_card,
-    featured: !!b.featured, breaking: !!b.breaking,
+    featured: !!b.featured, breaking: !!b.breaking, region: REGIONS[String(b.region)] ? String(b.region) : prev?.region || "",
   };
 }
 
@@ -212,6 +232,33 @@ article.story{max-width:780px;margin:0 auto}article.story h1{font-size:clamp(26p
 .share{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.share a,.share button{font:inherit;font-size:13px;font-weight:700;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);cursor:pointer}
 .page{max-width:780px;margin:0 auto}.page h1{font-size:30px}.page h2{font-size:19px;margin-top:22px;color:var(--gold)}.page p,.page li{font-size:16px}
 .live{display:inline-flex;align-items:center;gap:6px;background:var(--red);color:#fff;font-weight:800;font-size:11px;border-radius:6px;padding:2px 8px}.live i{width:7px;height:7px;border-radius:50%;background:#fff;animation:bl 1.2s infinite}@keyframes bl{50%{opacity:.25}}
+/* v2: header, sticky sections bar, drawer, BBC-style home */
+.icon{border:1px solid var(--line);background:var(--card);color:var(--tx);border-radius:10px;min-width:38px;height:38px;font-size:17px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0 9px}
+.livebtn{display:inline-flex;align-items:center;gap:6px;background:var(--red);color:#fff;font-weight:800;font-size:12.5px;border-radius:999px;padding:6px 11px}.livebtn i{width:7px;height:7px;border-radius:50%;background:#fff;animation:bl 1.2s infinite}
+@media (max-width:640px){.hb .pill.gold,.hb .theme-d{display:none}.bar{gap:6px}.hb{gap:6px;flex-wrap:nowrap}.livebtn{padding:5px 9px;font-size:11.5px}}
+@media (max-width:430px){.brand>span{display:none}.icon{min-width:34px;height:34px;padding:0 7px}}
+@media (max-width:640px){.hero .ov{position:static;background:var(--card);padding:14px 16px 16px}.hero h1{color:var(--tx);font-size:23px}.hero p{color:var(--mut)}.hero .meta{color:var(--mut)}}
+nav.secbar{position:sticky;top:62px;z-index:19;background:var(--card);border-bottom:1px solid var(--line)}nav.secbar .wrap{display:flex;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}nav.secbar .wrap::-webkit-scrollbar{display:none}
+nav.secbar a{padding:11px 13px;font-weight:700;font-size:14px;white-space:nowrap;border-bottom:3px solid transparent;color:var(--mut)}nav.secbar a.on,nav.secbar a:hover{border-color:var(--gold);color:var(--tx)}
+.drawer{position:fixed;inset:0;z-index:50;display:none}.drawer.open{display:block}.drawer .bg{position:absolute;inset:0;background:rgba(0,0,0,.55)}
+.drawer .pn{position:absolute;left:0;top:0;bottom:0;width:min(380px,88vw);background:var(--bg);border-right:1px solid var(--line);overflow-y:auto;padding:16px}
+.drawer form{display:flex;gap:6px;margin:10px 0 14px}.drawer input{flex:1;font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx)}
+.drawer details{border-top:1px solid var(--line);padding:6px 0}.drawer summary{cursor:pointer;font-weight:800;padding:10px 2px;list-style:none;display:flex;justify-content:space-between}.drawer summary:after{content:"＋";color:var(--gold)}.drawer details[open] summary:after{content:"－"}
+.drawer .cols{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;padding-bottom:8px}.drawer .cols a,.drawer .one a{display:block;padding:7px 2px;font-size:14.5px}.drawer .cols a:hover,.drawer .one a:hover{color:var(--gold)}
+.hero{display:block;position:relative;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:#0b1b33}.hero img{width:100%;aspect-ratio:16/9;object-fit:cover;max-height:560px}
+.hero .ov{position:absolute;left:0;right:0;bottom:0;padding:22px 20px 18px;background:linear-gradient(transparent,rgba(7,20,38,.92) 45%)}.hero h1{color:#fff;font-size:clamp(22px,3.6vw,38px);line-height:1.22;margin:8px 0 6px}.hero p{color:#d5deea;margin:0;max-width:760px}.hero .meta{color:#c2cede}
+.g2{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-top:16px}@media (min-width:900px){.g2{grid-template-columns:repeat(3,1fr)}}
+.g2 .card h3{font-size:15px}.g2 .card p{display:none}@media (min-width:700px){.g2 .card p{display:-webkit-box}}
+.cols2{display:grid;grid-template-columns:1.7fr 1fr;gap:20px}@media (max-width:900px){.cols2{grid-template-columns:1fr}}
+.trend{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:6px 14px}.trend a{display:flex;gap:12px;padding:11px 0;border-bottom:1px solid var(--line);align-items:flex-start}.trend a:last-child{border:0}
+.trend .n{font-size:26px;font-weight:800;color:var(--gold);line-height:1;min-width:26px}.trend b{font-size:15px;line-height:1.4}
+.blk{margin-top:8px}.blk .hd{display:flex;justify-content:space-between;align-items:center}.blk .hd a.va{color:var(--cyan);font-weight:700;font-size:13.5px}
+.rows a{display:grid;grid-template-columns:120px 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);align-items:center}.rows a:last-child{border:0}.rows img{width:120px;aspect-ratio:16/10;object-fit:cover;border-radius:10px}
+.rows b{font-size:15px;line-height:1.4;display:block}@media (max-width:520px){.rows a{grid-template-columns:96px 1fr}.rows img{width:96px}}
+.sponsor{margin:26px 0;border:1px dashed var(--line);border-radius:14px;padding:16px;text-align:center;color:var(--mut);font-size:14px}.sponsor b{display:block;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin-bottom:4px}
+.cbar{position:fixed;left:12px;right:12px;bottom:12px;z-index:40;max-width:640px;margin:0 auto;background:var(--card);border:1px solid var(--gold);border-radius:14px;padding:10px 12px;display:none;gap:10px;align-items:center;font-size:13.5px;box-shadow:0 8px 30px rgba(0,0,0,.35)}.cbar.show{display:flex}.cbar span{flex:1}
+.share a.x{font-weight:800}.cardimg{position:relative}.cardimg .brandtx{position:absolute;inset:auto 0 0 0;padding:8px 10px;font-weight:800;font-size:13px;color:#fff;background:linear-gradient(transparent,rgba(7,20,38,.85))}
+.srch{display:flex;gap:8px;margin:4px 0 16px}.srch input{flex:1;font:inherit;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tx)}
 `;
 function cardImg(a: Art, base: string) {
   if (a.image_id) return `${base}/i/${a.image_id}.jpg`;
@@ -223,29 +270,44 @@ function shell(o: { req: Request; base: string; lang: L; title: string; desc: st
   const og = o.ogImage || `${origin}${base}/static/og.jpg`;
   const tick = (o.ticker || []).length
     ? `<div class="ticker" role="marquee"><b>${t("breaking", lang)}</b><div class="tr">${o.ticker!.map((a) => `<a href="${base}/a/${a.id}">${esc(a.title)}</a>`).join("")}</div></div>` : "";
-  const cats = Object.keys(CATS).map((c) => `<a href="${base}/c/${c}"${o.active === c ? ' class="on"' : ""}>${catName(c, lang)}</a>`).join("");
+  const on = (k: string) => (o.active === k ? ' class="on"' : "");
+  const bar = `<a href="${base}/"${on("home")}>${t("top", lang)}</a>${BAR[lang].map((c) => `<a href="${base}/c/${c}"${on(c)}>${catName(c, lang)}</a>`).join("")}<a href="${base}/video"${on("video")}>${t("video", lang)}</a>`;
+  const topics = [...BAR[lang], "news"].map((c) => `<a href="${base}/c/${c}">${catName(c, lang)}</a>`).join("") + `<a href="${base}/video">${t("video", lang)}</a>`;
+  const regions = Object.keys(REGIONS).map((r) => `<a href="${base}/r/${r}">${REGIONS[r][lang]}</a>`).join("");
   return `<!doctype html><html lang="${lang}" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(o.title)}</title><meta name="description" content="${esc(o.desc)}"><link rel="canonical" href="${esc(url)}">${o.noindex ? '<meta name="robots" content="noindex">' : ""}
 <meta property="og:site_name" content="ሚዛን ሚዲያ · Mizan Media"><meta property="og:type" content="${o.type || "website"}"><meta property="og:title" content="${esc(o.title)}"><meta property="og:description" content="${esc(o.desc)}">
 <meta property="og:url" content="${esc(url)}"><meta property="og:image" content="${esc(og)}"><meta property="og:locale" content="${lang === "en" ? "en_US" : "am_ET"}">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${esc(o.title)}"><meta name="twitter:description" content="${esc(o.desc)}"><meta name="twitter:image" content="${esc(og)}">
 <meta name="theme-color" content="#071426"><link rel="icon" href="${base}/static/favicon.png"><link rel="apple-touch-icon" href="${base}/static/apple-touch-icon.png">
+<link rel="alternate" type="application/rss+xml" title="Mizan Media" href="${base}/rss.xml?lang=${lang}">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600;800&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
 <script nonce="${nonce}">try{var th=localStorage.getItem("mm_theme");if(th)document.documentElement.dataset.theme=th}catch(e){}</script>
 ${o.jsonld ? `<script type="application/ld+json">${JSON.stringify(o.jsonld).replace(/</g, "\\u003c")}</script>` : ""}<style>${CSS}</style></head><body>
-${tick}<header class="top"><div class="wrap bar"><button class="menu" id="mbtn" aria-label="${t("menu", lang)}" aria-expanded="false">☰</button>
+${tick}<header class="top"><div class="wrap bar"><button class="icon" id="mbtn" aria-label="Menu" aria-expanded="false">☰</button>
 <a class="brand" href="${base}/"><img src="${base}/static/logo.png" alt="ሚዛን ሚዲያ" width="42" height="42"><span>ሚዛን ሚዲያ<small>MIZAN MEDIA</small></span></a><span class="sp"></span>
-<div class="hb"><span class="lang"><a href="${alt("am")}"${lang === "am" ? ' class="on"' : ""}>አማ</a><a href="${alt("en")}"${lang === "en" ? ' class="on"' : ""}>EN</a></span>
-<button class="pill" id="theme" title="${t("readMode", lang)}" aria-label="${t("readMode", lang)}">◐</button>
-<a class="pill gold" href="${LINKS.reward}" target="_blank" rel="noopener">🎁 ${t("reward", lang)}</a><a class="pill" href="${base}/#advertise">${t("advertise", lang)}</a></div></div>
-<nav class="cats" id="cats"><div class="wrap"><a href="${base}/"${o.active === "home" ? ' class="on"' : ""}>${t("home", lang)}</a>${cats}<a href="${base}/#advertise">${t("advertise", lang)}</a></div></nav></header>
+<div class="hb"><a class="livebtn" href="${base}/video"><i></i>LIVE</a><button class="icon" id="sbtn" aria-label="${t("search", lang)}">🔍</button>
+<span class="lang"><a href="${alt("en")}"${lang === "en" ? ' class="on"' : ""}>EN</a><a href="${alt("am")}"${lang === "am" ? ' class="on"' : ""}>አማ</a></span>
+<button class="icon theme-d" id="theme" title="${t("readMode", lang)}" aria-label="${t("readMode", lang)}">◐</button>
+<a class="pill gold" href="${LINKS.reward}" target="_blank" rel="noopener">🎁 ${t("reward", lang)}</a></div></div>
+<nav class="secbar" aria-label="${t("menu", lang)}"><div class="wrap">${bar}</div></nav></header>
+<div class="drawer" id="drw" aria-hidden="true"><div class="bg" id="dbg"></div><div class="pn"><div class="row" style="display:flex;justify-content:space-between;align-items:center"><a class="brand" href="${base}/"><img src="${base}/static/logo.png" alt="" width="36" height="36"><span>ሚዛን ሚዲያ<small>MIZAN MEDIA</small></span></a><button class="icon" id="dx" aria-label="Close">✕</button></div>
+<form action="${base}/search" method="get" role="search"><input type="search" name="q" id="dq" placeholder="${t("searchPh", lang)}" aria-label="${t("search", lang)}"><button class="btn" type="submit">🔍</button></form>
+<details open><summary>${t("topics", lang)}</summary><div class="cols">${topics}</div></details>
+<details><summary>${t("regions", lang)}</summary><div class="cols">${regions}</div></details>
+<details><summary>${t("programs", lang)}</summary><div class="one"><a href="${base}/video">${t("studio", lang)}</a><a href="${LINKS.youtube}" target="_blank" rel="noopener">${t("explainers", lang)} · YouTube</a><a href="${LINKS.reward}" target="_blank" rel="noopener">🎁 ${t("reward", lang)}</a></div></details>
+<details><summary>${t("company", lang)}</summary><div class="one"><a href="${base}/about">${t("about", lang)}</a><a href="${base}/#advertise">${t("adWith", lang)}</a><a href="${base}/contact">${t("tips", lang)}</a><a href="${base}/editorial">${t("editorial", lang)}</a><a href="${base}/contact">${t("contact", lang)}</a><a href="${base}/privacy">${t("privacy", lang)}</a><a href="${base}/terms">${t("terms", lang)}</a></div></details>
+<div class="row" style="display:flex;gap:8px;margin-top:14px"><span class="lang"><a href="${alt("en")}"${lang === "en" ? ' class="on"' : ""}>EN</a><a href="${alt("am")}"${lang === "am" ? ' class="on"' : ""}>አማ</a></span><button class="icon" id="theme2">◐ ${t("readMode", lang)}</button></div></div></div>
 <main><div class="wrap">${o.body}</div></main>
 <footer class="ft"><div class="wrap row"><div><b style="color:var(--gold)">ሚዛን ሚዲያ · Mizan Media</b><br>${t("motto", lang)}<br>© ${new Date().getFullYear()} · ${t("rights", lang)}</div>
-<div><a href="${base}/about">${t("about", lang)}</a> · <a href="${base}/editorial">${t("editorial", lang)}</a> · <a href="${base}/privacy">${t("privacy", lang)}</a> · <a href="${base}/contact">${t("contact", lang)}</a><br>
+<div><a href="${base}/about">${t("about", lang)}</a> · <a href="${base}/editorial">${t("editorial", lang)}</a> · <a href="${base}/privacy">${t("privacy", lang)}</a> · <a href="${base}/terms">${t("terms", lang)}</a> · <a href="${base}/contact">${t("contact", lang)}</a> · <a href="${base}/rss.xml?lang=${lang}">RSS</a><br>
 <a href="${LINKS.youtube}" target="_blank" rel="noopener">YouTube</a> · <a href="${LINKS.tiktok}" target="_blank" rel="noopener">TikTok</a> · <a href="${LINKS.telegram}" target="_blank" rel="noopener">Telegram</a> · <a href="${LINKS.facebook}" target="_blank" rel="noopener">Facebook</a> · <a href="mailto:contact@mmizanmedia.com">Email</a></div></div></footer>
-<script nonce="${nonce}">(function(){var d=document,b=d.getElementById("mbtn"),c=d.getElementById("cats");b.addEventListener("click",function(){var o=c.classList.toggle("open");b.setAttribute("aria-expanded",o)});
-d.getElementById("theme").addEventListener("click",function(){var h=d.documentElement,n=h.dataset.theme==="light"?"dark":"light";h.dataset.theme=n;try{localStorage.setItem("mm_theme",n)}catch(e){}});
+<div class="cbar" id="cbar" role="dialog" aria-label="Cookies"><span>${t("cookie", lang)} <a href="${base}/privacy" style="color:var(--cyan)">${t("privacy", lang)}</a></span><button class="btn" id="cok" style="padding:7px 14px">${t("accept", lang)}</button></div>
+<script nonce="${nonce}">(function(){var d=document,dr=d.getElementById("drw"),mb=d.getElementById("mbtn");function op(f){dr.classList.add("open");dr.setAttribute("aria-hidden","false");mb.setAttribute("aria-expanded","true");if(f)setTimeout(function(){d.getElementById("dq").focus()},50)}function cl(){dr.classList.remove("open");dr.setAttribute("aria-hidden","true");mb.setAttribute("aria-expanded","false")}
+mb.addEventListener("click",function(){op(false)});d.getElementById("sbtn").addEventListener("click",function(){op(true)});d.getElementById("dx").addEventListener("click",cl);d.getElementById("dbg").addEventListener("click",cl);d.addEventListener("keydown",function(e){if(e.key==="Escape")cl()});
+function tg(){var h=d.documentElement,n=h.dataset.theme==="light"?"dark":"light";h.dataset.theme=n;try{localStorage.setItem("mm_theme",n)}catch(e){}}d.getElementById("theme").addEventListener("click",tg);d.getElementById("theme2").addEventListener("click",tg);
 try{document.cookie="ml=${lang};path=/;max-age=31536000;samesite=lax"}catch(e){}
+var cb=d.getElementById("cbar");try{if(!localStorage.getItem("mm_ck"))cb.classList.add("show")}catch(e){}d.getElementById("cok").addEventListener("click",function(){cb.classList.remove("show");try{localStorage.setItem("mm_ck","1")}catch(e){}});
 var cp=d.getElementById("copy");if(cp)cp.addEventListener("click",function(){var u=cp.getAttribute("data-u");(navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(function(){cp.textContent=cp.getAttribute("data-ok")},function(){prompt("",u)})});})();</script>
 </body></html>`;
 }
@@ -274,18 +336,153 @@ const PAGES: Record<string, { am: string; en: string }> = {
     en: `<h1>About Mizan Media</h1><p>Mizan Media is a digital news outlet publishing timely news, analysis and commentary in Amharic and English — on this website and on YouTube, TikTok, Telegram and Facebook.</p><h2>Our motto</h2><p>Truth • Justice • Balanced News. We publish what is confirmed, name our sources and present stories fairly.</p><h2>What we cover</h2><ul><li>Breaking and daily news</li><li>Politics, economy, sport, technology and society</li><li>Video reports produced in a TV news-studio format</li></ul><h2>Contact</h2><p>contact@mmizanmedia.com · Advertising: media@mmizanmedia.com</p>`,
   },
   editorial: {
-    am: `<h1>የአርትዖት መመሪያ</h1><h2>1. ትክክለኛነት</h2><p>የምናትመው በታማኝ ምንጭ የተረጋገጠውን መረጃ ብቻ ነው። ቁጥሮች፣ ስሞች፣ ቀናትና ጥቅሶች ከምንጩ ጋር ይመሳከራሉ።</p><h2>2. ምንጭ መጥቀስ</h2><p>እያንዳንዱ ዘገባ ምንጩን በግልጽ ይጠቅሳል (ለምሳሌ «ምንጭ፦ ኢዜአ»)። የሌሎች ሚዲያዎችን ዘገባ ስንጠቅስ ስማቸውን እንገልጻለን።</p><h2>3. ሚዛናዊነት</h2><p>በአከራካሪ ጉዳዮች ላይ የተለያዩ ወገኖችን አቋም እናቀርባለን፤ ዜናን ከአስተያየት እንለያለን።</p><h2>4. የሰው ማረጋገጫ</h2><p>በስቱዲዮችን የሚዘጋጁ ረቂቆች (በAI እገዛ የተዘጋጁትን ጨምሮ) በአርታኢ ሳይታዩና ሳይጸድቁ አይታተሙም።</p><h2>5. እርማት</h2><p>ስህተት ካገኘን በፍጥነት እናርማለን። ስህተት ካዩ በcontact@mmizanmedia.com ያሳውቁን።</p><h2>6. ማስታወቂያ</h2><p>ማስታወቂያና የስፖንሰር ይዘት ከዜና ተለይቶ በግልጽ ምልክት ይደረግበታል።</p>`,
-    en: `<h1>Editorial guidelines</h1><h2>1. Accuracy</h2><p>We publish only information confirmed by a reliable source. Numbers, names, dates and quotes are checked against the source.</p><h2>2. Attribution</h2><p>Every story clearly names its source (e.g. "Source: ENA"). When we cite other outlets, we name them.</p><h2>3. Balance</h2><p>On contested issues we present the positions of the different sides, and we keep news separate from opinion.</p><h2>4. Human review</h2><p>Drafts prepared in our studios (including AI-assisted drafts) are never published without an editor's review and approval.</p><h2>5. Corrections</h2><p>When we find an error we correct it promptly. If you spot one, tell us at contact@mmizanmedia.com.</p><h2>6. Advertising</h2><p>Advertising and sponsored content are clearly labelled and kept separate from news.</p>`,
+    am: `<h1>የአርትዖት መመሪያ</h1><h2>1. ትክክለኛነት</h2><p>የምናትመው በታማኝ ምንጭ የተረጋገጠውን መረጃ ብቻ ነው። ቁጥሮች፣ ስሞች፣ ቀናትና ጥቅሶች ከምንጩ ጋር ይመሳከራሉ።</p><h2>2. ምንጭ መጥቀስ</h2><p>እያንዳንዱ ዘገባ ምንጩን በግልጽ ይጠቅሳል (ለምሳሌ «ምንጭ፦ ኢዜአ»)። የሌሎች ሚዲያዎችን ዘገባ ስንጠቅስ ስማቸውን እንገልጻለን።</p><h2>3. ሚዛናዊነት</h2><p>በአከራካሪ ጉዳዮች ላይ የተለያዩ ወገኖችን አቋም እናቀርባለን፤ ዜናን ከአስተያየት እንለያለን።</p><h2>4. የሰው ማረጋገጫ</h2><p>የአማርኛ ዜናዎች (በAI እገዛ የተዘጋጁትን ጨምሮ) በአርታኢ ሳይታዩና ሳይጸድቁ አይታተሙም። የእንግሊዝኛው ክፍል ከታመኑ ዓለም አቀፍ ምንጮች የተወሰዱ አጫጭር ዜናዎችን በራሱ ቃላት እንደገና ጽፎ፣ ምንጩን ጠቅሶና በኮድ የጥራት ፍተሻ አሳልፎ በራስ-ሰር ያትማል፤ አርታኢዎቻችን በማንኛውም ጊዜ ያርሙታል ወይም ያወርዱታል።</p><h2>5. እርማት</h2><p>ስህተት ካገኘን በፍጥነት እናርማለን። ስህተት ካዩ በcontact@mmizanmedia.com ያሳውቁን።</p><h2>6. ማስታወቂያ</h2><p>ማስታወቂያና የስፖንሰር ይዘት ከዜና ተለይቶ በግልጽ ምልክት ይደረግበታል።</p>`,
+    en: `<h1>Editorial guidelines</h1><h2>1. Accuracy</h2><p>We publish only information confirmed by a reliable source. Numbers, names, dates and quotes are checked against the source.</p><h2>2. Attribution</h2><p>Every story clearly names its source (e.g. "Source: ENA"). When we cite other outlets, we name them.</p><h2>3. Balance</h2><p>On contested issues we present the positions of the different sides, and we keep news separate from opinion.</p><h2>4. Human review and automation</h2><p>Amharic stories (including AI-assisted drafts) are never published without an editor's review and approval. Our English desk also publishes short briefs automatically: each is rewritten in our own words from a named, trusted source and must pass automated quality checks (no invented figures or names, full headline and summary); our editors can correct or remove any of them at any time.</p><h2>5. Corrections</h2><p>When we find an error we correct it promptly. If you spot one, tell us at contact@mmizanmedia.com.</p><h2>6. Advertising</h2><p>Advertising and sponsored content are clearly labelled and kept separate from news.</p>`,
   },
   privacy: {
     am: `<h1>የግላዊነት ፖሊሲ</h1><p>ይህ ፖሊሲ mmizanmedia.com ድረ-ገጽን ሲጎበኙ የሚመለከተውን ይገልጻል።</p><h2>የምንሰበስበው</h2><ul><li>ዜናዎችን ለማንበብ ምንም ምዝገባ ወይም የግል መረጃ አያስፈልግም።</li><li>የአንድ ዜና የንባብ ብዛት በቁጥር ብቻ ይቆጠራል፤ ማንነትዎ አይመዘገብም።</li><li>የመረጡት ቋንቋና የንባብ ቀለም በአሳሽዎ (cookie/localStorage) ብቻ ይቀመጣል።</li></ul><h2>የውጭ አገልግሎቶች</h2><p>በዜናዎች ውስጥ የሚጫወቱ የዩቲዩብ ወይም የቲክቶክ ቪዲዮዎችና የጎግል ፊደላት (fonts) የራሳቸው የግላዊነት ፖሊሲ አላቸው።</p><h2>ሚዛን ሪዋርድ</h2><p>የሚዛን ሪዋርድ ምዝገባ በራሱ ገጽ (reward.mmizanmedia.com) ላይ የተለየ የግላዊነት ማስታወሻ አለው።</p><h2>ያግኙን</h2><p>ጥያቄ ካለዎት፦ contact@mmizanmedia.com</p>`,
     en: `<h1>Privacy policy</h1><p>This policy covers visits to mmizanmedia.com.</p><h2>What we collect</h2><ul><li>No registration or personal information is needed to read our news.</li><li>Story views are counted as a number only; your identity is not recorded.</li><li>Your chosen language and reading mode are stored only in your browser (cookie/localStorage).</li></ul><h2>Third-party services</h2><p>YouTube or TikTok videos embedded in stories and Google Fonts have their own privacy policies.</p><h2>Mizan Reward</h2><p>Mizan Reward registration has its own privacy notice on its page (reward.mmizanmedia.com).</p><h2>Contact</h2><p>Questions: contact@mmizanmedia.com</p>`,
+  },
+  terms: {
+    am: `<h1>የአጠቃቀም ደንብ</h1><p>mmizanmedia.com ን በመጠቀምዎ እነዚህን ደንቦች ይቀበላሉ።</p><h2>ይዘት</h2><p>ዜናዎቻችን ለሁሉም በነጻ ይቀርባሉ፤ ምንም የክፍያ መዝጊያ የለም። ዜናዎቻችንን ሊንኩን በማጋራት በነጻ ማሰራጨት ይችላሉ፤ ሙሉ ጽሑፉን ሲጠቀሙ ሚዛን ሚዲያን ምንጭ አድርገው ይጥቀሱ።</p><h2>ምንጮች</h2><p>የሌሎች ሚዲያዎችን ዘገባ መሠረት ያደረጉ ዜናዎች ምንጫቸውን በግልጽ ይጠቅሳሉ፤ ጽሑፉ በራሳችን ቃላት ተዘጋጅቷል።</p><h2>ኃላፊነት</h2><p>መረጃውን ለማረጋገጥ ጥረት እናደርጋለን፤ ስህተት ካገኙ በcontact@mmizanmedia.com ያሳውቁን።</p>`,
+    en: `<h1>Terms of Use</h1><p>By using mmizanmedia.com you accept these terms.</p><h2>Content</h2><p>Our news is free for everyone — no paywall. You may share our stories freely by link; when quoting a full story, credit Mizan Media as the source.</p><h2>Sources</h2><p>Stories based on other outlets' reporting clearly name their source and are written in our own words.</p><h2>Responsibility</h2><p>We work to verify what we publish; if you spot an error, tell us at contact@mmizanmedia.com.</p>`,
   },
   contact: {
     am: `<h1>ያግኙን</h1><p>ለአስተያየት፣ ለዜና ጥቆማ ወይም ለእርማት፦ <a href="mailto:contact@mmizanmedia.com"><b>contact@mmizanmedia.com</b></a></p><p>ለማስታወቂያና ለስፖንሰርሺፕ፦ <a href="mailto:media@mmizanmedia.com"><b>media@mmizanmedia.com</b></a></p><h2>በማኅበራዊ ሚዲያ</h2><ul><li><a href="${LINKS.youtube}">YouTube · @MMizanMediaTV</a></li><li><a href="${LINKS.tiktok}">TikTok · @.mizanmedia</a></li><li><a href="${LINKS.telegram}">Telegram · @mmizanmediatv</a></li><li><a href="${LINKS.facebook}">Facebook · ሚዛን ሚዲያ / Mizan Media</a></li></ul><p class="en">ሚዛን ሚዲያ በስሙ ገንዘብ ወይም የባንክ መረጃ ፈጽሞ አይጠይቅም።</p>`,
     en: `<h1>Contact us</h1><p>Feedback, news tips or corrections: <a href="mailto:contact@mmizanmedia.com"><b>contact@mmizanmedia.com</b></a></p><p>Advertising and sponsorship: <a href="mailto:media@mmizanmedia.com"><b>media@mmizanmedia.com</b></a></p><h2>Social media</h2><ul><li><a href="${LINKS.youtube}">YouTube · @MMizanMediaTV</a></li><li><a href="${LINKS.tiktok}">TikTok · @.mizanmedia</a></li><li><a href="${LINKS.telegram}">Telegram · @mmizanmediatv</a></li><li><a href="${LINKS.facebook}">Facebook · Mizan Media</a></li></ul><p class="en">Mizan Media never asks for money or bank details in its name.</p>`,
   },
 };
+
+// ---------- 🤖 English Auto-Pilot (lang = 'en' ONLY — it never writes or publishes Amharic) ----------
+type AI = { llmJSON: (system: string, prompt: string) => Promise<any> };
+let AIH: AI | null = null;
+/** called by server/routes.ts once the text model is available */
+export function setSiteAI(a: AI) { AIH = a; }
+type ApCfg = { on: boolean; every: number; perRun: number; perDay: number };
+type ApLog = { at: string; trigger: string; fetched: number; checked: number; published: number; skipped: number; error?: string; items: { title: string; id?: number; cat?: string; why?: string; source: string }[] };
+const AP_DEFAULT: ApCfg = { on: true, every: 2, perRun: 3, perDay: 12 };
+const AP_FEEDS: { name: string; url: string; cat: string; region: string }[] = [
+  { name: "Capital Ethiopia", url: "https://capitalethiopia.com/feed/", cat: "ethiopia", region: "ethiopia" },
+  { name: "Ethiopian Monitor", url: "https://ethiopianmonitor.com/feed/", cat: "ethiopia", region: "ethiopia" },
+  { name: "Addis Standard", url: "https://addisstandard.com/feed/", cat: "ethiopia", region: "ethiopia" },
+  { name: "ENA", url: "https://news.google.com/rss/search?q=site:ena.et/web/eng+when:2d&hl=en-US&gl=US&ceid=US:en", cat: "ethiopia", region: "ethiopia" },
+  { name: "BBC News", url: "https://feeds.bbci.co.uk/news/world/africa/rss.xml", cat: "ethiopia", region: "africa" },
+  { name: "BBC News", url: "https://feeds.bbci.co.uk/news/world/rss.xml", cat: "world", region: "global" },
+  { name: "Al Jazeera", url: "https://www.aljazeera.com/xml/rss/all.xml", cat: "world", region: "global" },
+  { name: "NPR", url: "https://feeds.npr.org/1003/rss.xml", cat: "us", region: "us" },
+  { name: "NPR", url: "https://feeds.npr.org/1006/rss.xml", cat: "economy", region: "us" },
+  { name: "TechCrunch", url: "https://techcrunch.com/feed/", cat: "tech", region: "global" },
+  { name: "BBC Sport", url: "https://feeds.bbci.co.uk/sport/rss.xml", cat: "sports", region: "global" },
+  { name: "ESPN", url: "https://www.espn.com/espn/rss/news", cat: "sports", region: "us" },
+];
+const kvGet = async <T>(k: string, d: T): Promise<T> => { try { const r = dbOk ? await one("SELECT v FROM site_kv WHERE k=$1", [k]) : null; return r ? (r.v as T) : d; } catch { return d; } };
+const kvSet = (k: string, v: any) => q("INSERT INTO site_kv(k,v,updated_at) VALUES ($1,$2,now()) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()", [k, JSON.stringify(v)]);
+const apCfg = async (): Promise<ApCfg> => ({ ...AP_DEFAULT, ...(await kvGet<Partial<ApCfg>>("ap_cfg", {})) });
+const apTok = (s: string) => Array.from(new Set(decodeEntities(s).toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 3)));
+const apSim = (a: string, b: string) => { const A = apTok(a), B = new Set(apTok(b)); const n = A.filter((w) => B.has(w)).length; return A.length && B.size ? n / (A.length + B.size - n) : 0; };
+const stripTags = (h: string) => decodeEntities(decodeEntities(h.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<\/(p|div|h\d|li)>/gi, "\n").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " "))).replace(/[ \t\u00a0]+/g, " ").replace(/\n\s*/g, "\n\n").trim();
+async function apFeed(f: (typeof AP_FEEDS)[number]) {
+  try {
+    const r = await fetch(f.url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; MizanMediaNews/1.0; +https://mmizanmedia.com)" }, signal: AbortSignal.timeout(12_000) });
+    const xml = (await r.text()).slice(0, 3_000_000);
+    return Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 15).map((m) => {
+      const g = (tag: string) => (m[1].match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`)) || [])[1] || "";
+      const title = stripTags(g("title")).replace(/\s+[-–|]\s+(ENA|Ethiopian News Agency)[^-–|]*$/i, "").trim();
+      const pub = new Date(stripTags(g("pubDate")) || stripTags(g("dc:date")) || Date.now());
+      return { feed: f, title, link: stripTags(g("link")), at: isNaN(+pub) ? new Date() : pub, rss: stripTags(g("content:encoded")) };
+    }).filter((x) => x.title.length > 20 && /^https:\/\//.test(x.link));
+  } catch { return []; }
+}
+const AP_SYS = "You are a senior editor at Mizan Media, a balanced international news outlet. You write clear, neutral, professional English news in your own words. You never invent facts.";
+const AP_ALLOW = new Set("mizan media source according however meanwhile separately also additionally officials the this that these those they their it its in on at for with after before while when where which who what monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december africa african ethiopia ethiopian world government president minister ministry report reports".split(" "));
+function apChecks(o: any, src: string): string[] {
+  const p: string[] = [];
+  const paras: string[] = Array.isArray(o?.paragraphs) ? o.paragraphs.map((x: any) => String(x || "").trim()).filter(Boolean) : [];
+  const title = String(o?.title || "").trim(), summary = String(o?.summary || "").trim(), all = [title, summary, ...paras].join("\n");
+  if (/[\u1200-\u139F]/.test(all)) p.push("contains Amharic/Ge'ez letters — English only");
+  if (title.length < 20 || title.length > 140) p.push("headline must be 20–140 characters");
+  if (summary.length < 50 || summary.length > 400) p.push("summary must be 1–2 sentences (50–400 characters)");
+  if (paras.length < 3 || paras.length > 6) p.push("the story must have 3–5 paragraphs");
+  const w = wordCount(paras.join(" ")); if (w < 110 || w > 900) p.push(`story length ${w} words — write 150–500 words`);
+  const inv = inventedNumbers(all, src); if (inv.length) p.push(`numbers not in the source: ${inv.slice(0, 6).join(", ")}`);
+  const lsrc = src.toLowerCase();
+  const names = Array.from(new Set((all.match(/\b[A-Z][a-zA-Z'’-]{3,}\b/g) || []).filter((n) => !AP_ALLOW.has(n.toLowerCase()) && !lsrc.includes(n.toLowerCase().replace(/['’]s$/, "")))));
+  if (names.length > 2) p.push(`names/words not in the source: ${names.slice(0, 6).join(", ")}`);
+  // copyright: no long passages copied word for word (quoted statements excepted)
+  const norm = (s: string) => s.toLowerCase().replace(/[“"][^”"]{0,400}[”"]/g, " ").replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+  const S = new Set<string>(); const sw = norm(src); for (let i = 0; i + 10 <= sw.length; i++) S.add(sw.slice(i, i + 10).join(" "));
+  const ow = norm(paras.join(" ")); let shared = 0; for (let i = 0; i + 10 <= ow.length; i++) if (S.has(ow.slice(i, i + 10).join(" "))) shared++;
+  if (shared > 3) p.push("several passages are copied word for word from the source — rewrite them in your own words");
+  if (!CATS[String(o?.category)] || o?.category === "news") p.push("category must be one of the listed keys");
+  if (!REGIONS[String(o?.region)]) p.push("region must be one of the listed keys");
+  return p;
+}
+let apBusy = false;
+async function apRun(trigger: string): Promise<ApLog> {
+  const log: ApLog = { at: new Date().toISOString(), trigger, fetched: 0, checked: 0, published: 0, skipped: 0, items: [] };
+  if (apBusy) return { ...log, error: "already running" };
+  apBusy = true;
+  try {
+    if (!dbOk) throw new Error("database not connected");
+    if (!AIH) throw new Error("text model not ready");
+    const cfg = await apCfg();
+    const today = Number((await one("SELECT COUNT(*)::int AS n FROM site_articles WHERE origin='autopilot' AND created_at > now() - interval '24 hours'")).n);
+    const room = Math.max(0, Math.min(cfg.perRun, cfg.perDay - today));
+    if (!room) throw new Error(`daily limit reached (${cfg.perDay})`);
+    const recent = await q("SELECT source_url, source_title, title FROM site_articles WHERE lang='en' AND created_at > now() - interval '5 days'");
+    const lists = await Promise.all(AP_FEEDS.map(apFeed));
+    log.fetched = lists.reduce((n, l) => n + l.length, 0);
+    const fresh = (x: { at: Date }) => Date.now() - +x.at < 36 * 3600_000;
+    // round-robin across sources, newest first; never the same story twice (URL or headline)
+    const picked: (typeof lists)[number] = [];
+    const queues = lists.map((l) => l.filter(fresh).sort((a, b) => +b.at - +a.at));
+    for (let i = 0; i < 15; i++) for (const qu of queues) { const x = qu[i]; if (!x) continue;
+      if (recent.some((r: any) => r.source_url === x.link || apSim(x.title, r.source_title || r.title) >= 0.5)) continue;
+      if (picked.some((y) => apSim(x.title, y.title) >= 0.5)) continue;
+      picked.push(x); }
+    const cats = Object.keys(CATS).filter((c) => c !== "news").map((c) => `${c} (${CATS[c].en})`).join(", "), regs = Object.keys(REGIONS).join(", ");
+    for (const c of picked.slice(0, 12)) {
+      if (log.published >= room) break;
+      log.checked++;
+      const r = await readArticle(c.link, c.rss);
+      if (r.words < 150) { log.skipped++; log.items.push({ title: c.title, source: c.feed.name, why: `no full text (${r.words} words)` }); continue; }
+      const src = `${c.title}\n${r.text.slice(0, 9000)}`;
+      const prompt = `Rewrite this news report as an original Mizan Media English news story.
+SOURCE (${c.feed.name}):
+${src}
+=== END ===
+Rules: report ONLY facts in the source — every number, name, title, place and date exactly as in the source; no outside background, no guesses, no opinion. Write in your OWN words and sentence structure — never copy sentences (short direct quotes of officials may stay in quotation marks). Neutral, clear, professional; attribute claims ("according to ${c.feed.name}", "officials said"). 3–5 paragraphs of 2–4 sentences, 150–450 words in total. Headline: factual, 20–110 characters, no clickbait. Summary: 1–2 sentences.
+Choose "category" from: ${cats} — use "ethiopia" for Ethiopia and Africa stories, "us" for U.S. domestic news, "politics" for elections/governments/diplomacy outside those, "economy" for business, markets and finance, "social" for health, education and society. The source section suggests "${c.feed.cat}".
+Choose "region" from: ${regs}.
+"breaking": true only for a major, urgent event (disaster, war escalation, head-of-state change); otherwise false.
+Return JSON: {"title":"...","summary":"...","paragraphs":["...","...","..."],"category":"...","region":"...","breaking":false}`;
+      try {
+        let o = await AIH.llmJSON(AP_SYS, prompt), bad = apChecks(o, src);
+        if (bad.length) { o = await AIH.llmJSON(AP_SYS, `${prompt}\n\nYour previous draft failed these checks — fix every one:\n- ${bad.join("\n- ")}`); bad = apChecks(o, src); }
+        if (bad.length) { log.skipped++; log.items.push({ title: c.title, source: c.feed.name, why: bad.join("; ").slice(0, 200) }); continue; }
+        const paras = o.paragraphs.map((x: any) => String(x).trim()).filter(Boolean);
+        const row = await one(`INSERT INTO site_articles(status,lang,category,region,title,summary,body,source_name,source_url,source_title,studio_card,breaking,origin,published_at)
+          VALUES ('published','en',$1,$2,$3,$4,$5,$6,$7,$8,true,$9,'autopilot',now()) RETURNING id`,
+          [o.category, o.region, clip(o.title, 220), clip(o.summary, 600), clip(paras.join("\n"), 40000), c.feed.name, clip(r.url || c.link, 500), clip(c.title, 300), !!o.breaking]);
+        log.published++; log.items.push({ title: String(o.title), id: Number(row.id), cat: String(o.category), source: c.feed.name });
+      } catch (e: any) { log.skipped++; log.items.push({ title: c.title, source: c.feed.name, why: `writer error: ${String(e?.message || e).slice(0, 120)}` }); }
+    }
+  } catch (e: any) { log.error = String(e?.message || e).slice(0, 200); }
+  finally {
+    apBusy = false;
+    try { const prev = await kvGet<ApLog[]>("ap_log", []); await kvSet("ap_log", [log, ...prev].slice(0, 15)); } catch { /* db down */ }
+  }
+  return log;
+}
+// scheduler: checks every 5 minutes whether a run is due (first run a few minutes after start)
+setTimeout(() => {
+  const tick = async () => {
+    try { if (!dbOk || !AIH || apBusy) return; const cfg = await apCfg(); if (!cfg.on) return;
+      const last = (await kvGet<ApLog[]>("ap_log", []))[0]; if (last && Date.now() - +new Date(last.at) < cfg.every * 3600_000) return;
+      await apRun("schedule"); } catch (e: any) { console.error("[site] autopilot:", e?.message || e); }
+  };
+  void tick(); setInterval(tick, 5 * 60_000).unref();
+}, 3 * 60_000).unref();
 
 // ---------- routes ----------
 export function registerSite(app: Express) {
@@ -316,30 +513,76 @@ export function registerSite(app: Express) {
     if (!r) return res.status(404).end();
     res.setHeader("Cache-Control", "public, max-age=2592000, immutable"); res.setHeader("X-Content-Type-Options", "nosniff"); res.type(r.mime).send(r.data);
   }));
-  R.get("/robots.txt", (req, res) => { res.type("text").send(`User-agent: *\nAllow: /\nDisallow: ${base(req)}/admin\nSitemap: ${originOf(req)}${base(req)}/sitemap.xml\n`); });
+  R.get("/robots.txt", (req, res) => { res.type("text").send(`User-agent: *\nAllow: /\nDisallow: ${base(req)}/admin\nDisallow: ${base(req)}/search\nSitemap: ${originOf(req)}${base(req)}/sitemap.xml\n`); });
   R.get("/sitemap.xml", wrap(async (req, res) => {
     const o = originOf(req) + base(req); const rows = dbOk ? await q("SELECT id, updated_at FROM site_articles WHERE status='published' ORDER BY published_at DESC LIMIT 2000") : [];
-    const urls = ["/", ...Object.keys(CATS).map((c) => `/c/${c}`), "/about", "/editorial", "/privacy", "/contact"].map((p) => `<url><loc>${o}${p}</loc></url>`)
+    const urls = ["/", ...Object.keys(CATS).map((c) => `/c/${c}`), "/video", ...Object.keys(REGIONS).map((r) => `/r/${r}`), "/about", "/editorial", "/privacy", "/terms", "/contact"].map((p) => `<url><loc>${o}${p}</loc></url>`)
       .concat(rows.map((r) => `<url><loc>${o}/a/${r.id}</loc><lastmod>${new Date(r.updated_at).toISOString()}</lastmod></url>`));
     res.type("application/xml").send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`);
   }));
+
+  const trending = async (lang: L, exclude: number[] = []) => {
+    if (!dbOk) return [] as Art[];
+    const r = (await q(`SELECT ${COLS} FROM site_articles WHERE status='published' AND lang=$1 AND published_at > now() - interval '7 days' ORDER BY views DESC, published_at DESC LIMIT 12`, [lang])).map(rowToArt);
+    return r.filter((a) => !exclude.includes(a.id)).slice(0, 5);
+  };
+  const rowHtml = (a: Art, b: string, lang: L) => `<a href="${b}/a/${a.id}"><img src="${cardImg(a, b)}" alt="" loading="lazy"><span>${a.breaking ? `<span class="bk">${t("breaking", lang)}</span>` : ""}<b>${esc(a.title)}</b><span class="meta">${ago(a.published_at, lang)}${a.source_name ? ` · ${esc(a.source_name)}` : ""}</span></span></a>`;
+  const trendHtml = (list: Art[], b: string, lang: L) => list.length ? `<div class="h2">${t("trending", lang)}</div><div class="trend">${list.map((a, i) => `<a href="${b}/a/${a.id}"><span class="n">${i + 1}</span><span><b>${esc(a.title)}</b><span class="meta" style="display:block">${catName(a.category, lang)} · ${ago(a.published_at, lang)}</span></span></a>`).join("")}</div>` : "";
+  const sponsor = (lang: L) => `<div class="sponsor"><b>${t("sponsor", lang)}</b>${t("sponsorTx", lang)}</div>`;
 
   R.get("/", sec, wrap(async (req, res) => {
     const lang = langOf(req), b = base(req);
     const all = await published(lang, { limit: 40 });
     const feat = all.find((a) => a.featured) || all[0];
     const rest = all.filter((a) => a !== feat);
-    const top = feat ? `<div class="top-grid"><a class="feat" href="${b}/a/${feat.id}"><div class="im"><img src="${cardImg(feat, b)}" alt=""></div><div class="tx">
-<span class="kick">${t("featured", lang)}</span> · <span class="chip"><i style="background:${CATS[feat.category]?.dot}"></i>${catName(feat.category, lang)}</span>
-<h1>${feat.breaking ? `<span class="bk">${t("breaking", lang)}</span>` : ""}${esc(feat.title)}</h1>${feat.summary ? `<p>${esc(feat.summary)}</p>` : ""}<div class="meta">${ago(feat.published_at, lang)}${feat.source_name ? ` · ${t("source", lang)}፦ ${esc(feat.source_name)}` : ""}</div></div></a>
-<div><div class="h2" style="margin-top:0">${t("latest", lang)}</div><div class="list">${rest.slice(0, 7).map((a) => `<a href="${b}/a/${a.id}"><span class="chip"><i style="background:${CATS[a.category]?.dot}"></i>${catName(a.category, lang)}</span><b>${esc(a.title)}</b><span class="meta">${ago(a.published_at, lang)}</span></a>`).join("") || `<p class="meta">—</p>`}</div></div></div>
-${rest.length > 7 ? `<div class="h2">${t("more", lang)}</div><div class="grid">${rest.slice(7, 31).map((a) => cardHtml(a, b, lang)).join("")}</div>` : ""}`
-      : `<div class="empty"><span class="live"><i></i>LIVE</span><h1 style="margin:10px 0 6px;color:var(--gold)">ሚዛን ሚዲያ · Mizan Media</h1><p>${t("motto", lang)}</p><p>${t("emptyHome", lang)}</p></div>`;
+    let top = "";
+    if (feat) {
+      const grid = rest.slice(0, 6), shown = [feat.id, ...grid.map((a) => a.id)];
+      const tr = await trending(lang);
+      const blockCats = ["ethiopia", "world", "economy", "tech", "sports"];
+      const blocks = (await Promise.all(blockCats.map(async (c) => ({ c, list: (await published(lang, { cat: c, limit: 6 })).filter((a) => !shown.includes(a.id)).slice(0, 4) }))))
+        .filter((x) => x.list.length).map((x) => `<section class="blk"><div class="hd"><div class="h2">${catName(x.c, lang)}</div><a class="va" href="${b}/c/${x.c}">${t("viewAll", lang)}</a></div><div class="rows">${x.list.map((a) => rowHtml(a, b, lang)).join("")}</div></section>`).join("");
+      top = `<a class="hero" href="${b}/a/${feat.id}"><img src="${cardImg(feat, b)}" alt=""><div class="ov"><span class="chip"><i style="background:${CATS[feat.category]?.dot}"></i>${catName(feat.category, lang)}</span>${feat.breaking ? ` <span class="live"><i></i>LIVE · ${t("breaking", lang)}</span>` : ""}
+<h1>${esc(feat.title)}</h1>${feat.summary ? `<p>${esc(feat.summary)}</p>` : ""}<div class="meta">${ago(feat.published_at, lang)}${feat.source_name ? ` · ${t("source", lang)}: ${esc(feat.source_name)}` : ""}</div></div></a>
+${grid.length ? `<div class="g2">${grid.map((a) => cardHtml(a, b, lang)).join("")}</div>` : ""}
+<div class="cols2"><div>${blocks || ""}</div><aside>${trendHtml(tr, b, lang)}${sponsor(lang)}</aside></div>`;
+    } else top = `<div class="empty"><span class="live"><i></i>LIVE</span><h1 style="margin:10px 0 6px;color:var(--gold)">ሚዛን ሚዲያ · Mizan Media</h1><p>${t("motto", lang)}</p><p>${t("emptyHome", lang)}</p></div>`;
     html(res, shell({ req, base: b, lang, nonce: nonceOf(res), path: "/", active: "home", ticker: await ticker(lang),
       title: lang === "en" ? "Mizan Media — News, analysis and commentary" : "ሚዛን ሚዲያ · Mizan Media — ዜና፣ ትንታኔና አስተያየት",
-      desc: lang === "en" ? "Mizan Media: timely, balanced news in Amharic and English — Truth • Justice • Balanced News." : "ሚዛን ሚዲያ — ወቅታዊ፣ ምንጩ የተጠቀሰና ሚዛናዊ ዜና፣ ትንታኔና አስተያየት በአማርኛ።",
+      desc: lang === "en" ? "Mizan Media: timely, balanced news from Ethiopia, Africa and the world — Truth • Justice • Balanced News." : "ሚዛን ሚዲያ — ወቅታዊ፣ ምንጩ የተጠቀሰና ሚዛናዊ ዜና፣ ትንታኔና አስተያየት በአማርኛ።",
       jsonld: { "@context": "https://schema.org", "@type": "NewsMediaOrganization", name: "ሚዛን ሚዲያ · Mizan Media", url: originOf(req) + b + "/", logo: originOf(req) + b + "/static/logo.png", sameAs: [LINKS.youtube, LINKS.tiktok, LINKS.telegram, LINKS.facebook] },
       body: top + homeExtras(b, lang) }));
+  }));
+
+  const listPage = async (req: Request, res: Response, o: { path: string; active?: string; heading: string; list: Art[]; extra?: string; noindex?: boolean }) => {
+    const lang = langOf(req), b = base(req);
+    html(res, shell({ req, base: b, lang, nonce: nonceOf(res), path: o.path, active: o.active, ticker: await ticker(lang), noindex: o.noindex,
+      title: `${o.heading} · ሚዛን ሚዲያ`, desc: `${o.heading} — ሚዛን ሚዲያ · Mizan Media`,
+      body: `<div class="crumb"><a href="${b}/">${t("home", lang)}</a> › ${esc(o.heading)}</div>${o.extra || ""}<div class="h2" style="margin-top:4px">${esc(o.heading)}</div>
+${o.list.length ? `<div class="grid">${o.list.map((a) => cardHtml(a, b, lang)).join("")}</div>` : `<div class="empty">${t(o.path.startsWith("/search") ? "noResults" : "empty", lang)}</div>`}` }));
+  };
+  R.get("/video", sec, wrap(async (req, res) => { const lang = langOf(req); await listPage(req, res, { path: "/video", active: "video", heading: t("video", lang), list: await published(lang, { video: true, limit: 60 }),
+    extra: `<a class="btn" href="${LINKS.youtube}" target="_blank" rel="noopener" style="margin:6px 0 4px">▶ YouTube · @MMizanMediaTV</a>` }); }));
+  R.get("/r/:region", sec, wrap(async (req, res) => { const lang = langOf(req), r = String(req.params.region); if (!REGIONS[r]) return notFound(req, res);
+    await listPage(req, res, { path: `/r/${r}`, heading: REGIONS[r][lang], list: await published(lang, { region: r, limit: 60 }) }); }));
+  R.get("/search", sec, wrap(async (req, res) => {
+    const lang = langOf(req), b = base(req), s = clip(req.query.q, 80);
+    const words = s.split(/\s+/).filter((w) => w.length > 1).slice(0, 5);
+    let list: Art[] = [];
+    if (words.length && dbOk) {
+      const args: any[] = [lang]; const conds = words.map((w) => { args.push(`%${w.replace(/[%_\\]/g, "\\$&")}%`); const i = args.length; return `(title ILIKE $${i} OR summary ILIKE $${i} OR body ILIKE $${i})`; });
+      list = (await q(`SELECT ${COLS} FROM site_articles WHERE status='published' AND lang=$1 AND ${conds.join(" AND ")} ORDER BY (title ILIKE $2) DESC, published_at DESC LIMIT 40`, args)).map(rowToArt);
+    }
+    await listPage(req, res, { path: `/search?q=${encodeURIComponent(s)}`, heading: s ? `${t("results", lang)}: “${s}”` : t("search", lang), list, noindex: true,
+      extra: `<form class="srch" action="${b}/search" method="get" role="search"><input type="search" name="q" value="${esc(s)}" placeholder="${t("searchPh", lang)}" aria-label="${t("search", lang)}"><button class="btn" type="submit">🔍</button></form>` });
+  }));
+  R.get("/rss.xml", wrap(async (req, res) => {
+    const lang: L = req.query.lang === "am" ? "am" : req.query.lang === "en" ? "en" : langOf(req), o = originOf(req) + base(req);
+    const list = await published(lang, { limit: 50 });
+    const x = (s: string) => esc(s);
+    res.setHeader("Cache-Control", "public, max-age=300");
+    res.type("application/rss+xml").send(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>${lang === "en" ? "Mizan Media" : "ሚዛን ሚዲያ"}</title><link>${o}/</link><description>${x(t("motto", lang))}</description><language>${lang === "en" ? "en" : "am"}</language><atom:link href="${o}/rss.xml?lang=${lang}" rel="self" type="application/rss+xml"/>
+${list.map((a) => `<item><title>${x(a.title)}</title><link>${o}/a/${a.id}</link><guid isPermaLink="true">${o}/a/${a.id}</guid><pubDate>${new Date(a.published_at || a.created_at).toUTCString()}</pubDate><category>${x(catName(a.category, lang))}</category><description>${x(a.summary || a.body.slice(0, 300))}</description></item>`).join("\n")}</channel></rss>`);
   }));
 
   R.get("/c/:cat", sec, wrap(async (req, res) => {
@@ -372,16 +615,17 @@ ${list.length ? `<div class="grid">${list.map((a) => cardHtml(a, b, lang)).join(
     const ogImage = a.image_id ? `${origin}${b}/i/${a.image_id}.jpg` : `${origin}${b}/static/og.jpg`;
     html(res, shell({ req, base: b, lang, nonce: nonceOf(res), path: `/a/${a.id}`, active: a.category, ticker: await ticker(lang), type: "article", ogImage,
       title: `${a.title} · ሚዛን ሚዲያ`, desc,
-      jsonld: { "@context": "https://schema.org", "@type": "NewsArticle", headline: a.title.slice(0, 110), description: desc, image: [ogImage], datePublished: a.published_at, dateModified: a.updated_at, inLanguage: lang, mainEntityOfPage: url,
+      jsonld: { "@context": "https://schema.org", "@type": "NewsArticle", headline: a.title.slice(0, 110), description: desc, image: [ogImage], datePublished: a.published_at, dateModified: a.updated_at, inLanguage: lang, mainEntityOfPage: url, articleSection: catName(a.category, lang), isAccessibleForFree: true, ...(a.source_name ? { isBasedOn: a.source_url || a.source_name } : {}),
         author: { "@type": "Organization", name: "ሚዛን ሚዲያ · Mizan Media" }, publisher: { "@type": "Organization", name: "ሚዛን ሚዲያ · Mizan Media", logo: { "@type": "ImageObject", url: `${origin}${b}/static/logo.png` } } },
-      body: `<article class="story"><div class="crumb"><a href="${b}/">${t("home", lang)}</a> › <a href="${b}/c/news">${t("news", lang)}</a> › <a href="${b}/c/${a.category}">${catName(a.category, lang)}</a></div>
+      body: `<article class="story"><div class="crumb"><a href="${b}/">${t("home", lang)}</a> › <a href="${b}/c/${a.category}">${catName(a.category, lang)}</a></div>
 <span class="chip"><i style="background:${CATS[a.category]?.dot}"></i>${catName(a.category, lang)}</span>${a.breaking ? ` <span class="bk">${t("breaking", lang)}</span>` : ""}
 <h1>${esc(a.title)}</h1>${a.summary ? `<p class="lede">${esc(a.summary)}</p>` : ""}
-<div class="byline"><span>🗓 ${t("published", lang)}፦ ${esc(dates(a.published_at, lang))}</span><span>👁 ${a.views.toLocaleString("en-US")} ${t("views", lang)}</span>${a.source_name ? `<span>📰 ${t("source", lang)}፦ ${esc(a.source_name)}</span>` : ""}</div>
+<div class="byline"><span>🗓 ${t("published", lang)}${lang === "en" ? ":" : "፦"} ${esc(dates(a.published_at, lang))}</span><span>⏱ ${readMin(a.body)} ${t("readMin", lang)}</span><span>👁 ${a.views.toLocaleString("en-US")} ${t("views", lang)}</span>${a.source_name ? `<span>📰 ${t("source", lang)}${lang === "en" ? ":" : "፦"} ${esc(a.source_name)}</span>` : ""}</div>
 ${media}${photo}<div class="body">${paras}</div>
-${a.source_name || a.source_url ? `<div class="src"><b>${t("source", lang)}፦</b> ${a.source_url ? `<a href="${esc(a.source_url)}" target="_blank" rel="noopener nofollow" style="color:var(--cyan)">${esc(a.source_name || a.source_url)}</a>` : esc(a.source_name)}</div>` : ""}
-<div class="share"><span class="meta" style="margin:0;align-self:center">${t("share", lang)}፦</span><a href="https://www.facebook.com/sharer/sharer.php?u=${enc}" target="_blank" rel="noopener">Facebook</a><a href="https://t.me/share/url?url=${enc}&text=${encT}" target="_blank" rel="noopener">Telegram</a><a href="https://wa.me/?text=${encT}%20${enc}" target="_blank" rel="noopener">WhatsApp</a><button id="copy" data-u="${esc(url)}" data-ok="${t("copied", lang)}">${t("copy", lang)}</button></div></article>
-${rel.length + more.length ? `<div class="h2">${t("related", lang)}</div><div class="grid">${rel.concat(more).map((x) => cardHtml(x, b, lang)).join("")}</div>` : ""}` }));
+${a.source_name || a.source_url ? `<div class="src"><b>${t("source", lang)}${lang === "en" ? ":" : "፦"}</b> ${a.source_url ? `<a href="${esc(a.source_url)}" target="_blank" rel="noopener nofollow" style="color:var(--cyan)">${esc(a.source_name || a.source_url)}</a>` : esc(a.source_name)}</div>` : ""}
+<div class="share"><span class="meta" style="margin:0;align-self:center">${t("share", lang)}${lang === "en" ? ":" : "፦"}</span><a href="https://www.facebook.com/sharer/sharer.php?u=${enc}" target="_blank" rel="noopener">Facebook</a><a href="https://t.me/share/url?url=${enc}&text=${encT}" target="_blank" rel="noopener">Telegram</a><a href="https://wa.me/?text=${encT}%20${enc}" target="_blank" rel="noopener">WhatsApp</a><a class="x" href="https://twitter.com/intent/tweet?url=${enc}&text=${encT}" target="_blank" rel="noopener">X</a><button id="copy" data-u="${esc(url)}" data-ok="${t("copied", lang)}">${t("copy", lang)}</button></div></article>
+${rel.length + more.length ? `<div class="h2">${t("related", lang)}</div><div class="grid">${rel.concat(more).map((x) => cardHtml(x, b, lang)).join("")}</div>` : ""}
+<div style="max-width:780px;margin:0 auto">${trendHtml(await trending(lang, [a.id]), b, lang)}</div>` }));
   }));
 
   for (const p of Object.keys(PAGES)) {
@@ -436,6 +680,14 @@ ${rel.length + more.length ? `<div class="h2">${t("related", lang)}</div><div cl
     if (r.image_id) await q("DELETE FROM site_images WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM site_articles WHERE image_id=$1)", [r.image_id]);
     res.json({ ok: true });
   }));
+  R.get("/admin/api/autopilot", need, wrap(async (_req, res) => { res.json({ cfg: await apCfg(), log: await kvGet<ApLog[]>("ap_log", []), busy: apBusy, feeds: AP_FEEDS.map((f) => f.name) }); }));
+  R.post("/admin/api/autopilot", need, express.json({ limit: "4kb" }), wrap(async (req, res) => {
+    const b = req.body || {}, cur = await apCfg();
+    const cfg: ApCfg = { on: b.on === undefined ? cur.on : !!b.on, every: [1, 2, 3, 6].includes(Number(b.every)) ? Number(b.every) : cur.every,
+      perRun: Math.min(3, Math.max(1, Number(b.perRun) || cur.perRun)), perDay: Math.min(48, Math.max(1, Number(b.perDay) || cur.perDay)) };
+    await kvSet("ap_cfg", cfg); res.json({ ok: true, cfg });
+  }));
+  R.post("/admin/api/autopilot/run", need, wrap(async (_req, res) => { if (apBusy) return res.json({ ok: true, busy: true }); void apRun("manual"); res.json({ ok: true, started: true }); }));
   const imageUpload = async (req: Request, res: Response) => {
     if (!dbOk) return res.status(503).json({ message: "ዳታቤዝ አልተገናኘም።" });
     const buf = req.body as Buffer; const mime = String(req.headers["content-type"] || "").split(";")[0];
@@ -493,7 +745,13 @@ textarea{min-height:120px}label{display:block;font-size:13px;color:var(--mut);ma
 </style></head><body><div class="adm"><div class="row" style="justify-content:space-between"><a class="brand" href="${base}/"><img src="${base}/static/logo.png" alt="" width="40" height="40"><span>ሚዛን ሚዲያ<small>WEBSITE ADMIN</small></span></a><button class="btn ghost small hide" id="out">ውጣ</button></div>
 ${configured ? "" : `<div class="empty" style="margin-top:16px">በRailway → Variables ውስጥ <b>NEWS_ADMIN_PASSWORD</b> ያስገቡ፤ ከዚያ ይህ ገጽ ይከፈታል።</div>`}
 <div id="login" class="it${configured ? "" : " hide"}" style="max-width:380px;margin:30px auto"><b>የአድሚን መግቢያ</b><label>የይለፍ ቃል</label><input type="password" id="pw" autocomplete="current-password"><div style="margin-top:10px"><button class="btn" id="go">ግባ</button></div><p class="meta" id="lerr"></p></div>
-<div id="app" class="hide"><div class="row" style="margin-top:14px"><button class="btn small" id="new">+ አዲስ ዜና</button><select id="flt" style="width:auto"><option value="">ሁሉም</option><option value="draft">ረቂቆች (Draft)</option><option value="published">የታተሙ</option></select><span class="meta" id="cnt"></span></div>
+<div id="app" class="hide">
+<div class="it" id="ap" style="border-color:var(--cyan)"><div class="row" style="justify-content:space-between"><b>🤖 English Auto-Pilot</b><span class="meta" id="ap_st"></span></div>
+<p class="meta" style="margin:4px 0 8px">የእንግሊዝኛ ዜናዎችን ብቻ ከታመኑ ምንጮች በራሱ ቃላት ጽፎ ያትማል። የአማርኛ ዜና በፍጹም አያትምም።</p>
+<div class="row"><label style="margin:0"><input type="checkbox" id="ap_on" style="width:auto"> ON</label><label style="margin:0">በየ <select id="ap_every" style="width:auto"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="6">6</option></select> ሰዓቱ</label>
+<label style="margin:0">በአንድ ዙር <select id="ap_run" style="width:auto"><option>1</option><option>2</option><option>3</option></select></label><label style="margin:0">በቀን እስከ <input id="ap_day" type="number" min="1" max="48" style="width:70px"></label>
+<button class="btn small" id="ap_save">አስቀምጥ</button><button class="btn ghost small" id="ap_go">▶ Run Now (አሁን አስኪድ)</button></div><div id="ap_log" style="margin-top:8px"></div></div>
+<div class="row" style="margin-top:14px"><button class="btn small" id="new">+ አዲስ ዜና</button><select id="flt" style="width:auto"><option value="">ሁሉም</option><option value="draft">ረቂቆች (Draft)</option><option value="published">የታተሙ</option></select><span class="meta" id="cnt"></span></div>
 <div id="ed" class="it hide"><b id="edt">ዜና አስተካክል</b><input type="hidden" id="f_id"><label>ርዕስ</label><input id="f_title" maxlength="220"><div class="f2"><div><label>ምድብ</label><select id="f_cat"></select></div><div><label>ቋንቋ</label><select id="f_lang"><option value="am">አማርኛ (AM)</option><option value="en">English (EN)</option></select></div></div>
 <label>አጭር ማጠቃለያ</label><textarea id="f_sum" style="min-height:70px" maxlength="600"></textarea><label>ሙሉ ጽሑፍ (በየአንቀጹ አዲስ መስመር)</label><textarea id="f_body" style="min-height:220px"></textarea>
 <div class="f2"><div><label>የምንጭ ስም (ለምሳሌ ኢዜአ)</label><input id="f_src" maxlength="120"></div><div><label>የምንጭ ሊንክ (አማራጭ)</label><input id="f_srcu" placeholder="https://"></div></div>
@@ -520,5 +778,11 @@ if(st==="published"&&!confirm("ይህ ዜና በድረ-ገጹ ላይ ይታተ�
 $("f_file").onchange=function(){var f=this.files[0];if(!f)return;$("f_img").textContent="በመጫን ላይ…";call("/api/image",f,true,f.type).then(function(j){IMG=j.id;$("f_img").textContent="ፎቶ #"+j.id+" ተያይዟል"}).catch(function(x){$("f_img").textContent=x.message})};
 $("go").onclick=function(){call("/login",{password:$("pw").value}).then(function(){$("pw").value="";load()}).catch(function(x){$("lerr").textContent=x.message})};$("pw").onkeydown=function(e){if(e.key==="Enter")$("go").click()};
 $("out").onclick=function(){call("/logout",{}).then(function(){show(false)})};$("new").onclick=function(){edit()};$("flt").onchange=render;$("s_draft").onclick=function(){save("draft")};$("s_pub").onclick=function(){save("published")};$("s_x").onclick=function(){$("ed").classList.add("hide")};
+function apLoad(){call("/api/autopilot").then(function(d){$("ap_on").checked=d.cfg.on;$("ap_every").value=String(d.cfg.every);$("ap_run").value=String(d.cfg.perRun);$("ap_day").value=d.cfg.perDay;$("ap_st").textContent=d.busy?"⏳ እየሠራ ነው…":(d.cfg.on?"🟢 ON":"⚪ OFF");
+var L=$("ap_log");L.textContent="";(d.log||[]).slice(0,6).forEach(function(g){var c=el("div",null,{class:"meta",style:"border-top:1px solid var(--line);padding:6px 0"});c.appendChild(el("b",new Date(g.at).toLocaleString()+" · "+(g.trigger==="manual"?"በእጅ":"በሰዓት")+" — ተሳቡ "+g.fetched+" · ተፈተሹ "+g.checked+" · ታተሙ "+g.published+" · ታለፉ "+g.skipped+(g.error?" · ⚠ "+g.error:"")));
+(g.items||[]).forEach(function(i){var r=el("div",(i.id?"✅ ":"⏭ ")+"["+i.source+"] "+i.title+(i.cat?" → "+i.cat:"")+(i.why?" — "+i.why:""));if(i.id){var a=el("a"," ↗",{href:B+"/a/"+i.id,target:"_blank",style:"color:var(--cyan)"});r.appendChild(a)}c.appendChild(r)});L.appendChild(c)});if(d.busy)setTimeout(function(){apLoad();load()},8000)}).catch(function(){})}
+$("ap_save").onclick=function(){call("/api/autopilot",{on:$("ap_on").checked,every:$("ap_every").value,perRun:$("ap_run").value,perDay:$("ap_day").value}).then(apLoad).catch(function(x){alert(x.message)})};
+$("ap_go").onclick=function(){call("/api/autopilot/run",{}).then(function(){$("ap_st").textContent="⏳ እየሠራ ነው…";setTimeout(apLoad,4000)}).catch(function(x){alert(x.message)})};
+var _load=load;load=function(){return _load().then(apLoad)};
 ${configured ? "load();" : ""}})();</script></body></html>`;
 }

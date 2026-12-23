@@ -12,7 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { API_BASE } from "@/lib/queryClient";
 
 export type SiteDraft = { title: string; summary: string; body: string; category: string; lang: "am" | "en"; source_name: string; source_url: string; video_url?: string; origin: string };
-const CATS: [string, string][] = [["news", "ዜና · News"], ["politics", "ፖለቲካ · Politics"], ["economy", "ኢኮኖሚ · Economy"], ["sports", "ስፖርት · Sport"], ["tech", "ቴክኖሎጂ · Tech"], ["social", "ማኅበራዊ · Society"]];
+const CATS: [string, string][] = [["ethiopia", "ኢትዮጵያ · Ethiopia & Africa"], ["world", "ዓለም · World"], ["us", "አሜሪካ · U.S."], ["politics", "ፖለቲካ · Politics"], ["economy", "ኢኮኖሚ · Business"], ["tech", "ቴክኖሎጂ · Tech & AI"], ["sports", "ስፖርት · Sports"], ["social", "ማኅበራዊ · Health & Society"], ["news", "ዜና · News"]];
 
 /** studio / page category names → website categories */
 export function siteCategory(c?: string) {
@@ -23,6 +23,19 @@ export function siteCategory(c?: string) {
   if (/tech|science/.test(k)) return "tech";
   if (/social|society|culture|health|education/.test(k)) return "social";
   return "news";
+}
+
+// the story's own words decide the section (e.g. Eurobond / bank → ኢኮኖሚ), the studio tab is only the fallback
+const KEYWORDS: [string, RegExp][] = [
+  ["economy", /ኢኮኖሚ|ባንክ|ብር(?![\u1200-\u137F])|ዶላር|ዩሮቦንድ|ቦንድ|ምንዛሬ|ብድር|ዕዳ|እዳ|ኢንቨስትመንት|ገበያ|ዋጋ ግሽበት|ግብር|ታክስ|በጀት|ንግድ|ኤክስፖርት|ወጪ ንግድ|ገቢ|ኩባንያ|ፋይናንስ|አይኤምኤፍ|\b(econom\w*|banks?|banking|bonds?|eurobond|debt|loans?|forex|currency|birr|dollars?|inflation|markets?|stocks?|invest\w*|budget|tax\w*|trade|exports?|imports?|revenue|imf|world bank|financ\w*|business|compan(y|ies)|gdp)\b/gi],
+  ["sports", /ስፖርት|እግር ኳስ|ኳስ|ሊግ|ዋንጫ|ማራቶን|ሩጫ|አትሌት|ኦሎምፒክ|ጨዋታ|ክለብ|ቡድኑ|ጎል|\b(sports?|football|soccer|league|cup|marathon|athlet\w*|olympic\w*|match|goal|club|coach|tournament|fifa|caf)\b/gi],
+  ["tech", /ቴክኖሎጂ|ዲጂታል|ኢንተርኔት|ቴሌኮም|ሶፍትዌር|ሳይበር|ሳተላይት|ሞባይል|ኤአይ|ሰው ሰራሽ አስተውሎት|\b(tech\w*|digital|internet|telecom\w*|software|cyber\w*|satellite|mobile|AI|artificial intelligence|startups?|app)\b/g],
+  ["politics", /ፖለቲካ|ፓርላማ|ምርጫ|ፓርቲ|ሕገ መንግሥት|ህገ መንግስት|ምክር ቤት|ጠቅላይ ሚኒስትር|ፕሬዚዳንት|ዲፕሎማሲ|ስምምነት ተፈራረሙ|ግጭት|ሰላም|\b(politic\w*|parliament|elections?|part(y|ies)|constitution\w*|prime minister|president|diplomac\w*|conflict|peace talks|government)\b/gi],
+  ["social", /ጤና|ሆስፒታል|ትምህርት|ተማሪ|ዩኒቨርሲቲ|ማኅበራዊ|ማህበራዊ|ሰብዓዊ|ስደተኛ|ረሃብ|ድርቅ|በሽታ|ክትባት|\b(health|hospital|education|schools?|students?|universit\w*|humanitarian|refugees?|famine|drought|disease|vaccin\w*|society)\b/gi],
+];
+export function guessCategory(text: string, fallback: string) {
+  const scores = KEYWORDS.map(([k, rx]) => [k, (text.match(rx) || []).length] as [string, number]).sort((a, b) => b[1] - a[1]);
+  return scores[0][1] >= 2 ? scores[0][0] : fallback;
 }
 
 async function fitJpeg(file: Blob, max = 1600): Promise<Blob> {
@@ -72,7 +85,7 @@ export function PublishToSite({ make, label = "ወደ ድረ-ገጽ አትም", 
   const [f, setF] = useState<SiteDraft>({ title: "", summary: "", body: "", category: "news", lang: "am", source_name: "", source_url: "", video_url: "", origin: "studio" });
   const [photo, setPhoto] = useState<File | null>(null), [card, setCard] = useState(true), [done, setDone] = useState<number | null>(null);
   const en = f.lang === "en";
-  useEffect(() => { if (open) { const d = make(); if (d) setF({ video_url: "", ...d }); setPhoto(null); setCard(true); setDone(null); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { const d = make(); if (d) setF({ video_url: "", ...d, category: guessCategory(`${d.title}\n${d.title}\n${d.summary}\n${d.body}`, d.category) }); setPhoto(null); setCard(true); setDone(null); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const up = (p: Partial<SiteDraft>) => setF((x) => ({ ...x, ...p }));
   async function send() {
     if (f.title.trim().length < 4) { toast({ title: en ? "A title is needed" : "ርዕስ ያስፈልጋል", variant: "destructive" }); return; }
