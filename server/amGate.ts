@@ -187,3 +187,64 @@ export const endStop = (l: string) => { const t = l.trim(); return !t || /[።?!
 
 // ---------------------------------------------------------------- other checks
 export const LONG_TOKEN = new RegExp(`${E}{14,}`); // very long Ethiopic "word" = usually two glued words
+
+// ---------------- originality, tense, list length, place scope, Gregorian years ----------------
+const PUN = /[።፣፤፥፦፧፨,.:;!?"'«»“”‘’()\[\]—–-]/g;
+const words = (s: string) => s.replace(PUN, " ").split(/\s+/).filter(Boolean);
+/** every run of n consecutive words in the sources (punctuation ignored) */
+export function ngramIndex(texts: string[], n = 8): Set<string> {
+  const set = new Set<string>();
+  for (const t of texts) { const w = words(t); for (let i = 0; i + n <= w.length; i++) set.add(w.slice(i, i + n).join(" ")); }
+  return set;
+}
+/** the longest stretch of ≥n words a line copies verbatim from the sources ("" if none) */
+export function copiedRun(line: string, idx: Set<string>, n = 8): string {
+  const w = words(line); let best = "";
+  for (let i = 0; i + n <= w.length; i++) {
+    if (!idx.has(w.slice(i, i + n).join(" "))) continue;
+    let j = i + n; while (j < w.length && idx.has(w.slice(j - n + 1, j + 1).join(" "))) j++;
+    const run = w.slice(i, j).join(" "); if (run.length > best.length) best = run; i = j - 1;
+  }
+  return best;
+}
+
+/** today as an Ethiopian date, e.g. "ታኅሣሥ 14 ቀን 2019 ዓ.ም." */
+export const todayEt = () => { const n = new Date(); return etText({ y: n.getUTCFullYear(), m: n.getUTCMonth() + 1, d: n.getUTCDate() }); };
+/** dates from the sources that are still in the future (planned / scheduled) */
+export const futureFacts = (facts: DateFact[]) => { const now = Date.now() - 86400_000; return facts.filter((f) => Date.UTC(f.g.y, f.g.m - 1, f.g.d) > now); };
+// completed-action endings vs. plan/future markers
+const DONE_RX = /(አጠናቀ|አጠናቃ|ተጠናቀ|ተጠናቋል|ተካሂ[ዷደ]|አካሄ[ደዱ]|ተጀም[ሯረ]|ጀም[ሯረ]|አቁሟል|አቆመ|አቋረ[ጠጡ]|ተቋር[ጧጠ]|ተፈጽ[ሟመ]|ፈጸ[መሙ]|ተዘጋ|ዘጋ[ች]?|ተከፈተ|ከፈተ|ዋለ|ገባ[ች]?|ሆኗል|ሆነ)/;
+const PLAN_RX = /(ይጠበቃል|ታቅ[ዷደ]|ተይ[ዟዘ]|ቀጠሮ|ይካሄዳል|ይጀመራል|ይጠናቀቃል|ታስቧል|በጊዜያዊነት|ተዘጋጅ|ዕቅድ|እቅድ|ይሆናል|(?:^|\s)(?:ሊ|የሚ)[\u1200-\u137F]+|(?:^|\s)[ይት][\u1200-\u137F]+(?:ል|ለች)[።\s]*$)/;
+/** a line that reports a future/planned date as if it had already happened */
+export function futureAsPast(line: string, future: DateFact[]): string {
+  for (const f of future) {
+    const e = eth(f.g), md = `${ET_MONTHS[e.month - 1]}\\s*${e.day}(?!\\d)`;
+    if (!new RegExp(md).test(line)) continue;
+    const end = line.replace(/[።\s]+$/, "").split(/\s+/).slice(-2).join(" ");
+    if (DONE_RX.test(end) && !PLAN_RX.test(line)) return `${ET_MONTHS[e.month - 1]} ${e.day}`;
+  }
+  return "";
+}
+
+/** a line that lists too many items (6+ parts separated by ፣) */
+export const longList = (line: string) => line.split("፣").length >= 6;
+
+/** zone-level limits in the sources that the script widened to a whole region */
+export function widenedScope(src: string, script: string): boolean {
+  const zones = (src.match(/ዞኖች|ዞን|\bzones?\b/gi) || []).length;
+  return zones >= 2 && !/ዞን|ዞኖች/.test(script) && /ክልል/.test(script);
+}
+
+/** Gregorian years written without a marker in Amharic text → "እ.ኤ.አ. 2027" (years later than next Ethiopian year are certainly Gregorian) */
+const UNIT_AFTER = /^\s*(ብር|ዶላር|ዩሮ|ሜትር|ኪሎ|ሄክታር|ቶን|ሊትር|ኩንታል|በመቶ|ሚሊዮን|ቢሊዮን|ሺህ|ሰው|ሰዎች|ዜጎች|ሠራተኞች|ሰራተኞች|ተማሪዎች|ቤተሰብ|ቤቶች|ተሽከርካሪ|መኪኖች|ካሬ)/;
+export function gregYears(line: string): { line: string; fixes: number } {
+  const cy = currentEtYear(); let fixes = 0;
+  const l = line.replace(/(^|[^\d,.\u1200-\u137F]|[በከየለ]|እስከ)(\d{4})(?![\d,.]|\s*ዓ\.?\s?ም)/g, (all, pre, y, off, s) => {
+    const Y = +y; if (Y <= cy + 1 || Y > 2100) return all;
+    const before = s.slice(Math.max(0, off - 10), off + pre.length);
+    if (/አ\.?\s*$/.test(before)) return all; // already "እ.ኤ.አ."
+    if (UNIT_AFTER.test(s.slice(off + all.length))) return all; // an amount, not a year
+    fixes++; return `${pre}እ.ኤ.አ. ${y}`;
+  });
+  return { line: l, fixes };
+}

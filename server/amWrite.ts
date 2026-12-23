@@ -5,7 +5,7 @@ import type { Express, Request, Response } from "express";
 import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities, findOnPublisher, type ReadResult } from "./articleReader";
 import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom";
 import { scriptJSON, sysFor } from "./features";
-import { dateFacts, dateTable, sourceWeekdays, fixDates, dropWeekday, punct, spelling, institutions, isNbeStory, roundLong, groupThousands, roundedForms, hookProblems, endStop, LONG_TOKEN, unverifiedDates } from "./amGate";
+import { dateFacts, dateTable, sourceWeekdays, fixDates, dropWeekday, punct, spelling, institutions, isNbeStory, roundLong, groupThousands, roundedForms, hookProblems, endStop, LONG_TOKEN, unverifiedDates, ngramIndex, copiedRun, todayEt, futureFacts, futureAsPast, longList, widenedScope, gregYears } from "./amGate";
 
 // stray characters from other writing systems (the model occasionally leaks e.g. Bengali letters into Amharic words)
 const clean = (t: string) => t.replace(/[^\u0000-\u024F\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F\u2000-\u20CF\u2100-\u214F\u2190-\u21FF\s]+/g, "").replace(/\s{2,}/g, " ").trim(); // allow-list: Ethiopic, Latin, punctuation only
@@ -176,6 +176,7 @@ export function registerAmWrite(app: Express, ctx: Ctx) {
       const fullSources = g.texts.length || 1; // every source whose text was cross-checked
       const allTexts = g.texts.map((t) => t.text);
       const facts = dateFacts([g.title, ...allTexts], g.at || undefined), table = dateTable(facts), srcDays = sourceWeekdays([g.title, ...allTexts]);
+      const srcIdx = ngramIndex(allTexts, 8), future = futureFacts(facts), today = todayEt();
       const nbe = isNbeStory(`${g.title} ${allTexts.join(" ")}`);
 
       let budget = 16_000;
@@ -201,6 +202,11 @@ STRUCTURE (use only the parts the material supports):
 2) "body": one sentence per array item, in this order: the main facts, figures and details (skip nothing important) → background and context → statements of officials, experts or stakeholders (attributed; quotation marks only for words that are really in the material) → impact and next steps ONLY as stated in the material.
 3) "cta": one clean, firm closing sentence that sums up the core of THIS news — not a greeting, not a sign-off, no channel name, no repetition.
 ${lengthRule}
+OWN WORDS: write every sentence yourself in professional Mizan Media Amharic news language. NEVER copy a source sentence or a run of 8 or more consecutive words from any source, and never cut a source sentence at "፤" and reuse the pieces — take the facts, then build new, complete sentences (subject + verb) of your own. Names, titles, numbers and official terms stay exact.
+TENSE: today is ${today}. Anything the material gives as planned, scheduled, tentative or expected (e.g. "በጊዜያዊነት … ተይዟል", "ሊ… ተዘጋጅቷል", "ይጠበቃል", "will", "is set to", "plans to") or dated after today is written as future/plan ("… ይካሄዳል", "… ታቅዷል", "… ይጠበቃል", "… ተይዟል") — NEVER as something already done ("አጠናቀቀች", "ተካሂዷል").
+LISTS: when the material lists many items (taxes, fees, levies, projects, names…), name only the 3–4 most important and give the total ONLY if the material states it (e.g. "17 የገቢ ምንጮች") or say "እና ሌሎችም" — never enumerate a long list across lines. Still keep the background (history, proclamation/law numbers) and every side's position.
+SCOPE: keep every place limit exactly as the material states it — if a measure applies to specific zones, woredas or cities (e.g. "በምሥራቅና በምዕራብ ሐረርጌ ዞኖች"), never widen it to the whole region or country.
+YEARS: an Ethiopian-calendar year always carries "ዓ.ም." (2019 ዓ.ም.); a Gregorian year in Amharic text always carries "እ.ኤ.አ." ("በእ.ኤ.አ. 2027").
 DATES: write dates in the Ethiopian calendar exactly as in the DATE TABLE ("ታኅሣሥ 13 ቀን 2019 ዓ.ም."). Never put an Ethiopian month name with a Gregorian year, never write Gregorian month names, and write a weekday only if the DATE TABLE gives it for that date.
 NAMES: write every person's name and title exactly as in the material — never add, guess or offer alternative names.
 INSTITUTIONS: use full official Amharic names — the National Bank of Ethiopia / the central bank = የኢትዮጵያ ብሔራዊ ባንክ (never "ማዕከላዊ ባንክ"); Ministry of Finance = የገንዘብ ሚኒስቴር.
@@ -240,7 +246,7 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       let fixed = 0;
       const codeFix = (x: Draft) => {
         const one = (l: string, isTitle = false) => {
-          let s = punct(l);
+          let s = punct(l); const gy = gregYears(s); s = gy.line; fixed += gy.fixes;
           const a = spelling(s); s = a.line; const i = institutions(s, nbe); s = i.line; const dt = fixDates(s, facts, srcDays); s = dt.line;
           fixed += a.fixes + i.fixes + dt.fixes + (s !== l && !a.fixes && !i.fixes && !dt.fixes ? 1 : 0);
           return isTitle ? s.replace(/[።]+$/, "") : endStop(s);
@@ -259,8 +265,12 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
           if (fixDates(l, facts, srcDays).unsupportedDay) p.push("names a weekday that the sources do not give — remove it");
           const ud = unverifiedDates(l, facts); if (ud.length) p.push(`date(s) not in the sources: ${ud.join(", ")} — use the exact date from the DATE TABLE or remove it`);
           if (LONG_TOKEN.test(l)) p.push("two words seem glued together — separate them");
+          const cp = k > 0 ? copiedRun(l, srcIdx) : ""; if (cp) p.push(`copied word for word from the source ("${cp.split(" ").slice(0, 10).join(" ")}…") — rewrite this sentence completely in your own professional Amharic, same facts, as a complete sentence`);
+          const fp = futureAsPast(l, future); if (fp) p.push(`${fp} is a future/planned date (today is ${today}) — write it as planned/expected, not as already done`);
+          if (longList(l)) p.push("lists too many items — name the 3–4 most important and summarize the rest (\"እና ሌሎችም\" or the total the source states)");
           if (p.length) out.push({ at: k === 0 ? "title" : `body ${k}`, text: l, problems: p });
         });
+        if (widenedScope(srcText, [x.title, ...x.body].join(" "))) out.push({ at: "scope", text: "(whole script)", problems: ["the sources limit this to specific zones — name those zones exactly; do not widen it to the whole region"] });
         // completeness (soft): key figures of the main article that the script leaves out
         const mi = missing({ ...x, cta: "" }); if (mi.length) out.push({ at: "completeness", text: "(whole script)", problems: [`these figures from the main source are missing — add one clear sentence for each, saying what it refers to: ${mi.slice(0, 12).join(", ")}`] });
         return out;
@@ -275,7 +285,7 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       for (let round = 0; round < 3; round++) {
         const list = issues(d); if (!list.length) break;
         try {
-          const ask = `${material.slice(0, 12_000)}\n\n=== DATE TABLE ===\n${table}\n\n=== END OF SOURCES ===\nYou are fixing an Amharic TV news script before it goes on air. Fix EVERY problem listed below, using ONLY the sources above. Keep all other lines, facts, numbers, names and units unchanged.\n${list.map((x) => `- [${x.at}] "${x.text}" → ${x.problems.join("; ")}`).join("\n")}\nRules: the hook is ONE complete sentence of at most 9 words ending with ። (never a dangling "እንዳስታወቀው፣" clause); Ge'ez letters only; dates only as in the DATE TABLE; no number that is not in the sources.\nCurrent script: ${JSON.stringify({ title: d.title, hook: d.hook, body: d.body })}\nReturn the full corrected script as JSON: {"title":"...","hook":"...","body":["..."]}`;
+          const ask = `${material.slice(0, 12_000)}\n\n=== DATE TABLE ===\n${table}\n\n=== END OF SOURCES ===\nYou are fixing an Amharic TV news script before it goes on air. Fix EVERY problem listed below, using ONLY the sources above. Keep all other lines, facts, numbers, names and units unchanged.\n${list.map((x) => `- [${x.at}] "${x.text}" → ${x.problems.join("; ")}`).join("\n")}\nRules: rewrite in your OWN words — never 8+ consecutive words from a source, never fragments cut at "፤"; planned/future dates stay future (today is ${today}); the hook is ONE complete sentence of at most 9 words ending with ። (never a dangling "እንዳስታወቀው፣" clause); Ge'ez letters only; dates only as in the DATE TABLE; no number that is not in the sources.\nCurrent script: ${JSON.stringify({ title: d.title, hook: d.hook, body: d.body })}\nReturn the full corrected script as JSON: {"title":"...","hook":"...","body":["..."]}`;
           const r = await ctx.llmJSON(sysFor(ctx.SYS, "am"), ask);
           if (!r || !Array.isArray(r.body) || r.body.length < Math.ceil(d.body.length * 0.7)) continue;
           const cand: Draft = { title: String(r.title || d.title), hook: String(r.hook || d.hook), body: dropFiller(r.body.map((x: any) => String(x || "").trim())), altHooks: d.altHooks };
