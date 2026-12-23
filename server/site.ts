@@ -282,9 +282,9 @@ html[data-theme=light]{--bg:#F7F5EE;--card:#FFFFFF;--card2:#F1EEE4;--tx:#071426;
 *{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--tx);font-family:"Noto Sans Ethiopic","Inter",system-ui,sans-serif;line-height:1.6;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}img{max-width:100%;display:block}.wrap{max-width:1160px;margin:0 auto;padding:0 16px}
 .ticker{background:var(--red);color:#fff;font-size:14px;overflow:hidden;white-space:nowrap;display:flex;align-items:center}
-.ticker b{background:#071426;color:#fff;padding:7px 12px;font-weight:800;letter-spacing:.04em;flex:none;z-index:1}.ticker .tr{display:inline-block;padding-left:100%;animation:tk 45s linear infinite}
-.ticker .tr a{margin-right:42px}.ticker .tr a:before{content:"●";margin-right:8px;opacity:.8}.ticker:hover .tr{animation-play-state:paused}@keyframes tk{to{transform:translateX(-100%)}}
-@media (prefers-reduced-motion:reduce){.ticker .tr{animation:none;padding-left:12px}}
+.ticker b{background:#071426;color:#fff;padding:7px 12px;font-weight:800;letter-spacing:.04em;flex:none;z-index:1}.ticker .vw{overflow:hidden;flex:1;min-width:0}.ticker .tr{display:inline-flex;white-space:nowrap;padding-left:14px;animation:tk var(--tk,45s) linear infinite;will-change:transform}
+.ticker .tr a{margin-right:42px}.ticker .tr a:before{content:"●";margin-right:8px;opacity:.8}.ticker:hover .tr{animation-play-state:paused}@keyframes tk{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@media (prefers-reduced-motion:reduce){.ticker .tr{animation:none}.ticker .tr .dup{display:none}}
 header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .bar{display:flex;align-items:center;gap:10px;min-height:62px}.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;color:var(--gold);white-space:nowrap}@media (max-width:520px){.brand{font-size:15px}.brand small{font-size:9px;letter-spacing:.14em}.brand img{width:36px;height:36px}.pill{padding:5px 10px;font-size:12px}}
 .brand img{width:42px;height:42px;border-radius:50%}.brand small{display:block;font-size:10px;letter-spacing:.24em;color:var(--mut);font-weight:600}
@@ -328,16 +328,16 @@ article.story{max-width:780px;margin:0 auto}article.story h1{font-size:clamp(26p
 .livebtn{display:inline-flex;align-items:center;gap:6px;background:var(--red);color:#fff;font-weight:800;font-size:12.5px;border-radius:999px;padding:6px 11px}.livebtn i{width:7px;height:7px;border-radius:50%;background:#fff;animation:bl 1.2s infinite}
 @media (max-width:640px){.hb .pill.gold,.hb .theme-d{display:none}.bar{gap:6px}.hb{gap:6px;flex-wrap:nowrap}.livebtn{padding:5px 9px;font-size:11.5px}}
 @media (max-width:430px){.brand>span{display:none}.icon{min-width:34px;height:34px;padding:0 7px}}
-@media (max-width:640px){.hero .ov{position:static;background:var(--card);padding:14px 16px 16px}.hero h1{color:var(--tx);font-size:23px}.hero p{color:var(--mut)}.hero .meta{color:var(--mut)}}
+
 nav.secbar{position:relative;z-index:19;background:var(--card);border-bottom:1px solid var(--line)}nav.secbar .wrap{display:flex;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}nav.secbar .wrap::-webkit-scrollbar{display:none}
-nav.secbar a{padding:11px 13px;font-weight:700;font-size:14px;white-space:nowrap;border-bottom:3px solid transparent;color:var(--mut)}nav.secbar a.on,nav.secbar a:hover{border-color:var(--gold);color:var(--tx)}
+nav.secbar a{padding:11px 13px;font-weight:700;font-size:14px;white-space:nowrap;border-bottom:3px solid transparent;color:var(--mut)}nav.secbar a.on{border-color:var(--gold);color:var(--tx)}@media (hover:hover){nav.secbar a:hover{color:var(--tx)}}
 .drawer{position:fixed;inset:0;z-index:50;display:none}.drawer.open{display:block}.drawer .bg{position:absolute;inset:0;background:rgba(0,0,0,.55)}
 .drawer .pn{position:absolute;left:0;top:0;bottom:0;width:min(380px,88vw);background:var(--bg);border-right:1px solid var(--line);overflow-y:auto;padding:16px}
 .drawer form{display:flex;gap:6px;margin:10px 0 14px}.drawer input{flex:1;font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx)}
 .drawer details{border-top:1px solid var(--line);padding:6px 0}.drawer summary{cursor:pointer;font-weight:800;padding:10px 2px;list-style:none;display:flex;justify-content:space-between}.drawer summary:after{content:"＋";color:var(--gold)}.drawer details[open] summary:after{content:"－"}
 .drawer .cols{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;padding-bottom:8px}.drawer .cols a,.drawer .one a{display:block;padding:7px 2px;font-size:14.5px}.drawer .cols a:hover,.drawer .one a:hover{color:var(--gold)}
-.hero{display:block;position:relative;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:#0b1b33}.hero img{width:100%;aspect-ratio:16/9;object-fit:cover;max-height:560px}
-.hero .ov{position:absolute;left:0;right:0;bottom:0;padding:22px 20px 18px;background:linear-gradient(transparent,rgba(7,20,38,.92) 45%)}.hero h1{color:#fff;font-size:clamp(22px,3.6vw,38px);line-height:1.22;margin:8px 0 6px}.hero p{color:#d5deea;margin:0;max-width:760px}.hero .meta{color:#c2cede}
+.hero{display:flex;flex-direction:column;justify-content:flex-end;position:relative;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:#0b1b33;min-height:min(56vw,520px)}.hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.hero .ov{position:relative;padding:64px 20px 18px;background:linear-gradient(to top,rgba(7,20,38,.95) 0%,rgba(7,20,38,.72) 55%,rgba(7,20,38,.35) 100%)}.hero .ov .chip{display:inline-flex;background:rgba(7,20,38,.8);padding:3px 10px;border-radius:999px;border:1px solid rgba(242,201,76,.35)}@media (max-width:640px){.hero{min-height:300px}.hero .ov{padding:56px 16px 16px}.hero h1{font-size:23px}}.hero h1{color:#fff;font-size:clamp(22px,3.6vw,38px);line-height:1.22;margin:8px 0 6px}.hero p{color:#d5deea;margin:0;max-width:760px}.hero .meta{color:#c2cede}
 .g2{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-top:16px}@media (min-width:900px){.g2{grid-template-columns:repeat(3,1fr)}}
 .g2 .card h3{font-size:15px}.g2 .card p{display:none}@media (min-width:700px){.g2 .card p{display:-webkit-box}}
 .cols2{display:grid;grid-template-columns:1.7fr 1fr;gap:20px}@media (max-width:900px){.cols2{grid-template-columns:1fr}}
@@ -363,19 +363,76 @@ nav.secbar a{padding:11px 13px;font-weight:700;font-size:14px;white-space:nowrap
 .qz button.o.ok{border-color:#5ee0a8;background:color-mix(in srgb,#5ee0a8 18%,var(--card2))}.qz button.o.no{border-color:var(--red)}.qz .res{text-align:center;border:2px solid var(--gold);border-radius:16px;padding:22px;background:var(--card)}.qz .res .big{font-size:48px;font-weight:800;color:var(--gold)}
 .srch{display:flex;gap:8px;margin:4px 0 16px}.srch input{flex:1;font:inherit;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tx)}
 `;
-function cardImg(a: Art, base: string) {
+/** photo if the story has one; otherwise a per-category Mizan Media editorial card (the studio photo is kept for the hero and video stories) */
+function cardImg(a: Art, base: string, opts: { hero?: boolean } = {}) {
   if (a.image_id) return `${base}/i/${a.image_id}.jpg`;
-  return `${base}/static/studio.jpg`; // studio card
+  if (opts.hero || a.video_url) return `${base}/static/studio.jpg`;
+  return `${base}/card/${a.id}.svg?v=${encodeURIComponent(String(a.updated_at || "").slice(0, 19))}`;
+}
+const CARD_STYLE: Record<string, { c1: string; c2: string; acc: string; icon: string; pat: "rings" | "grid" | "diag" | "waves" | "dots" | "bars" }> = {
+  ethiopia: { c1: "#0E3B2E", c2: "#071426", acc: "#F2C94C", icon: "🌍", pat: "rings" },
+  world: { c1: "#0E2A52", c2: "#071426", acc: "#22B8CF", icon: "🌐", pat: "grid" },
+  us: { c1: "#2A1A4A", c2: "#071426", acc: "#9DB4FF", icon: "🇺🇸", pat: "diag" },
+  politics: { c1: "#3A1420", c2: "#071426", acc: "#F2C94C", icon: "🏛️", pat: "bars" },
+  economy: { c1: "#3B2E0A", c2: "#071426", acc: "#F2C94C", icon: "📈", pat: "bars" },
+  tech: { c1: "#062F3A", c2: "#071426", acc: "#22B8CF", icon: "💡", pat: "grid" },
+  sports: { c1: "#0B3A1C", c2: "#071426", acc: "#5EE0A8", icon: "⚽", pat: "diag" },
+  social: { c1: "#123A3A", c2: "#071426", acc: "#7FE3D8", icon: "🤝", pat: "waves" },
+  viral: { c1: "#4A1240", c2: "#160A26", acc: "#F2C94C", icon: "🔥", pat: "dots" },
+  diaspora: { c1: "#0E2F4A", c2: "#071426", acc: "#F2C94C", icon: "✈️", pat: "waves" },
+  news: { c1: "#0E223D", c2: "#071426", acc: "#D4AF37", icon: "📰", pat: "rings" },
+};
+let LOGO_DATA = "";
+function logoData() {
+  if (LOGO_DATA) return LOGO_DATA;
+  for (const d of [path.resolve(process.cwd(), "dist/public/site"), path.resolve(process.cwd(), "client/public/site")]) {
+    try { LOGO_DATA = "data:image/png;base64," + fs.readFileSync(path.join(d, "logo-96.png")).toString("base64"); return LOGO_DATA; } catch { /* next */ }
+  }
+  return "";
+}
+function wrapLines(s: string, max: number, n: number) {
+  const words = s.split(/\s+/).filter(Boolean), out: string[] = []; let cur = "";
+  for (const w of words) { const tt = cur ? cur + " " + w : w; if (tt.length > max && cur) { out.push(cur); cur = w; } else cur = tt; if (out.length === n) break; }
+  if (out.length < n && cur) out.push(cur);
+  if (out.join(" ").length < s.trim().length && out.length) out[out.length - 1] = out[out.length - 1].replace(/[\s.,;:፣።-]*$/, "") + "…";
+  return out.slice(0, n);
+}
+function brandCardSvg(a: Art): string {
+  const st = CARD_STYLE[a.category] || CARD_STYLE.news, am = a.lang === "am";
+  let h = 0; for (const ch of String(a.id) + a.title) h = (h * 31 + ch.charCodeAt(0)) >>> 0; // per-story variation
+  const rx = 760 + (h % 300), ry = 80 + ((h >> 8) % 220);
+  const pats: Record<string, string> = {
+    rings: [0, 1, 2, 3, 4].map((i) => `<circle cx="${rx}" cy="${ry}" r="${110 + i * 85}" fill="none" stroke="${st.acc}" stroke-opacity="${0.22 - i * 0.035}" stroke-width="3"/>`).join(""),
+    grid: Array.from({ length: 14 }, (_, i) => `<line x1="${560 + i * 50}" y1="0" x2="${560 + i * 50}" y2="675" stroke="${st.acc}" stroke-opacity=".10"/><line x1="560" y1="${i * 50}" x2="1200" y2="${i * 50}" stroke="${st.acc}" stroke-opacity=".10"/>`).join("") + `<circle cx="${rx}" cy="${ry + 120}" r="90" fill="${st.acc}" fill-opacity=".10"/>`,
+    diag: Array.from({ length: 16 }, (_, i) => `<line x1="${520 + i * 60}" y1="0" x2="${220 + i * 60}" y2="675" stroke="${st.acc}" stroke-opacity="${i % 3 ? 0.08 : 0.2}" stroke-width="${i % 3 ? 2 : 6}"/>`).join(""),
+    waves: Array.from({ length: 7 }, (_, i) => `<path d="M0 ${120 + i * 70} Q 300 ${60 + i * 70 + (h % 40)} 600 ${120 + i * 70} T 1200 ${120 + i * 70}" fill="none" stroke="${st.acc}" stroke-opacity="${0.16 - i * 0.015}" stroke-width="3"/>`).join(""),
+    dots: Array.from({ length: 90 }, (_, i) => `<circle cx="${620 + (i % 10) * 60}" cy="${30 + Math.floor(i / 10) * 60}" r="${4 + ((h >> (i % 16)) & 3) * 2}" fill="${st.acc}" fill-opacity=".16"/>`).join(""),
+    bars: Array.from({ length: 9 }, (_, i) => { const bh = 70 + i * 26 + (((h >> i) & 7) * 12); return `<rect x="${640 + i * 56}" y="${430 - bh}" width="36" height="${bh}" rx="6" fill="${st.acc}" fill-opacity="${0.16 + (i % 3) * 0.05}"/>`; }).join(""),
+  };
+  const title = wrapLines(a.title, am ? 26 : 30, 3), fs = title.length > 2 ? 52 : 58;
+  const font = `'Noto Sans Ethiopic','Inter','Segoe UI',Arial,sans-serif`, logo = logoData();
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" width="1200" height="675" role="img" aria-label="${esc(a.title)}">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${st.c1}"/><stop offset="1" stop-color="${st.c2}"/></linearGradient>
+<linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#071426" stop-opacity="0"/><stop offset="1" stop-color="#071426" stop-opacity=".75"/></linearGradient></defs>
+<rect width="1200" height="675" fill="url(#g)"/>${pats[st.pat]}<rect y="300" width="1200" height="375" fill="url(#s)"/>
+<rect x="0" y="0" width="12" height="675" fill="${st.acc}"/>
+<text x="1090" y="190" font-size="150" text-anchor="middle" opacity=".9">${st.icon}</text>
+<rect x="64" y="64" rx="22" height="44" width="${catName(a.category, a.lang).length * (am ? 26 : 17) + 48}" fill="${st.acc}"/>
+<text x="88" y="95" font-family="${font}" font-size="24" font-weight="800" fill="#071426">${esc(catName(a.category, a.lang))}</text>
+${title.map((l, i) => `<text x="64" y="${330 + i * (fs + 16) - (title.length - 1) * 20}" font-family="${font}" font-size="${fs}" font-weight="800" fill="#FFFFFF">${esc(l)}</text>`).join("")}
+<rect x="64" y="574" width="1072" height="2" fill="${st.acc}" fill-opacity=".55"/>
+${logo ? `<image href="${logo}" x="64" y="592" width="52" height="52"/>` : ""}<text x="${logo ? 128 : 64}" y="628" font-family="${font}" font-size="28" font-weight="800" fill="#D4AF37">ሚዛን ሚዲያ</text>
+<text x="1136" y="628" font-family="${font}" font-size="24" font-weight="700" fill="#F2C94C" text-anchor="end">mmizanmedia.com</text></svg>`;
 }
 function shell(o: { req: Request; base: string; lang: L; title: string; desc: string; path: string; ogImage?: string; type?: string; body: string; ticker?: Art[]; active?: string; jsonld?: any; nonce: string; noindex?: boolean }) {
   const { base, lang, nonce } = o; const origin = originOf(o.req);
   const url = origin + base + o.path, alt = (l: L) => `${base}${o.path}${o.path.includes("?") ? "&" : "?"}lang=${l}`;
   const og = o.ogImage || `${origin}${base}/static/og.jpg`;
   const tick = (o.ticker || []).length
-    ? `<div class="ticker" role="marquee"><b>${t("breaking", lang)}</b><div class="tr">${o.ticker!.map((a) => `<a href="${base}/a/${a.id}">${esc(a.title)}</a>`).join("")}</div></div>` : "";
+    ? `<div class="ticker" role="marquee"><b>${t("breaking", lang)}</b><div class="vw"><div class="tr" style="--tk:${Math.max(20, o.ticker!.reduce((n, a) => n + a.title.length, 0) * 0.32).toFixed(0)}s">${[0, 1].map((k) => `<span${k ? ' class="dup" aria-hidden="true"' : ""}>${o.ticker!.map((a) => `<a href="${base}/a/${a.id}"${k ? ' tabindex="-1"' : ""}>${esc(a.title)}</a>`).join("")}</span>`).join("")}</div></div></div>` : "";
   const on = (k: string) => (o.active === k ? ' class="on"' : "");
   const bar = `<a href="${base}/"${on("home")}>${t("top", lang)}</a><a href="${base}/swipe"${on("swipe")}>${t("swipe", lang)}</a>${BAR[lang].map((c) => `<a href="${base}/c/${c}"${on(c)}>${catName(c, lang)}</a>`).join("")}<a href="${base}/video"${on("video")}>${t("video", lang)}</a>`;
-  const topics = [...BAR[lang], "news"].map((c) => `<a href="${base}/c/${c}">${catName(c, lang)}</a>`).join("") + `<a href="${base}/video">${t("video", lang)}</a>`;
+  const topics = `<a href="${base}/">${t("top", lang)}</a>` + BAR[lang].map((c) => `<a href="${base}/c/${c}">${catName(c, lang)}</a>`).join("") + `<a href="${base}/video">${t("video", lang)}</a>`;
   const regions = Object.keys(REGIONS).map((r) => `<a href="${base}/r/${r}">${REGIONS[r][lang]}</a>`).join("");
   return `<!doctype html><html lang="${lang}" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(o.title)}</title><meta name="description" content="${esc(o.desc)}"><link rel="canonical" href="${esc(url)}">${o.noindex ? '<meta name="robots" content="noindex">' : ""}
@@ -725,7 +782,7 @@ export function registerSite(app: Express) {
       const blocks = (await Promise.all(blockCats.map(async (c) => ({ c, list: (await published(lang, { cat: c, limit: 6 })).filter((a) => !shown.includes(a.id)).slice(0, 4) }))))
         .filter((x) => x.list.length).map((x) => `<section class="blk"><div class="hd"><div class="h2">${catName(x.c, lang)}</div><a class="va" href="${b}/c/${x.c}">${t("viewAll", lang)}</a></div><div class="rows">${x.list.map((a) => rowHtml(a, b, lang)).join("")}</div></section>`).join("");
       const t5 = all.slice(0, 5), parts = [lang === "en" ? "Mizan Media. Today's top five stories." : "ሚዛን ሚዲያ። የዕለቱ አምስት ዋና ዜናዎች።", ...t5.flatMap((a, i) => [`${i + 1}. ${a.title}.`, a.summary])].filter(Boolean);
-      top = `<button class="top5" data-say="${esc(JSON.stringify(parts))}" data-lang="${lang}" data-stop="⏸ ${t("top5", lang).replace(/^🎧\s*/, "")}">${t("top5", lang)} <small>▶</small></button><a class="hero" href="${b}/a/${feat.id}"><img src="${cardImg(feat, b)}" alt=""><div class="ov"><span class="chip"><i style="background:${CATS[feat.category]?.dot}"></i>${catName(feat.category, lang)}</span>${feat.breaking ? ` <span class="live"><i></i>LIVE · ${t("breaking", lang)}</span>` : ""}
+      top = `<button class="top5" data-say="${esc(JSON.stringify(parts))}" data-lang="${lang}" data-stop="⏸ ${t("top5", lang).replace(/^🎧\s*/, "")}">${t("top5", lang)} <small>▶</small></button><a class="hero" href="${b}/a/${feat.id}"><img src="${cardImg(feat, b, { hero: true })}" alt=""><div class="ov"><span class="chip"><i style="background:${CATS[feat.category]?.dot}"></i>${catName(feat.category, lang)}</span>${feat.breaking ? ` <span class="live"><i></i>LIVE · ${t("breaking", lang)}</span>` : ""}
 <h1>${esc(feat.title)}</h1>${feat.summary ? `<p>${esc(feat.summary)}</p>` : ""}<div class="meta">${ago(feat.published_at, lang)}${feat.source_name ? ` · ${t("source", lang)}${lang === "en" ? ":" : "፦"} ${esc(feat.source_name)}` : ""}</div></div></a>
 ${grid.length ? `<div class="g2">${grid.map((a) => cardHtml(a, b, lang)).join("")}</div>` : ""}
 <div class="cols2"><div>${blocks || ""}</div><aside>${trendHtml(tr, b, lang)}${sponsor(lang)}</aside></div>`;
@@ -768,6 +825,14 @@ ${o.list.length ? `<div class="grid">${o.list.map((a) => cardHtml(a, b, lang)).j
 ${list.map((a) => `<item><title>${x(a.title)}</title><link>${o}/a/${a.id}</link><guid isPermaLink="true">${o}/a/${a.id}</guid><pubDate>${new Date(a.published_at || a.created_at).toUTCString()}</pubDate><category>${x(catName(a.category, lang))}</category><description>${x(a.summary || a.body.slice(0, 300))}</description></item>`).join("\n")}</channel></rss>`);
   }));
 
+  R.get("/card/:id.svg", wrap(async (req, res) => {
+    const id = Number(req.params.id) || 0;
+    const r = dbOk && id ? await one(`SELECT ${COLS} FROM site_articles WHERE id=$1 AND status='published'`, [id]) : null;
+    if (!r) return res.status(404).end();
+    res.setHeader("Content-Type", "image/svg+xml; charset=utf-8"); res.setHeader("Cache-Control", "public, max-age=86400"); res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'");
+    res.send(brandCardSvg(rowToArt(r)));
+  }));
   R.get("/c/:cat", sec, wrap(async (req, res) => {
     const lang = langOf(req), b = base(req), cat = String(req.params.cat);
     if (!CATS[cat]) return notFound(req, res);
@@ -775,7 +840,14 @@ ${list.map((a) => `<item><title>${x(a.title)}</title><link>${o}/a/${a.id}</link>
     html(res, shell({ req, base: b, lang, nonce: nonceOf(res), path: `/c/${cat}`, active: cat, ticker: await ticker(lang),
       title: `${catName(cat, lang)} · ሚዛን ሚዲያ`, desc: `${catName(cat, lang)} — ሚዛን ሚዲያ · Mizan Media`,
       body: `<div class="crumb"><a href="${b}/">${t("home", lang)}</a> › ${catName(cat, lang)}</div><div class="h2" style="margin-top:4px">${catName(cat, lang)}</div>
-${list.length ? `<div class="grid">${list.map((a) => cardHtml(a, b, lang)).join("")}</div>` : `<div class="empty">${t("empty", lang)}</div>`}` }));
+${list.length ? `<div class="grid">${list.map((a) => cardHtml(a, b, lang)).join("")}</div>` : await emptyCat()}` }));
+    async function emptyCat() {
+      const other: L = lang === "am" ? "en" : "am";
+      const n = Number((await one("SELECT COUNT(*)::int AS n FROM site_articles WHERE status='published' AND lang=$1 AND category=$2", [other, cat]))?.n || 0);
+      const recent = await published(lang, { limit: 6 });
+      const btn = n ? `<p style="margin:14px 0 0"><a class="btn" href="${b}/c/${cat}?lang=${other}">${lang === "am" ? `የእንግሊዝኛ ዜናዎችን ይመልከቱ (${n}) →` : `See Amharic stories (${n}) →`}</a></p>` : "";
+      return `<div class="empty">${t("empty", lang)}${btn}</div>${recent.length ? `<div class="h2">${lang === "am" ? "የቅርብ ጊዜ ዜናዎች" : "Latest stories"}</div><div class="grid">${recent.map((a) => cardHtml(a, b, lang)).join("")}</div>` : ""}`;
+    }
   }));
 
   R.get("/a/:id", sec, wrap(async (req, res) => {
