@@ -701,7 +701,7 @@ export default function Home() {
     summary: (s.hook || "").trim(),
     body: siteParagraphs([s.hook, ...(s.body || [])]),
     category: siteCategory(data.category), lang: (data.language === "en" ? "en" : "am") as "en" | "am",
-    source_name: data.newsSource?.source || "", source_url: data.newsSource?.link || "", origin: "am-studio",
+    source_name: data.newsSource?.source || "", source_url: (data.newsSource?.read?.sources?.find((x) => x.role === "primary" && x.url && !/news\.google\./.test(x.url))?.url) || data.newsSource?.link || "", origin: "am-studio",
   } : null);
   // a finished prank / lyrics video can be posted straight away (it has its own title, caption and AI label)
   const externalReady = !!postMeta?.external && postMeta.name === downloadName && !!downloadName;
