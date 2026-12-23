@@ -100,6 +100,8 @@ export function fixDates(line: string, facts: DateFact[], srcDays: Set<number>):
     if (y && +y <= cy + 1 && !/ዓ\.?\s?ም/.test(all)) return `${all.trim()} ዓ.ም.`.replace(/ዓ\.ም\.\s*ዓ\.ም\./, "ዓ.ም.");
     return all;
   });
+  // 2b) a Gregorian year marked as Ethiopian ("እስከ 2029 ዓ.ም." for a 2029 maturity) → marked Gregorian (እ.ኤ.አ.)
+  l = l.replace(/(?<![\d.,])(\d{4})\s*ዓ\.?\s?ም\.?/g, (all, y) => (+y > cy + 1 ? (fixes++, `እ.ኤ.አ. ${y}`) : all));
   // 3) weekday next to a date must be that date's weekday
   let unsupportedDay = false;
   const dateRx = new RegExp(`${ETM_RX}\\s*(\\d{1,2})(?:\\s*ቀን)?(?:\\s*(\\d{4}))?`);
@@ -115,6 +117,16 @@ export function fixDates(line: string, facts: DateFact[], srcDays: Set<number>):
     fixes++; return ET_DAYS[right];
   });
   return { line: l, fixes, unsupportedDay };
+}
+/** Ethiopian dates in a line that are not any date named in the sources (dates may never be invented) */
+export function unverifiedDates(line: string, facts: DateFact[]): string[] {
+  const known = facts.map((f) => eth(f.g)), cy = currentEtYear(), out: string[] = [];
+  for (const m of Array.from(line.matchAll(new RegExp(`${NBP}${ETM_RX}\\s*(\\d{1,2})(?:\\s*ቀን)?(?:[፣,]?\\s*(\\d{4}))?`, "g")))) {
+    const mo = etMonthNo(m[1]), d = +m[2], y = m[3] ? +m[3] : 0;
+    if (y > cy + 1) continue; // handled by fixDates
+    if (!known.some((e) => e.month === mo && e.day === d && (!y || e.year === y))) out.push(m[0].trim());
+  }
+  return out;
 }
 /** remove a weekday the sources never name (used only after the model failed to fix it) */
 export const dropWeekday = (l: string) => l.replace(new RegExp(`${NB}(?:ዕለተ\\s*)?${WD_RX}(?:\\s*ዕለት)?[፣,]?\\s*`, "g"), "").replace(/\s{2,}/g, " ").trim();

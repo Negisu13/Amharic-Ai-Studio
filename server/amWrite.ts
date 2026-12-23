@@ -5,7 +5,7 @@ import type { Express, Request, Response } from "express";
 import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities, findOnPublisher, type ReadResult } from "./articleReader";
 import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom";
 import { scriptJSON, sysFor } from "./features";
-import { dateFacts, dateTable, sourceWeekdays, fixDates, dropWeekday, punct, spelling, institutions, isNbeStory, roundLong, groupThousands, roundedForms, hookProblems, endStop, LONG_TOKEN } from "./amGate";
+import { dateFacts, dateTable, sourceWeekdays, fixDates, dropWeekday, punct, spelling, institutions, isNbeStory, roundLong, groupThousands, roundedForms, hookProblems, endStop, LONG_TOKEN, unverifiedDates } from "./amGate";
 
 // stray characters from other writing systems (the model occasionally leaks e.g. Bengali letters into Amharic words)
 const clean = (t: string) => t.replace(/[^\u0000-\u024F\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F\u2000-\u20CF\u2100-\u214F\u2190-\u21FF\s]+/g, "").replace(/\s{2,}/g, " ").trim(); // allow-list: Ethiopic, Latin, punctuation only
@@ -253,6 +253,7 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
           const um = unitMismatches(srcText, l); if (um.length) p.push(`wrong unit for: ${um.join(", ")}`);
           if (needsRepair(l)) p.push("contains foreign letters or an untranslated foreign word");
           if (fixDates(l, facts, srcDays).unsupportedDay) p.push("names a weekday that the sources do not give — remove it");
+          const ud = unverifiedDates(l, facts); if (ud.length) p.push(`date(s) not in the sources: ${ud.join(", ")} — use the exact date from the DATE TABLE or remove it`);
           if (LONG_TOKEN.test(l)) p.push("two words seem glued together — separate them");
           if (p.length) out.push({ at: k === 0 ? "title" : `body ${k}`, text: l, problems: p });
         });
@@ -283,7 +284,7 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       }
       let dropped = 0;
       d.body = d.body.map((l) => (fixDates(l, facts, srcDays).unsupportedDay ? (fixed++, endStop(dropWeekday(l))) : l))
-        .filter((l) => { const badLine = inventedNumbers(l, grounding).length || unitMismatches(srcText, l).length; if (badLine) dropped++; return !badLine; })
+        .filter((l) => { const badLine = inventedNumbers(l, grounding).length || unitMismatches(srcText, l).length || unverifiedDates(l, facts).length; if (badLine) dropped++; return !badLine; })
         .map((l) => (needsRepair(l) ? (fixed++, clean(l)) : l));
       const rnd = (l: string) => { const r = roundLong(l); fixed += r.fixes; return groupThousands(r.line); };
       const script: any = { title: rnd(clean(d.title)), hook: rnd(clean(d.hook)), body: d.body.map((l) => rnd(clean(l))).filter(Boolean), cta: "", altHooks: d.altHooks.filter((h) => !hookProblems(h).length).map((h) => clean(h)) };
