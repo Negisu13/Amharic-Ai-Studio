@@ -213,21 +213,38 @@ export const todayEt = () => { const n = new Date(); return etText({ y: n.getUTC
 /** dates from the sources that are still in the future (planned / scheduled) */
 export const futureFacts = (facts: DateFact[]) => { const now = Date.now() - 86400_000; return facts.filter((f) => Date.UTC(f.g.y, f.g.m - 1, f.g.d) > now); };
 // completed-action endings vs. plan/future markers
-const DONE_RX = /(አጠናቀ|አጠናቃ|ተጠናቀ|ተጠናቋል|ተካሂ[ዷደ]|አካሄ[ደዱ]|ተጀም[ሯረ]|ጀም[ሯረ]|አቁሟል|አቆመ|አቋረ[ጠጡ]|ተቋር[ጧጠ]|ተፈጽ[ሟመ]|ፈጸ[መሙ]|ተዘጋ|ዘጋ[ች]?|ተከፈተ|ከፈተ|ዋለ|ገባ[ች]?|ሆኗል|ሆነ)/;
+const DONE_RX = /(አጠናቀ|አጠናቃ|ተጠናቀ|ተጠናቋል|ተካሂ[ዷደ]|አካሄ[ደዱ]|ተጀም[ሯረ]|ጀም[ሯረራ]|ጀመረ|አቁ[ሟማ]|አቆመ|አቆሙ|አቋረ[ጠጡ]|ተቋር[ጧጠ]|ተፈጽ[ሟመ]|ፈጸ[መሙ]|ተዘጋ|ዘጋ[ች]?|ተከፈተ|ከፈተ|ዋለ|ገባ[ች]?|ሆኗል|ሆነ)/;
 const PLAN_RX = /(ይጠበቃል|ታቅ[ዷደ]|ተይ[ዟዘ]|ቀጠሮ|ይካሄዳል|ይጀመራል|ይጠናቀቃል|ታስቧል|በጊዜያዊነት|ተዘጋጅ|ዕቅድ|እቅድ|ይሆናል|(?:^|\s)(?:ሊ|የሚ)[\u1200-\u137F]+|(?:^|\s)[ይት][\u1200-\u137F]+(?:ል|ለች)[።\s]*$)/;
+const PLAN_ANY = /(በጊዜያዊነት|ታቅ[ዷደ]|ይጠበቃል|ተይ[ዟዘ]|ቀጠሮ|ታስቧል|ዕቅድ|እቅድ)/;
 /** a line that reports a future/planned date as if it had already happened */
 export function futureAsPast(line: string, future: DateFact[]): string {
   for (const f of future) {
     const e = eth(f.g), md = `${ET_MONTHS[e.month - 1]}\\s*${e.day}(?!\\d)`;
     if (!new RegExp(md).test(line)) continue;
-    const end = line.replace(/[።\s]+$/, "").split(/\s+/).slice(-2).join(" ");
-    if (DONE_RX.test(end) && !PLAN_RX.test(line)) return `${ET_MONTHS[e.month - 1]} ${e.day}`;
+    const end = line.replace(/[።\s]+$/, "").split(/\s+/).slice(-3).join(" ");
+    // explicit plan words anywhere in the line, or a future verb at the end; a completed verb at the end otherwise means "done"
+    if (DONE_RX.test(end.split(/\s+/).slice(-2).join(" ")) && !PLAN_ANY.test(line) && !PLAN_RX.test(end)) return `${ET_MONTHS[e.month - 1]} ${e.day}`;
   }
   return "";
 }
 
 /** a line that lists too many items (6+ parts separated by ፣) */
 export const longList = (line: string) => line.split("፣").length >= 6;
+
+const ETH_NORM = (s: string) => s.replace(/[ሐኀ]/g, "ሀ").replace(/[ሑኁ]/g, "ሁ").replace(/[ሒኂ]/g, "ሂ").replace(/[ሓኃ]/g, "ሃ").replace(/[ሔኄ]/g, "ሄ").replace(/[ሕኅ]/g, "ህ").replace(/[ሖኆ]/g, "ሆ").replace(/ሠ/g, "ሰ").replace(/ሡ/g, "ሱ").replace(/ሢ/g, "ሲ").replace(/ሣ/g, "ሳ").replace(/ሤ/g, "ሴ").replace(/ሥ/g, "ስ").replace(/ሦ/g, "ሶ").replace(/ዐ/g, "አ").replace(/ዑ/g, "ኡ").replace(/ዒ/g, "ኢ").replace(/ዓ/g, "ኣ").replace(/ዔ/g, "ኤ").replace(/ዕ/g, "እ").replace(/ዖ/g, "ኦ").replace(/ፀ/g, "ጸ").replace(/ፁ/g, "ጹ").replace(/ፂ/g, "ጺ").replace(/ፃ/g, "ጻ").replace(/ፄ/g, "ጼ").replace(/ፅ/g, "ጽ").replace(/ፆ/g, "ጾ");
+const ZONE_GENERIC = /^(ዞን|ዞኖች|ልዩ|በልዩ|በዞኑ|የዞኑ|ሁሉም|በሁሉም|በተለያዩ|ተለያዩ|በሌሎች|ሌሎች|በሁለቱ|ሁለቱ|በእነዚህ|እነዚህ|በዚሁ|በዚህ|አስተዳደር|ምሥራቅ|ምዕራብ|ሰሜን|ደቡብ|ማዕከላዊ|በምሥራቅ|በምዕራብ|በሰሜን|በደቡብ)$/;
+/** names of the zones the (Amharic) sources limit a measure to, e.g. "ሐረርጌ" from "በምሥራቅና በምዕራብ ሐረርጌ ዞኖች" */
+export function zoneNames(src: string): string[] {
+  const out = new Set<string>();
+  for (const m of Array.from(src.matchAll(/([\u1200-\u137F]{2,})\s+ዞ(?:ን|ኖች)/g))) { const w = m[1].replace(/^[በየከለ](?=[\u1200-\u137F]{3,})/, ""); if (!ZONE_GENERIC.test(m[1]) && !ZONE_GENERIC.test(w)) out.add(w); }
+  return Array.from(out).slice(0, 6);
+}
+/** zone names from the sources that the script dropped entirely (the measure was widened to a whole region) */
+export function droppedZones(src: string, script: string): string[] {
+  const names = zoneNames(src); if (!names.length) return [];
+  const s = ETH_NORM(script);
+  return names.some((n) => s.includes(ETH_NORM(n))) ? [] : names;
+}
 
 /** zone-level limits in the sources that the script widened to a whole region */
 export function widenedScope(src: string, script: string): boolean {
@@ -239,12 +256,43 @@ export function widenedScope(src: string, script: string): boolean {
 const UNIT_AFTER = /^\s*(ብር|ዶላር|ዩሮ|ሜትር|ኪሎ|ሄክታር|ቶን|ሊትር|ኩንታል|በመቶ|ሚሊዮን|ቢሊዮን|ሺህ|ሰው|ሰዎች|ዜጎች|ሠራተኞች|ሰራተኞች|ተማሪዎች|ቤተሰብ|ቤቶች|ተሽከርካሪ|መኪኖች|ካሬ)/;
 export function gregYears(line: string): { line: string; fixes: number } {
   const cy = currentEtYear(); let fixes = 0;
-  const l = line.replace(/(^|[^\d,.\u1200-\u137F]|[በከየለ]|እስከ)(\d{4})(?![\d,.]|\s*ዓ\.?\s?ም)/g, (all, pre, y, off, s) => {
+  const l = line.replace(/(^|[^\d,./\u1200-\u137F]|[በከየለ]|እስከ)(\d{4})(?![\d,./]|\s*ዓ\.?\s?ም)/g, (all, pre, y, off, s) => {
     const Y = +y; if (Y <= cy + 1 || Y > 2100) return all;
-    const before = s.slice(Math.max(0, off - 10), off + pre.length);
-    if (/አ\.?\s*$/.test(before)) return all; // already "እ.ኤ.አ."
+    const before = s.slice(Math.max(0, off - 16), off + pre.length);
+    if (/እ\.?\s?ኤ\.?\s?አ/.test(before)) return all; // "እ.ኤ.አ." already written just before the year
     if (UNIT_AFTER.test(s.slice(off + all.length))) return all; // an amount, not a year
     fixes++; return `${pre}እ.ኤ.አ. ${y}`;
   });
-  return { line: l, fixes };
+  // tidy doubled markers: "እ.ኤ.አ. በእ.ኤ.አ. 2027" / "እ.ኤ.አ. በ2027" → "በእ.ኤ.አ. 2027"
+  const l2 = l.replace(/እ\.?\s?ኤ\.?\s?አ\.?\s*(በ|ከ|እስከ\s?|የ)?\s*(?:እ\.?\s?ኤ\.?\s?አ\.?\s*)?(?=\d{4})/g, (_m, pre) => `${(pre || "").trim()}እ.ኤ.አ. `);
+  return { line: l2, fixes: fixes + (l2 !== l ? 1 : 0) };
+}
+
+// ---------------- long fee / tax lists spread over several lines; law numbers ----------------
+const FEE_RX = /(ታክስ|ግብር|መዋጮ|ተቆራጭ|ክፍያ|ቀረጥ|ቀረጥ|ዕዳ|ገቢ|fee|levy|levies|tax)/gi;
+const items = (l: string) => l.split(/፣|\s(?:እና|ና)\s|(?<=[\u1200-\u137F])ና\s/).filter((p) => /(ታክስ|ግብር|መዋጮ|ተቆራጭ|ክፍያ|ቀረጥ|fee|levy|tax)/i.test(p)).length;
+/** 3+ consecutive lines that together list more than 5 kinds of payment → {from,to,count} */
+export function feeListRun(body: string[]): { from: number; to: number; count: number } | null {
+  let best: { from: number; to: number; count: number } | null = null;
+  for (let i = 0; i < body.length; i++) {
+    let j = i, n = 0;
+    while (j < body.length && (body[j].match(FEE_RX) || []).length >= 1 && items(body[j]) >= 1) { n += Math.max(1, items(body[j])); j++; }
+    if (j - i >= 3 && n > 5 && (!best || n > best.count)) best = { from: i, to: j - 1, count: n };
+    if (j > i) i = j - 1;
+  }
+  return best;
+}
+/** proclamation / regulation / directive numbers named in the sources, e.g. "1386/2017" */
+export function lawNumbers(src: string): string[] {
+  const out = new Set<string>();
+  for (const m of Array.from(src.matchAll(/(?:አዋጅ|ደንብ|መመሪያ|proclamation|regulation|directive)[^\d\n]{0,14}?(\d{2,4}\s?\/\s?\d{2,4})/gi))) out.add(m[1].replace(/\s/g, ""));
+  return Array.from(out).slice(0, 6);
+}
+/** spelled-out Amharic numbers before "በመቶ" → digits ("አምስት በመቶ" → "5 በመቶ") */
+const AM_NUM: Record<string, number> = { "አንድ": 1, "ሁለት": 2, "ሦስት": 3, "ሶስት": 3, "አራት": 4, "አምስት": 5, "ስድስት": 6, "ሰባት": 7, "ስምንት": 8, "ዘጠኝ": 9, "አሥር": 10, "አስር": 10, "አሥራ አምስት": 15, "አስራ አምስት": 15, "ሃያ": 20, "ሀያ": 20, "ሠላሳ": 30, "ሰላሳ": 30, "አርባ": 40, "ሃምሳ": 50, "ሀምሳ": 50, "መቶ": 100 };
+export function percentDigits(l: string): { line: string; fixes: number } {
+  let fixes = 0;
+  const keys = Object.keys(AM_NUM).sort((a, b) => b.length - a.length).join("|");
+  const line = l.replace(new RegExp(`(^|\\s|[በከየለ])(${keys})\\s+በመቶ`, "g"), (_a, pre, w) => { fixes++; return `${pre}${AM_NUM[w]} በመቶ`; });
+  return { line, fixes };
 }
