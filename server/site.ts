@@ -78,7 +78,7 @@ const T: Record<string, [string, string]> = {
   empty: ["በዚህ ክፍል የታተመ ዜና ገና የለም — በቅርቡ ይጠብቁን።", "No stories published in this section yet — check back soon."],
   emptyHome: ["ዜናዎች በቅርቡ እዚህ ይታተማሉ። እስከዚያው በማኅበራዊ ሚዲያ ገጾቻችን ይከታተሉን።", "Stories will be published here soon. Meanwhile, follow us on social media."],
   readMode: ["የንባብ ቀለም", "Reading mode"], watch: ["▶ YouTube ላይ ይመልከቱ", "▶ Watch on YouTube"], notFound: ["ገጹ አልተገኘም", "Page not found"],
-  about: ["ስለ ሚዛን ሚዲያ", "About Mizan Media"], editorial: ["የአርትዖት መመሪያ", "Editorial guidelines"], privacy: ["የግላዊነት ፖሊሲ", "Privacy policy"], contact: ["ያግኙን", "Contact us"],
+  about: ["ስለ ሚዛን ሚዲያ", "About Mizan Media"], editorial: ["የአርትዖት መመሪያ", "Editorial Guidelines"], privacy: ["የግላዊነት ፖሊሲ", "Privacy Policy"], contact: ["ያግኙን", "Contact Us"],
   rights: ["መብቱ በሕግ የተጠበቀ ነው", "All rights reserved"], follow: ["ይከተሉን", "Follow us"], published: ["የታተመው", "Published"], updated: ["የተሻሻለው", "Updated"],
   top: ["ዋና ዜና", "Top Stories"], video: ["ቪዲዮ", "Video"], search: ["ፈልግ", "Search"], searchPh: ["ሚዛን ሚዲያን ይፈልጉ…", "Search Mizan Media..."], results: ["የፍለጋ ውጤቶች", "Search results"],
   noResults: ["ምንም ውጤት አልተገኘም።", "No results found."], trending: ["🔥 በብዛት የተነበቡ", "🔥 Trending / Most Read"], viewAll: ["ሁሉንም ይመልከቱ →", "View All →"], readMin: ["ደቂቃ ንባብ", "min read"],
@@ -99,6 +99,7 @@ const readMin = (s: string) => Math.max(1, Math.round(s.trim().split(/\s+/).leng
 // ---------- helpers ----------
 const esc = (s: any) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const clip = (s: any, n: number) => String(s ?? "").replace(/\u0000/g, "").trim().slice(0, n);
+const ET_MONTHS_EN = ["Meskerem", "Tikimt", "Hidar", "Tahsas", "Tir", "Yekatit", "Megabit", "Miyazya", "Ginbot", "Sene", "Hamle", "Nehase", "Pagume"];
 const ET_MONTHS = ["መስከረም", "ጥቅምት", "ኅዳር", "ታኅሣሥ", "ጥር", "የካቲት", "መጋቢት", "ሚያዝያ", "ግንቦት", "ሰኔ", "ሐምሌ", "ነሐሴ", "ጳጉሜ"];
 const ET_DAYS = ["እሑድ", "ሰኞ", "ማክሰኞ", "ረቡዕ", "ሐሙስ", "ዓርብ", "ቅዳሜ"];
 /** Gregorian date (seen in Addis Ababa, UTC+3) → Ethiopian calendar day, month, year */
@@ -117,7 +118,7 @@ function dates(iso: any, l: L) {
   const greg = d.toLocaleDateString(l === "en" ? "en-GB" : "en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Addis_Ababa" });
   const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Addis_Ababa" });
   const et = `${ET_DAYS[e.wd]}፣ ${ET_MONTHS[e.month - 1]} ${e.day} ቀን ${e.year} ዓ.ም.`;
-  return l === "en" ? `${greg} · ${time} EAT · ${ET_MONTHS[e.month - 1]} ${e.day}, ${e.year} E.C.` : `${et} · ${greg} · ${time}`;
+  return l === "en" ? `${greg} · ${time} EAT · ${ET_MONTHS_EN[e.month - 1]} ${e.day}, ${e.year} E.C.` : `${et} · ${greg} · ${time}`;
 }
 const ago = (iso: any, l: L) => {
   const s = Math.max(0, (Date.now() - +new Date(iso)) / 1000);
@@ -232,7 +233,10 @@ function utilStrip(lang: L) {
   const greg = now.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Addis_Ababa" });
   const et = `${ET_DAYS[e.wd]}፣ ${ET_MONTHS[e.month - 1]} ${e.day} ቀን ${e.year} ዓ.ም.`;
   const fx = FX ? `<span>💵 USD/ETB <b>${FX.usd.toFixed(2)}</b></span><span>💶 EUR/ETB <b>${FX.eur.toFixed(2)}</b></span>` : "";
-  return `<div class="ustrip"><div class="wrap">${lang === "en" ? `<span>📅 ${greg}</span><span>${et}</span>` : `<span>📅 ${et}</span><span>${greg}</span>`}${fx}</div></div>`;
+  const shortG = now.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "Africa/Addis_Ababa" }), shortE = `${ET_MONTHS[e.month - 1]} ${e.day}`;
+  const long = lang === "en" ? `<span class="lg">📅 ${greg}</span><span class="lg">${et}</span>` : `<span class="lg">📅 ${et}</span><span class="lg">${greg}</span>`;
+  const short = `<span class="sm">📅 ${lang === "en" ? `${shortG} · ${shortE}` : `${shortE} · ${shortG}`}</span>`;
+  return `<div class="ustrip"><div class="wrap">${long}${short}${fx}</div></div>`;
 }
 
 // shared browser code: 🎧 listen (Web Speech API), 📸 9:16 story card (canvas), 📊 poll, ⚡ swipe actions
@@ -348,8 +352,8 @@ nav.secbar a{padding:11px 13px;font-weight:700;font-size:14px;white-space:nowrap
 .rows b{font-size:15px;line-height:1.4;display:block}@media (max-width:520px){.rows a{grid-template-columns:96px 1fr}.rows img{width:96px}}
 .sponsor{margin:26px 0;border:1px dashed var(--line);border-radius:14px;padding:16px;text-align:center;color:var(--mut);font-size:14px}.sponsor b{display:block;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin-bottom:4px}
 .cbar{position:fixed;left:12px;right:12px;bottom:12px;z-index:40;max-width:640px;margin:0 auto;background:var(--card);border:1px solid var(--gold);border-radius:14px;padding:10px 12px;display:none;gap:10px;align-items:center;font-size:13.5px;box-shadow:0 8px 30px rgba(0,0,0,.35)}.cbar.show{display:flex}.cbar span{flex:1}
-.share a.x{font-weight:800}.cardimg{position:relative}.cardimg .brandtx{position:absolute;inset:auto 0 0 0;padding:8px 10px;font-weight:800;font-size:13px;color:#fff;background:linear-gradient(transparent,rgba(7,20,38,.85))}
-.ustrip{background:var(--bg);border-bottom:1px solid var(--line);font-size:12.5px;color:var(--mut)}.ustrip .wrap{display:flex;gap:14px;overflow-x:auto;white-space:nowrap;padding-top:5px;padding-bottom:5px;scrollbar-width:none}.ustrip b{color:var(--gold)}
+.share a.x{font-weight:800}@media (max-width:560px){.share{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}.share>.meta{grid-column:1/-1}.share a,.share button{padding:9px 2px;font-size:12px;text-align:center;white-space:nowrap;justify-content:center}}.cardimg{position:relative}.cardimg .brandtx{position:absolute;inset:auto 0 0 0;padding:8px 10px;font-weight:800;font-size:13px;color:#fff;background:linear-gradient(transparent,rgba(7,20,38,.85))}
+.ustrip{background:var(--bg);border-bottom:1px solid var(--line);font-size:12.5px;color:var(--mut)}.ustrip .wrap{display:flex;gap:14px;overflow-x:auto;white-space:nowrap;padding-top:5px;padding-bottom:5px;scrollbar-width:none}.ustrip b{color:var(--gold)}.ustrip .sm{display:none}@media (max-width:560px){.ustrip .lg{display:none}.ustrip .sm{display:inline}.ustrip .wrap{gap:12px}}
 .brev{border:2px solid var(--gold);border-radius:14px;padding:12px 16px;margin:0 0 18px;background:var(--card)}.brev h3{margin:0 0 6px;font-size:15px;color:var(--gold)}.brev ul{margin:0;padding-left:20px}.brev li{margin:5px 0;font-size:16px}.brev .why{margin-top:8px;font-size:15px}.brev .why b{color:var(--cyan)}
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}.tools button,.tools a{font:inherit;font-size:13.5px;font-weight:700;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);cursor:pointer}.tools .gold{background:var(--btn);color:#071426;border-color:var(--btn)}
 .bal{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0}.bal>div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}.bal b{display:block;color:var(--cyan);font-size:13px;margin-bottom:4px}.bal>div+div b{color:var(--gold)}@media (max-width:560px){.bal{grid-template-columns:1fr}}
@@ -358,7 +362,7 @@ nav.secbar a{padding:11px 13px;font-weight:700;font-size:14px;white-space:nowrap
 .top5{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1px solid var(--gold);border-radius:14px;padding:10px 14px;margin:0 0 14px;cursor:pointer;font-weight:800;color:var(--tx);width:100%;font-family:inherit;font-size:15px}.top5 small{color:var(--mut);font-weight:600}
 .swp{height:calc(100svh - 150px);overflow-y:auto;scroll-snap-type:y mandatory;border-radius:16px;margin:-10px -16px 0}.swp section{height:calc(100svh - 150px);scroll-snap-align:start;position:relative;display:flex;flex-direction:column;justify-content:flex-end;background:#0b1b33 center/cover no-repeat;color:#fff}
 .swp section .sh{background:linear-gradient(transparent,rgba(7,20,38,.95) 40%);padding:28px 18px 18px}.swp h2{font-size:24px;line-height:1.25;margin:8px 0}.swp p{color:#d5deea;margin:0 0 12px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.swp .act{display:flex;gap:8px;flex-wrap:wrap}.swp .act a,.swp .act button{font:inherit;font-size:13.5px;font-weight:700;padding:9px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(14,34,61,.85);color:#fff;cursor:pointer}.swp .act .gold{background:var(--btn);color:#071426;border-color:var(--btn)}
+.swp .act{display:grid;grid-template-columns:1fr 1fr;gap:8px}.swp .act a,.swp .act button{text-align:center;white-space:nowrap}.swp .act a,.swp .act button{font:inherit;font-size:13.5px;font-weight:700;padding:9px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(14,34,61,.85);color:#fff;cursor:pointer}.swp .act .gold{background:var(--btn);color:#071426;border-color:var(--btn)}
 .qz{max-width:680px;margin:0 auto}.qz .q{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}.qz .q h3{margin:0 0 10px;font-size:17px}.qz button.o{display:block;width:100%;text-align:left;font:inherit;padding:10px 12px;margin:6px 0;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--tx);cursor:pointer}
 .qz button.o.ok{border-color:#5ee0a8;background:color-mix(in srgb,#5ee0a8 18%,var(--card2))}.qz button.o.no{border-color:var(--red)}.qz .res{text-align:center;border:2px solid var(--gold);border-radius:16px;padding:22px;background:var(--card)}.qz .res .big{font-size:48px;font-weight:800;color:var(--gold)}
 .srch{display:flex;gap:8px;margin:4px 0 16px}.srch input{flex:1;font:inherit;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tx)}
@@ -381,6 +385,20 @@ const CARD_STYLE: Record<string, { c1: string; c2: string; acc: string; icon: st
   viral: { c1: "#4A1240", c2: "#160A26", acc: "#F2C94C", icon: "🔥", pat: "dots" },
   diaspora: { c1: "#0E2F4A", c2: "#071426", acc: "#F2C94C", icon: "✈️", pat: "waves" },
   news: { c1: "#0E223D", c2: "#071426", acc: "#D4AF37", icon: "📰", pat: "rings" },
+};
+// clean 48×48 line icons (no emoji: emoji render with white boxes on some phones)
+const ICONS: Record<string, string> = {
+  ethiopia: `<circle cx="24" cy="24" r="18"/><path d="M6 24h36M24 6c6 6 6 30 0 36M24 6c-6 6-6 30 0 36"/>`,
+  world: `<circle cx="24" cy="24" r="18"/><path d="M8 17h32M8 31h32M24 6c7 7 7 29 0 36M24 6c-7 7-7 29 0 36"/>`,
+  us: `<path d="M10 42V8"/><path d="M10 10h26l-5 8 5 8H10"/>`,
+  politics: `<path d="M6 40h36M9 34h30M24 6 7 16h34z"/><path d="M12 18v14M20 18v14M28 18v14M36 18v14"/>`,
+  economy: `<path d="M6 40h36"/><path d="M8 32l10-10 7 7 15-15"/><path d="M32 14h8v8"/>`,
+  tech: `<rect x="12" y="12" width="24" height="24" rx="4"/><path d="M18 6v6M24 6v6M30 6v6M18 36v6M24 36v6M30 36v6M6 18h6M6 24h6M6 30h6M36 18h6M36 24h6M36 30h6"/><rect x="19" y="19" width="10" height="10" rx="2"/>`,
+  sports: `<circle cx="24" cy="24" r="18"/><path d="M24 15l8 6-3 9h-10l-3-9z"/><path d="M24 6v9M32 21l9-3M29 30l5 8M19 30l-5 8M16 21l-9-3"/>`,
+  social: `<path d="M24 41s-15-9-15-20a8 8 0 0 1 15-4 8 8 0 0 1 15 4c0 11-15 20-15 20z"/><path d="M17 24h5l2-4 3 8 2-4h5"/>`,
+  viral: `<path d="M24 42c-8 0-13-6-13-13 0-8 7-11 8-19 4 3 7 7 7 11 2-2 3-4 3-6 5 4 8 9 8 14 0 7-5 13-13 13z"/>`,
+  diaspora: `<path d="M42 10 6 24l14 4 4 14 6-10 8 6z"/><path d="M20 28 42 10"/>`,
+  news: `<rect x="7" y="9" width="34" height="30" rx="3"/><path d="M13 17h22M13 24h22M13 31h14"/>`,
 };
 let LOGO_DATA = "";
 function logoData() {
@@ -409,17 +427,15 @@ function brandCardSvg(a: Art): string {
     dots: Array.from({ length: 90 }, (_, i) => `<circle cx="${620 + (i % 10) * 60}" cy="${30 + Math.floor(i / 10) * 60}" r="${4 + ((h >> (i % 16)) & 3) * 2}" fill="${st.acc}" fill-opacity=".16"/>`).join(""),
     bars: Array.from({ length: 9 }, (_, i) => { const bh = 70 + i * 26 + (((h >> i) & 7) * 12); return `<rect x="${640 + i * 56}" y="${430 - bh}" width="36" height="${bh}" rx="6" fill="${st.acc}" fill-opacity="${0.16 + (i % 3) * 0.05}"/>`; }).join(""),
   };
-  const title = wrapLines(a.title, am ? 26 : 30, 3), fs = title.length > 2 ? 52 : 58;
   const font = `'Noto Sans Ethiopic','Inter','Segoe UI',Arial,sans-serif`, logo = logoData();
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" width="1200" height="675" role="img" aria-label="${esc(a.title)}">
 <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${st.c1}"/><stop offset="1" stop-color="${st.c2}"/></linearGradient>
 <linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#071426" stop-opacity="0"/><stop offset="1" stop-color="#071426" stop-opacity=".75"/></linearGradient></defs>
 <rect width="1200" height="675" fill="url(#g)"/>${pats[st.pat]}<rect y="300" width="1200" height="375" fill="url(#s)"/>
 <rect x="0" y="0" width="12" height="675" fill="${st.acc}"/>
-<text x="1090" y="190" font-size="150" text-anchor="middle" opacity=".9">${st.icon}</text>
+<g transform="translate(${430 + (h % 40) - 20},${180 + ((h >> 6) % 30)}) scale(7)" fill="none" stroke="${st.acc}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" opacity=".95">${ICONS[a.category] || ICONS.news}</g>
 <rect x="64" y="64" rx="22" height="44" width="${catName(a.category, a.lang).length * (am ? 26 : 17) + 48}" fill="${st.acc}"/>
 <text x="88" y="95" font-family="${font}" font-size="24" font-weight="800" fill="#071426">${esc(catName(a.category, a.lang))}</text>
-${title.map((l, i) => `<text x="64" y="${330 + i * (fs + 16) - (title.length - 1) * 20}" font-family="${font}" font-size="${fs}" font-weight="800" fill="#FFFFFF">${esc(l)}</text>`).join("")}
 <rect x="64" y="574" width="1072" height="2" fill="${st.acc}" fill-opacity=".55"/>
 ${logo ? `<image href="${logo}" x="64" y="592" width="52" height="52"/>` : ""}<text x="${logo ? 128 : 64}" y="628" font-family="${font}" font-size="28" font-weight="800" fill="#D4AF37">ሚዛን ሚዲያ</text>
 <text x="1136" y="628" font-family="${font}" font-size="24" font-weight="700" fill="#F2C94C" text-anchor="end">mmizanmedia.com</text></svg>`;
@@ -431,7 +447,7 @@ function shell(o: { req: Request; base: string; lang: L; title: string; desc: st
   const tick = (o.ticker || []).length
     ? `<div class="ticker" role="marquee"><b>${t("breaking", lang)}</b><div class="vw"><div class="tr" style="--tk:${Math.max(20, o.ticker!.reduce((n, a) => n + a.title.length, 0) * 0.32).toFixed(0)}s">${[0, 1].map((k) => `<span${k ? ' class="dup" aria-hidden="true"' : ""}>${o.ticker!.map((a) => `<a href="${base}/a/${a.id}"${k ? ' tabindex="-1"' : ""}>${esc(a.title)}</a>`).join("")}</span>`).join("")}</div></div></div>` : "";
   const on = (k: string) => (o.active === k ? ' class="on"' : "");
-  const bar = `<a href="${base}/"${on("home")}>${t("top", lang)}</a><a href="${base}/swipe"${on("swipe")}>${t("swipe", lang)}</a>${BAR[lang].map((c) => `<a href="${base}/c/${c}"${on(c)}>${catName(c, lang)}</a>`).join("")}<a href="${base}/video"${on("video")}>${t("video", lang)}</a>`;
+  const bar = `<a href="${base}/"${on("home")}>${t("top", lang)}</a><a href="${base}/swipe"${on("swipe")}>${t("swipe", lang)}</a><a href="${base}/quiz"${on("quiz")}>${lang === "en" ? "🧠 Quiz" : "🧠 ጥያቄዎች"}</a>${BAR[lang].map((c) => `<a href="${base}/c/${c}"${on(c)}>${catName(c, lang)}</a>`).join("")}<a href="${base}/video"${on("video")}>${t("video", lang)}</a>`;
   const topics = `<a href="${base}/">${t("top", lang)}</a>` + BAR[lang].map((c) => `<a href="${base}/c/${c}">${catName(c, lang)}</a>`).join("") + `<a href="${base}/video">${t("video", lang)}</a>`;
   const regions = Object.keys(REGIONS).map((r) => `<a href="${base}/r/${r}">${REGIONS[r][lang]}</a>`).join("");
   return `<!doctype html><html lang="${lang}" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -470,6 +486,7 @@ function tg(){var h=d.documentElement,n=h.dataset.theme==="light"?"dark":"light"
 try{document.cookie="ml=${lang};path=/;max-age=31536000;samesite=lax"}catch(e){}
 var cb=d.getElementById("cbar");try{if(!localStorage.getItem("mm_ck"))cb.classList.add("show")}catch(e){}d.getElementById("cok").addEventListener("click",function(){cb.classList.remove("show");try{localStorage.setItem("mm_ck","1")}catch(e){}});
 window.MZB=${JSON.stringify(base)};MZinit();
+var sb=d.querySelector("nav.secbar .wrap"),so=sb&&sb.querySelector("a.on");if(so&&sb.scrollWidth>sb.clientWidth){sb.scrollLeft=Math.max(0,so.offsetLeft-(sb.clientWidth-so.offsetWidth)/2)}
 var cp=d.getElementById("copy");if(cp)cp.addEventListener("click",function(){var u=cp.getAttribute("data-u");(navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(function(){cp.textContent=cp.getAttribute("data-ok")},function(){prompt("",u)})});})();</script>
 </body></html>`;
 }
@@ -478,17 +495,31 @@ const cardHtml = (a: Art, base: string, lang: L) => `<a class="card" href="${bas
 ${a.summary ? `<p>${esc(a.summary)}</p>` : ""}<div class="meta">${ago(a.published_at, lang)}${a.source_name ? ` · ${esc(a.source_name)}` : ""}</div></div></a>`;
 
 function homeExtras(base: string, lang: L) {
-  return `<section class="band" id="watch"><div class="split"><div class="shot"><img src="${base}/static/studio.jpg" alt="የሚዛን ሚዲያ የዜና ስቱዲዮ" loading="lazy"></div><div>
-<div class="kick">የዜና ስቱዲዮ · Our studio</div><h2 style="margin:6px 0">እንደ ቴሌቪዥን፣ በስልክዎ</h2><p class="en">TV-style news, built for TikTok, YouTube Shorts, Instagram Reels and Facebook.</p>
-<ul class="pts"><li>ሰበር ዜናና የቀጥታ ርዕሶች ከአጭር፣ ግልጽ ማብራሪያ ጋር<br><span class="en">Breaking news with short, clear context</span></li><li>ምንጭ ያለው፣ ሚዛናዊ መረጃ — የተረጋገጠውን ብቻ<br><span class="en">Sourced, balanced reporting — only what's confirmed</span></li><li>ባለሁለት አቅራቢ የዜና ዴስክና ውይይት<br><span class="en">Two-anchor news desk and discussion</span></li></ul>
+  const en = lang === "en";
+  const X = en ? {
+    kick: "Our studio", h: "TV-style news, on your phone", p: "Built for TikTok, YouTube Shorts, Instagram Reels and Facebook.",
+    pts: ["Breaking news with short, clear context", "Sourced, balanced reporting — only what's confirmed", "Two-anchor news desk and discussion"],
+    fh: "Follow Mizan Media on all four platforms", ak: "Advertise with us", ah: "Advertise your business with Mizan Media",
+    ap: "Reach English- and Amharic-speaking readers and viewers across our website, TikTok, YouTube, Instagram and Facebook.",
+    ads: [["Mid-roll spot", "3–5 s spot inside the newscast"], ["Sponsor card", "Shown during the video"], ["Four platforms", "One ad, four platforms"]], fb: "Mizan Media", alt: "Mizan Media news studio",
+  } : {
+    kick: "የዜና ስቱዲዮ", h: "እንደ ቴሌቪዥን፣ በስልክዎ", p: "ለቲክቶክ፣ ለዩቲዩብ ሾርትስ፣ ለኢንስታግራም ሪልስና ለፌስቡክ የተዘጋጀ።",
+    pts: ["ሰበር ዜናና የቀጥታ ርዕሶች ከአጭር፣ ግልጽ ማብራሪያ ጋር", "ምንጭ ያለው፣ ሚዛናዊ መረጃ — የተረጋገጠውን ብቻ", "ባለሁለት አቅራቢ የዜና ዴስክና ውይይት"],
+    fh: "ሚዛን ሚዲያን በ4ቱም መድረኮች ይከተሉ", ak: "ማስታወቂያ", ah: "ንግድዎን በሚዛን ሚዲያ ያስተዋውቁ",
+    ap: "በድረ-ገጻችን፣ በቲክቶክ፣ በዩቲዩብ፣ በኢንስታግራምና በፌስቡክ ላይ የአማርኛና የእንግሊዝኛ አንባቢዎችንና ተመልካቾችን ይድረሱ።",
+    ads: [["በመሃል የሚገባ ማስታወቂያ", "በዜና ፕሮግራሙ ውስጥ ከ3–5 ሰከንድ"], ["የስፖንሰር ካርድ", "በቪዲዮው ውስጥ የሚታይ"], ["በ4 መድረኮች", "አንድ ማስታወቂያ፣ አራት መድረኮች"]], fb: "ሚዛን ሚዲያ", alt: "የሚዛን ሚዲያ የዜና ስቱዲዮ",
+  };
+  return `<section class="band" id="watch"><div class="split"><div class="shot"><img src="${base}/static/studio.jpg" alt="${X.alt}" loading="lazy"></div><div>
+<div class="kick">${X.kick}</div><h2 style="margin:6px 0">${X.h}</h2><p class="en">${X.p}</p>
+<ul class="pts">${X.pts.map((s) => `<li>${s}</li>`).join("")}</ul>
 <a class="btn" href="${LINKS.youtube}" target="_blank" rel="noopener">${t("watch", lang)}</a></div></div></section>
-<section class="band" id="follow"><div class="kick">${t("follow", lang)}</div><h2 style="margin:6px 0 12px">ሚዛን ሚዲያን በ4ቱም መድረኮች ይከተሉ</h2><div class="socials">
+<section class="band" id="follow"><div class="kick">${t("follow", lang)}</div><h2 style="margin:6px 0 12px">${X.fh}</h2><div class="socials">
 <a class="btn ghost" href="${LINKS.youtube}" target="_blank" rel="noopener">▶ YouTube · @MMizanMediaTV</a><a class="btn ghost" href="${LINKS.tiktok}" target="_blank" rel="noopener">♪ TikTok · @.mizanmedia</a>
-<a class="btn ghost" href="${LINKS.telegram}" target="_blank" rel="noopener">✈ Telegram · @mmizanmediatv</a><a class="btn ghost" href="${LINKS.facebook}" target="_blank" rel="noopener">f Facebook · ሚዛን ሚዲያ</a>
+<a class="btn ghost" href="${LINKS.telegram}" target="_blank" rel="noopener">✈ Telegram · @mmizanmediatv</a><a class="btn ghost" href="${LINKS.facebook}" target="_blank" rel="noopener">f Facebook · ${X.fb}</a>
 <a class="btn ghost" href="mailto:contact@mmizanmedia.com">✉ contact@mmizanmedia.com</a></div></section>
-<section class="band" id="advertise"><div class="kick">ማስታወቂያ · Advertise with us</div><h2 style="margin:6px 0">ንግድዎን በሚዛን ሚዲያ ያስተዋውቁ</h2><p class="en">Reach an Amharic-speaking audience across TikTok, YouTube, Instagram and Facebook.</p>
-<div class="ads"><div><b>በመሃል የሚገባ ማስታወቂያ</b><br><span class="en">3–5 s mid-roll spot inside the newscast</span></div><div><b>የስፖንሰር ካርድ</b><br><span class="en">Sponsor card shown during the video</span></div><div><b>በ4 መድረኮች</b><br><span class="en">One ad, four platforms</span></div></div>
-<div class="socials"><a class="btn" href="mailto:media@mmizanmedia.com?subject=%E1%88%9B%E1%88%B5%E1%89%B3%E1%8B%88%E1%89%82%E1%8B%AB%20%2F%20Advertising">✉ media@mmizanmedia.com</a><a class="btn ghost" href="mailto:contact@mmizanmedia.com">contact@mmizanmedia.com</a></div></section>`;
+<section class="band" id="advertise"><div class="kick">${X.ak}</div><h2 style="margin:6px 0">${X.ah}</h2><p class="en">${X.ap}</p>
+<div class="ads">${X.ads.map(([a, b]) => `<div><b>${a}</b><br><span class="en">${b}</span></div>`).join("")}</div>
+<div class="socials"><a class="btn" href="mailto:media@mmizanmedia.com?subject=Advertising">✉ media@mmizanmedia.com</a><a class="btn ghost" href="mailto:contact@mmizanmedia.com">contact@mmizanmedia.com</a></div></section>`;
 }
 
 // trust pages (Amharic / English)
@@ -536,6 +567,11 @@ const AP_FEEDS: { name: string; url: string; cat: string; region: string }[] = [
   { name: "TechCrunch", url: "https://techcrunch.com/feed/", cat: "tech", region: "global" },
   { name: "BBC Sport", url: "https://feeds.bbci.co.uk/sport/rss.xml", cat: "sports", region: "global" },
   { name: "ESPN", url: "https://www.espn.com/espn/rss/news", cat: "sports", region: "us" },
+  { name: "NPR", url: "https://feeds.npr.org/1014/rss.xml", cat: "politics", region: "us" },
+  { name: "BBC News", url: "https://feeds.bbci.co.uk/news/politics/rss.xml", cat: "politics", region: "europe" },
+  { name: "BBC News", url: "https://feeds.bbci.co.uk/news/health/rss.xml", cat: "social", region: "global" },
+  { name: "NPR", url: "https://feeds.npr.org/1128/rss.xml", cat: "social", region: "us" },
+  { name: "BBC News", url: "https://feeds.bbci.co.uk/news/technology/rss.xml", cat: "tech", region: "global" },
   // Viral & Entertainment + Diaspora
   { name: "BBC News", url: "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml", cat: "viral", region: "global" },
   { name: "Africanews", url: "https://www.africanews.com/feed/rss?themes=culture", cat: "viral", region: "africa" },
@@ -585,6 +621,9 @@ function apChecks(o: any, src: string): string[] {
   if (!REGIONS[String(o?.region)]) p.push("region must be one of the listed keys");
   const tk: string[] = Array.isArray(o?.takeaways) ? o.takeaways.map((x: any) => String(x || "").trim()).filter(Boolean) : [];
   if (tk.length !== 3) p.push("give exactly 3 takeaways");
+  const twc = tk.map((x) => x.split(/\s+/).length); if (twc.some((n) => n > 16 || n < 5)) p.push(`each takeaway must be 8–15 words (yours: ${twc.join(", ")})`);
+  const pj = paras.join(" ").toLowerCase(); if (tk.some((x) => x.length > 40 && pj.includes(x.toLowerCase().replace(/[.!]$/, "")))) p.push("takeaways must be rewritten, not copied from the paragraphs");
+  if (String(o?.why || "").split(/\s+/).length > 26) p.push("\"why\" must be one short sentence (under 22 words)");
   if (!String(o?.why || "").trim()) p.push("give a one-sentence \"why\"");
   const extra = [...tk, String(o?.why || ""), JSON.stringify(o?.perspectives || ""), JSON.stringify(o?.poll || "")].join("\n");
   if (/[\u1200-\u139F]/.test(extra)) p.push("takeaways/why/poll must be English only");
@@ -644,8 +683,14 @@ async function apRun(trigger: string): Promise<ApLog> {
       if (recent.some((r: any) => r.source_url === x.link || apSim(x.title, r.source_title || r.title) >= 0.5)) continue;
       if (picked.some((y) => apSim(x.title, y.title) >= 0.5)) continue;
       picked.push(x); }
+    // empty / thin sections first: one candidate per hinted section, emptiest section first, then everything else
+    const have: Record<string, number> = {};
+    for (const r of await q("SELECT category, COUNT(*)::int AS n FROM site_articles WHERE status='published' AND lang='en' GROUP BY category")) have[r.category] = Number(r.n);
+    const firsts: typeof picked = [], used = new Set<string>();
+    for (const x of [...picked].sort((a, b) => (have[a.feed.cat] || 0) - (have[b.feed.cat] || 0))) if (!used.has(x.feed.cat)) { used.add(x.feed.cat); firsts.push(x); }
+    const ordered = [...firsts.sort((a, b) => (have[a.feed.cat] || 0) - (have[b.feed.cat] || 0)), ...picked.filter((x) => !firsts.includes(x))];
     const cats = Object.keys(CATS).filter((c) => c !== "news").map((c) => `${c} (${CATS[c].en})`).join(", "), regs = Object.keys(REGIONS).join(", ");
-    for (const c of picked.slice(0, 12)) {
+    for (const c of ordered.slice(0, 16)) {
       if (log.published >= room) break;
       log.checked++;
       const r = await readArticle(c.link, c.rss);
@@ -660,8 +705,8 @@ Choose "category" by TOPIC first, from: ${cats}. Entertainment, music, film, cel
 Choose "region" from: ${regs} — the place the story is about (an Ethiopian bank story is category "economy" with region "ethiopia").
 "breaking": true only for a major, urgent event (disaster, war escalation, head-of-state change); otherwise false.
 Also write, from the same source facts only:
-"takeaways": exactly 3 very short key points (each under 20 words);
-"why": ONE sentence — why this matters to readers;
+"takeaways": exactly 3 punchy key points, each 8–15 words, written fresh (NOT copied from your paragraphs), starting with the key fact;
+"why": ONE short sentence (under 22 words) — why this matters to readers;
 "perspectives": ONLY if the source itself reports two different sides/positions, {"a":{"label":"short side name","text":"that side's position, 1–2 sentences"},"b":{...}} — otherwise null (never invent a side);
 "poll": one short neutral reader question about the story with 2–3 short answer options, e.g. {"q":"...","options":["...","..."]} (no loaded or offensive wording).
 Return JSON: {"title":"...","summary":"...","paragraphs":["...","...","..."],"category":"...","region":"...","breaking":false,"takeaways":["...","...","..."],"why":"...","perspectives":null,"poll":{"q":"...","options":["...","..."]}}`;
@@ -693,17 +738,22 @@ async function buildQuiz(): Promise<Quiz> {
   const rows = await q("SELECT id, title, summary, body FROM site_articles WHERE status='published' AND lang='en' AND published_at > now() - interval '7 days' ORDER BY views DESC, published_at DESC LIMIT 12");
   if (rows.length < 3) throw new Error("not enough English stories this week (need 3+)");
   const src = rows.map((r: any) => `[#${r.id}] ${r.title}\n${r.summary}\n${String(r.body).slice(0, 900)}`).join("\n\n");
-  const prompt = `From these news stories published this week, write a 5-question multiple-choice news quiz. Each question tests ONE clear fact stated in a story (no trick questions, no opinions, nothing graphic). 3 options each, exactly one correct; wrong options plausible but clearly wrong per the story.
+  const distinct = rows.length >= 5;
+  const prompt = `From these news stories published this week, write a 5-question multiple-choice news quiz.${distinct ? " Use FIVE DIFFERENT stories — exactly one question per story (five different [#id]s)." : ""} Each question tests ONE clear fact stated in a story (no trick questions, no opinions, nothing graphic). 3 options each, exactly one correct; wrong options plausible but clearly wrong per the story.
 STORIES:
 ${src}
 Return JSON: {"questions":[{"q":"...","options":["...","...","..."],"answer":0,"story":123}]}  ("answer" = index of the correct option; "story" = the [#id] it comes from)`;
   const ids = new Set(rows.map((r: any) => Number(r.id)));
-  const o = await AIH.llmJSON(AP_SYS, prompt);
-  const qs = (Array.isArray(o?.questions) ? o.questions : []).map((x: any) => {
+  const parse = (o: any) => (Array.isArray(o?.questions) ? o.questions : []).map((x: any) => {
     const opts = (Array.isArray(x?.options) ? x.options : []).map((s: any) => clip(s, 120)).filter(Boolean).slice(0, 4);
     const a = Number(x?.answer), id = Number(x?.story);
     return { q: clip(x?.q, 220), opts, a, id: ids.has(id) ? id : undefined };
-  }).filter((x: any) => x.q && x.opts.length >= 2 && x.a >= 0 && x.a < x.opts.length && !/[\u1200-\u139F]/.test(x.q + x.opts.join(""))).slice(0, 5);
+  }).filter((x: any) => x.q && x.opts.length >= 2 && x.a >= 0 && x.a < x.opts.length && !/[\u1200-\u139F]/.test(x.q + x.opts.join("")));
+  const oneEach = (l: any[]) => { const seen = new Set<number>(); return l.filter((x) => (x.id && !seen.has(x.id) ? (seen.add(x.id), true) : false)); };
+  let qs = parse(await AIH.llmJSON(AP_SYS, prompt));
+  if (distinct && oneEach(qs).length < 5) { const again = parse(await AIH.llmJSON(AP_SYS, prompt + "\nIMPORTANT: your previous answer reused a story. Every question must come from a different [#id].")); if (oneEach(again).length > oneEach(qs).length) qs = again; }
+  if (distinct) { const u = oneEach(qs); qs = u.length >= 3 ? u : qs; }
+  qs = qs.slice(0, 5);
   if (qs.length < 3) throw new Error("quiz writer returned too few valid questions");
   const quiz: Quiz = { at: new Date().toISOString(), questions: qs };
   await kvSet("quiz_en", quiz);
@@ -931,7 +981,7 @@ function fin(){var r=document.getElementById("qzr");document.getElementById("qzs
 var txt=function(){return sc+"/"+Q.length+" — Mizan Media Weekly Quiz"};document.getElementById("qzcard").onclick=function(){MZcard({title:txt(),cat:"🧠 QUIZ",point:${JSON.stringify(lang === "en" ? "Test your news knowledge at mmizanmedia.com/quiz" : "የዜና እውቀትዎን በmmizanmedia.com/quiz ይፈትኑ")},img:null},this)};
 document.getElementById("qzsh").onclick=function(){var u=location.origin+${JSON.stringify(b)}+"/quiz";if(navigator.share)navigator.share({title:txt(),text:txt(),url:u}).catch(function(){});else window.open("https://wa.me/?text="+encodeURIComponent(txt()+" "+u),"_blank")};
 document.getElementById("qzag").onclick=function(){draw();window.scrollTo(0,0)};draw()})();</script>` : `<div class="empty">${t("quizNone", lang)}</div>`;
-    html(res, shell({ req, base: b, lang, nonce: nonceOf(res), path: "/quiz", title: `${t("quiz", lang)} · ሚዛን ሚዲያ`, desc: "Mizan Media Weekly News Quiz — 5 questions from this week's news.", body }), 200, "public, max-age=300");
+    html(res, shell({ req, base: b, lang, nonce: nonceOf(res), path: "/quiz", active: "quiz", title: `${t("quiz", lang)} · ሚዛን ሚዲያ`, desc: "Mizan Media Weekly News Quiz — 5 questions from this week's news.", body }), 200, "public, max-age=300");
   }));
 
   for (const p of Object.keys(PAGES)) {
