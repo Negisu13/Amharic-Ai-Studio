@@ -5,6 +5,7 @@ import type { Express, Request, Response } from "express";
 import { readArticle, wordCount, dropFiller, inventedNumbers, resolveGoogleNews, decodeEntities, findOnPublisher, type ReadResult } from "./articleReader";
 import { amStory, amRssText, amRelated, PUBS, pubOf, hostOf } from "./amNewsroom";
 import { scriptJSON, sysFor } from "./features";
+import { isSensitiveNews } from "./complianceGate";
 import { dateFacts, dateTable, sourceWeekdays, fixDates, dropWeekday, punct, spelling, institutions, isNbeStory, roundLong, groupThousands, roundedForms, hookProblems, endStop, LONG_TOKEN, unverifiedDates, ngramIndex, copiedRun, todayEt, futureFacts, futureAsPast, longList, widenedScope, gregYears, droppedZones, zoneNames, feeListRun, lawNumbers, percentDigits, listTotals, addedConcepts, dropInflation, sameOpenings, vagueOpening, lawRefs, insertLawNumbers, problemLabel } from "./amGate";
 
 // stray characters from other writing systems (the model occasionally leaks e.g. Bengali letters into Amharic words)
@@ -338,6 +339,11 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       d.body = d.body.map((l) => (addedConcepts(l, srcText).includes("የዋጋ ንረት") ? (fixed++, endStop(dropInflation(l))) : l));
       { const li = insertLawNumbers(d.body, lawRefs(srcJoined)); d.body = li.body; fixed += li.fixes; }
       if (outletCore && d.body.length && !d.body.slice(0, 2).some((l) => l.includes(outletCore))) { d.body[0] = `${outlet} እንደዘገበው፣ ${d.body[0].replace(/^(ምንጮች|መረጃዎች)\s+እንደ(ገለጹት|ጠቆሙት|ዘገቡት)[፣,]?\s*/, "")}`; fixed++; }
+      // TikTok news gate (rule 14): a sensitive story names its outlet in the title and the first 3 seconds (hook)
+      if (outletCore && isSensitiveNews([d.title, d.hook, ...d.body].join(" "))) {
+        if (!d.hook.includes(outletCore)) { d.hook = `${outletCore}፦ ${d.hook}`; fixed++; }
+        if (!d.title.includes(outletCore)) { d.title = `${outletCore}፦ ${d.title}`; fixed++; }
+      }
       const rnd = (l: string) => { const r = roundLong(l); fixed += r.fixes; return groupThousands(r.line); };
       const script: any = { title: rnd(clean(d.title)), hook: rnd(clean(d.hook)), body: d.body.map((l) => rnd(clean(l))).filter(Boolean), cta: "", altHooks: d.altHooks.filter((h) => !hookProblems(h).length).map((h) => clean(h)) };
       if (studio === "panel" && Array.isArray(data?.speakers)) script.speakers = data.speakers.slice(0, script.body.length + 2);

@@ -18,6 +18,7 @@ import { registerSite, setSiteAI } from "./site";
 import { registerNewsroom } from "./newsroom";
 import { registerAmNewsroom } from "./amNewsroom";
 import { registerAmWrite } from "./amWrite";
+import { registerCompliance, requireCompliance } from "./complianceGate";
 import { registerFeatures, LANGS, scriptJSON, sysFor, speak } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
 
@@ -166,6 +167,17 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   const PUB = [path.resolve(process.cwd(), "dist/public"), path.resolve(process.cwd(), "client/public")].find((d) => fs.existsSync(path.join(d, "presenters"))) || path.resolve(process.cwd(), "client/public");
   for (const sub of ["presenters", "backdrops", "studio"]) app.use(`/api/assets/${sub}`, (_req, res, next) => { res.setHeader("Access-Control-Allow-Origin", "*"); res.setHeader("Cache-Control", _req.path.endsWith(".json") ? "no-cache" : "public, max-age=86400"); next(); }, express.static(path.join(PUB, sub)));
 
+  // ---- TikTok Compliance Gate (22 rules, no override) — registered BEFORE the routes it guards
+  registerCompliance(app, { llmJSON });
+  // Amharic page: approval, the news render (bumpers=1) and publishing of a news render (*-io.mp4) need an "allowed" token
+  app.post("/api/projects/:id/approve", requireCompliance("amharic_page", (r) => String(r.params.id)));
+  app.post("/api/export", (req, res, next) => (req.query.bumpers === "1" ? requireCompliance("amharic_page")(req, res, next) : next()));
+  const newsVideo = (req: any) => /-io\.mp4$/i.test(path.basename(String(req.body?.video || "")));
+  app.post(["/api/publish", "/api/tiktok/upload"], (req, res, next) => (newsVideo(req) ? requireCompliance("amharic_page")(req, res, next) : next()));
+  // English page: the finished MP4 (voice + picture) is only made for a checked script
+  app.post("/api/global/finish", requireCompliance("english_page"));
+  // Mizan Desk: verification and the hand-off copy to the pages
+  app.post(["/api/desk/items/:id/verify", "/api/desk/items/:id/copy"], requireCompliance("mizan_desk", (r) => String(r.params.id)));
   registerFeatures(app, { MEDIA, runAI, llmJSON, SYS, audioDuration, fail });
   registerMizan(app, { MEDIA, runAI, llmJSON, SYS, fail });
   registerAvatar(app, { MEDIA, fail, PUB });

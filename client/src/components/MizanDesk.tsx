@@ -2,6 +2,9 @@
 // Amharic and English pages is the one-click Copy (ኮፒ) of verified text.
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ComplianceGate, type GatePayload } from "@/components/ComplianceGate";
+/** every string inside a (script) object, in order */
+const flatText = (x: any): string => (x == null ? "" : typeof x === "string" ? x : Array.isArray(x) ? x.map(flatText).join("\n") : typeof x === "object" ? Object.values(x).map(flatText).join("\n") : "");
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
@@ -229,14 +232,23 @@ function ItemCard({ it, me, api, toast, onChange, onGone, transl }: { it: Item; 
   const [format, setFormat] = useState<string>(it.format || it.analysis?.format || "");
   const [log, setLog] = useState<any[] | null>(null);
   const a = it.analysis || {};
-  const act = async (k: string, p: string, body?: any, method = "POST") => {
+  // TikTok Compliance Gate: verification and the hand-off copy need a signed "allowed" token for this item
+  const [cgTok, setCgTok] = useState<string | null>(null);
+  const cgPayload = useMemo<GatePayload>(() => ({
+    ref: it.id, lang: lang === "en" ? "en" : "am", title: [it.title, it.am?.title].filter(Boolean).join(" / "),
+    caption: [it.am?.summary, a.summary].filter(Boolean).join("\n"), hook: "",
+    script: [it.body, flatText(it.script?.en), flatText(it.script?.am)].filter(Boolean).join("\n"),
+    source: { name: it.source, url: it.url, at: it.published_at }, sources: it.secondary_url ? [{ name: "", url: it.secondary_url, at: "" }] : [],
+  }), [it.id, it.title, it.am, it.body, it.script, it.source, it.url, it.published_at, it.secondary_url, a.summary, lang]);
+  const cgH = (): Record<string, string> => (cgTok ? { "x-compliance": cgTok } : {});
+  const act = async (k: string, p: string, body?: any, method = "POST", headers: Record<string, string> = {}) => {
     setBusy(k);
-    try { const r = await api(p, { method, body: body ? JSON.stringify(body) : undefined }); return r; }
+    try { const r = await api(p, { method, body: body ? JSON.stringify(body) : undefined, headers }); return r; }
     catch (e: any) { toast({ title: t("ስህተት", "Error"), description: e.message, variant: "destructive" }); return null; } finally { setBusy(""); }
   };
   /** handoff: Amharic text for the Amharic page, English original for the English Page */
   const copy = async (cl: "am" | "en") => {
-    const r = await act(`copy-${cl}`, `/items/${it.id}/copy`, { lang: cl }); if (!r) return;
+    const r = await act(`copy-${cl}`, `/items/${it.id}/copy`, { lang: cl }, "POST", cgH()); if (!r) return;
     try { await navigator.clipboard.writeText(r.text); toast({ title: t("ኮፒ ተደርጓል ✅", "Copied ✅"), description: cl === "am" ? t("በአማርኛ ገጽ ላይ ለጥፈው (paste)።", "Paste it on the Amharic page.") : t("በEnglish Page ላይ ለጥፈው (paste)።", "Paste it on the English Page.") }); }
     catch { window.prompt(t("ኮፒ አድርግ፦", "Copy:"), r.text); }
     if (it.status === "Uncompleted") onGone(it.id); else onChange(r.item);
@@ -358,7 +370,7 @@ function ItemCard({ it, me, api, toast, onChange, onGone, transl }: { it: Item; 
               </div>
               <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("ማስታወሻ (ለታሪክ)", "Notes (for the log)")} className="h-8 text-xs" />
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={async () => { const r = await act("v", `/items/${it.id}/verify`, { format, note }); if (r) { onGone(it.id); toast({ title: t("ተረጋግጧል ✅", "Verified ✅"), description: r.status === "Uncompleted" ? t("አስቸኳይ፦ ወዲያውኑ ወደ ወረፋ ገብቷል", "Breaking: queued immediately") : t("በሚቀጥለው ሰዓት ወደ ወረፋ ይገባል", "Joins the queue at the next hourly run") }); } }} disabled={!!busy || checks < 4 || !format} data-testid={`button-desk-verify-${it.id}`}><ShieldCheck className="h-4 w-4" /> {t("አረጋግጥ", "Verify")} ({checks}/4)</Button>
+                <Button size="sm" onClick={async () => { const r = await act("v", `/items/${it.id}/verify`, { format, note }, "POST", cgH()); if (r) { onGone(it.id); toast({ title: t("ተረጋግጧል ✅", "Verified ✅"), description: r.status === "Uncompleted" ? t("አስቸኳይ፦ ወዲያውኑ ወደ ወረፋ ገብቷል", "Breaking: queued immediately") : t("በሚቀጥለው ሰዓት ወደ ወረፋ ይገባል", "Joins the queue at the next hourly run") }); } }} disabled={!!busy || checks < 4 || !format || !cgTok} data-testid={`button-desk-verify-${it.id}`}><ShieldCheck className="h-4 w-4" /> {t("አረጋግጥ", "Verify")} ({checks}/4)</Button>
                 <Button size="sm" variant="ghost" onClick={async () => { const r = await act("ret", `/items/${it.id}/return`, { note }); if (r) onGone(it.id); }} disabled={!!busy}><Undo2 className="h-4 w-4" /> {t("ወደ ረቂቅ መልስ", "Return to draft")}</Button>
               </div>
             </div>
@@ -378,6 +390,9 @@ function ItemCard({ it, me, api, toast, onChange, onGone, transl }: { it: Item; 
         </div>
       )}
 
+      {((auditor && it.status === "Under Review") || (it.copyReady && it.format)) && (
+        <div className="mt-2"><ComplianceGate module="mizan_desk" payload={cgPayload} onToken={setCgTok} usesAI={false} /></div>
+      )}
       <div className="mt-2 flex flex-wrap gap-2">
         {!auditor && it.status === "Draft" && (<>
           <Button size="sm" variant="secondary" onClick={() => { setOpen(true); setEdit(true); }} disabled={!!busy}><PenLine className="h-4 w-4" /> {t("አርም", "Edit")}</Button>
@@ -385,8 +400,8 @@ function ItemCard({ it, me, api, toast, onChange, onGone, transl }: { it: Item; 
           <Button size="sm" variant="ghost" onClick={async () => { if (!confirm(t("ይህን ረቂቅ ልጣለው?", "Discard this draft?"))) return; const r = await act("del", `/items/${it.id}`, {}, "DELETE"); if (r) onGone(it.id); }} disabled={!!busy}><Trash2 className="h-4 w-4" /></Button>
         </>)}
         {it.copyReady && it.format && (<>
-          <Button size="sm" onClick={() => copy("am")} disabled={!!busy} className="bg-green-700 hover:bg-green-800" data-testid={`button-desk-copy-am-${it.id}`}>{busy === "copy-am" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />} {t("ኮፒ (አማርኛ)", "Copy (Amharic)")} · {it.format === "panel" ? t("ስቱዲዮ ፓነል", "Studio Panel") : t("ዜና", "News")}</Button>
-          <Button size="sm" onClick={() => copy("en")} disabled={!!busy} className="bg-green-700 hover:bg-green-800" data-testid={`button-desk-copy-${it.id}`}>{busy === "copy-en" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />} {t("ኮፒ (English)", "Copy (English)")}</Button>
+          <Button size="sm" onClick={() => copy("am")} disabled={!!busy || !cgTok} className="bg-green-700 hover:bg-green-800" data-testid={`button-desk-copy-am-${it.id}`}>{busy === "copy-am" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />} {t("ኮፒ (አማርኛ)", "Copy (Amharic)")} · {it.format === "panel" ? t("ስቱዲዮ ፓነል", "Studio Panel") : t("ዜና", "News")}</Button>
+          <Button size="sm" onClick={() => copy("en")} disabled={!!busy || !cgTok} className="bg-green-700 hover:bg-green-800" data-testid={`button-desk-copy-${it.id}`}>{busy === "copy-en" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />} {t("ኮፒ (English)", "Copy (English)")}</Button>
           {it.status === "Published" && <span className="self-center text-[11px] text-muted-foreground">{t(`${graceLeft} ሰዓት ቀርቷል`, `${graceLeft} h left`)}</span>}
         </>)}
         <Button size="sm" variant="ghost" onClick={async () => { if (log) { setLog(null); return; } const r = await act("log", `/log?item=${it.id}`, undefined, "GET"); if (r) { setLog(r.items); setOpen(true); } }}><History className="h-4 w-4" /> {t("ታሪክ", "Log")}</Button>

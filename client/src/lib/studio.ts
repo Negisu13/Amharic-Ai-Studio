@@ -396,8 +396,8 @@ export function segmentsFromTimings(s: Script, timings: { start: number; end: nu
 }
 /** Session token kept in memory only (sandbox blocks storage APIs). */
 export { setToken, authHeaders };
-export async function api<T = any>(method: string, url: string, body?: any): Promise<T> {
-  const r = await fetch(`${API_BASE}${url}`, { method, headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...authHeaders() }, body: body !== undefined ? JSON.stringify(body) : undefined });
+export async function api<T = any>(method: string, url: string, body?: any, extra: Record<string, string> = {}): Promise<T> {
+  const r = await fetch(`${API_BASE}${url}`, { method, headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...authHeaders(), ...extra }, body: body !== undefined ? JSON.stringify(body) : undefined });
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).message; } catch {} throw new Error(m); }
   return r.json();
 }

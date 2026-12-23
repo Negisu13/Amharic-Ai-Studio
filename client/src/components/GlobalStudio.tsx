@@ -1,6 +1,7 @@
 // "Mizan Media Global" — the English news page. Fully separate from the Amharic studio (own state, preview and recorder).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ComplianceGate, type GatePayload } from "@/components/ComplianceGate";
 import { Loader2, Sparkles, Mic, Play, Square, Download, Copy, Check, RefreshCw, Globe2, CircleAlert, CircleCheck, Send, ExternalLink, Upload, Trash2, Image as ImageIcon, Film, Wand2, FileText, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -294,6 +295,9 @@ export default function GlobalStudio() {
   const [ui, setUi] = useState<"en" | "am">(() => { try { return localStorage.getItem("mizanGlobalUi") === "am" ? "am" : "en"; } catch { return "en"; } });
   const pickUi = (v: "en" | "am") => { setUi(v); try { localStorage.setItem("mizanGlobalUi", v); } catch { /* ignore */ } };
   const t = (en: string, am: string) => (ui === "am" ? am : en);
+  // TikTok Compliance Gate: the finished MP4 is only made with a signed "allowed" token (no override)
+  const [cgTok, setCgTok] = useState<string | null>(null);
+  const [aiLabel, setAiLabel] = useState(false);
   // the English page stays English: an Ethiopic topic left in storage is cleared
   const [p, setP] = useState<GlobalProject>(() => { const g = loadGlobal(); return /[\u1200-\u139F]/.test(g.topic) ? { ...g, topic: "" } : g; });
   const up = (patch: Partial<GlobalProject>) => setP((x) => ({ ...x, ...patch }));
@@ -360,6 +364,17 @@ export default function GlobalStudio() {
     finally { setBusy(""); }
   }
   const editPack = (patch: Partial<GlobalPack>) => setP((x) => (x.pack ? { ...x, pack: { ...x.pack, ...patch } } : x));
+  const cgPayload = useMemo<GatePayload | null>(() => (p.pack ? {
+    ref: p.pack.proof?.storyId ? String(p.pack.proof.storyId) : "", lang: "en", title: p.pack.title, hook: p.pack.hook, script: spokenText(p.pack, a),
+    caption: p.pack.caption, hashtags: p.pack.hashtags.filter(Boolean),
+    source: p.source ? { name: p.source.source || "", url: p.source.link || "", at: p.source.at || "" } : null,
+  } : null), [p.pack, p.source, a]);
+  /** rule 14 fix: name the outlet in the title, the caption and the first words of the hook (the voice is then made again) */
+  const cgFix = () => {
+    const src = (p.source?.source || "").trim(); if (!src || !p.pack) return;
+    const core = src.split(/\s+/)[0], has = (s: string) => s.toLowerCase().includes(core.toLowerCase());
+    editPack({ title: has(p.pack.title) ? p.pack.title : `${src}: ${p.pack.title}`, caption: has(p.pack.caption) ? p.pack.caption : `${src} reports: ${p.pack.caption}`, hook: has(p.pack.hook) ? p.pack.hook : `${src} reports: ${p.pack.hook}` });
+  };
 
   // ---------- studio scene: backdrop, framing, animated anchor ----------
   // one studio only: the Mizan Media gold studio, full view
@@ -678,7 +693,7 @@ export default function GlobalStudio() {
   /** POST the silent MP4 with upload progress (fetch has none), then return the server's JSON. */
   function uploadFinish(u: string, body: Blob, onProgress: (f: number) => void): Promise<any> {
     return new Promise((ok, fail) => {
-      const x = new XMLHttpRequest(); x.open("POST", u); x.setRequestHeader("Content-Type", "video/mp4");
+      const x = new XMLHttpRequest(); x.open("POST", u); x.setRequestHeader("Content-Type", "video/mp4"); if (cgTok) x.setRequestHeader("x-compliance", cgTok);
       x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
       x.upload.onload = () => setExportStage(t("Adding the voice…", "ድምፁ እየተጨመረ…"));
       x.onload = () => { try { const j = JSON.parse(x.responseText); if (x.status >= 400) fail(new Error(j.message || `HTTP ${x.status}`)); else ok(j); } catch { fail(new Error(`HTTP ${x.status}`)); } };
@@ -687,13 +702,18 @@ export default function GlobalStudio() {
     });
   }
   /** Export: fast encoder where the phone supports it (most Android Chrome), otherwise real-time recording. */
-  async function exportVideo() { if (!(await exportFast())) await start(true); }
+  async function exportVideo() {
+    if (!cgTok) { toast({ title: t("Blocked by the TikTok Compliance Gate", "በTikTok የሕግ ፍተሻ ታግዷል"), description: t("Run the 22-rule check below and fix every failing rule first.", "ከታች ያለውን የ22 ሕጎች ፍተሻ አስኪደው ያልተሳኩትን ያስተካክሉ።"), variant: "destructive" }); return; }
+    if (!(await exportFast())) await start(true);
+  }
 
   /** Recorder output → server MP4 (H.264 + AAC), the format every platform accepts; keeps the phone file if that fails. */
   async function finishVideo(raw: Blob, mt: string) {
     try {
-      const r = await fetch(`${API_BASE}/api/global/finish`, { method: "POST", headers: { "Content-Type": mt }, body: raw });
-      const j = await r.json(); if (!r.ok || !j.converted) throw new Error(j.message || "conversion failed");
+      const r = await fetch(`${API_BASE}/api/global/finish`, { method: "POST", headers: { "Content-Type": mt, ...(cgTok ? { "x-compliance": cgTok } : {}) }, body: raw });
+      const j = await r.json();
+      if (r.status === 403) { setVideo(null); toast({ title: t("Blocked by the TikTok Compliance Gate", "በTikTok የሕግ ፍተሻ ታግዷል"), description: j.message, variant: "destructive" }); return; }
+      if (!r.ok || !j.converted) throw new Error(j.message || "conversion failed");
       const mp4 = await (await fetch(media(j.url))).blob();
       const blob = new Blob([mp4], { type: "video/mp4" });
       setVideo((old) => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), ext: "mp4", blob, name: "mizan-media-global.mp4", server: j.url }; });
@@ -858,8 +878,9 @@ export default function GlobalStudio() {
                 : <Button variant="outline" onClick={() => start(false)} disabled={!p.pack || !!busy} data-testid="button-global-play"><Play className="h-4 w-4" /> {t("Preview", "ቅድመ እይታ")}</Button>}
               {exportPct !== null
                 ? <Button variant="destructive" onClick={() => { cancelExport.current = true; }} data-testid="button-global-cancel-export"><Loader2 className="h-4 w-4 animate-spin" /> {exportStage || `${t("Exporting", "በመዘጋጀት ላይ")} ${exportPct}%`} · {t("Cancel", "ሰርዝ")}</Button>
-                : <Button onClick={exportVideo} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} {t("Export video", "ቪዲዮ አውጣ")}</Button>}
+                : <Button onClick={exportVideo} disabled={!p.pack || !!busy || !!playing || !cgTok} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} {t("Export video", "ቪዲዮ አውጣ")}</Button>}
             </div>
+            <ComplianceGate module="english_page" payload={cgPayload} onToken={setCgTok} aiLabeled={aiLabel} onAiLabeled={setAiLabel} autoFix={cgFix} />
             {voiceFresh && <p className="text-center text-xs text-muted-foreground">{t("Voice", "ድምፅ")}: {a.voice.replace(/^en-US-|Neural$/g, "").replace("Multilingual", " (natural)")} · {fmtSec(p.duration)}</p>}
             {exportPct !== null && <p className="text-center text-xs text-muted-foreground">{t("Fast export — usually much quicker than the video length. Keep this tab open.", "ፈጣን Export — ብዙውን ጊዜ ከቪዲዮው ርዝመት ያነሰ ጊዜ ይወስዳል። ይህን ገጽ ክፍት ያድርጉት።")}</p>}
             {playing === "rec" && exportPct === null && <p className="text-center text-xs text-muted-foreground">{t(`Recording in real time (${fmtSec(dur)}) — keep this tab open and the screen on.`, `በቀጥታ እየተቀረጸ ነው (${fmtSec(dur)}) — ገጹን ክፍት፣ ስክሪኑንም እንደበራ ያቆዩት።`)}</p>}

@@ -182,7 +182,8 @@ export const hookWords = (h: string) => h.trim().split(/\s+/).filter(Boolean).le
 export function hookProblems(h: string): string[] {
   const t = h.trim(), p: string[] = [];
   if (!t) return ["empty"];
-  if (hookWords(t) > 9) p.push(`it has ${hookWords(t)} words — the limit is 9`);
+  const core = t.replace(/^[^\s፦]{2,20}፦\s*/, ""); // an outlet tag ("ዋዜማ፦") is not counted
+  if (hookWords(core) > 9) p.push(`it has ${hookWords(core)} words — the limit is 9`);
   if (FRAGMENT_START.test(t)) p.push("it starts with a dangling clause (e.g. \"እንዳስታወቀው፣\") — it must be one complete sentence");
   if (/[፣,፤]\s*$/.test(t)) p.push("it ends in the middle of a sentence");
   return p;

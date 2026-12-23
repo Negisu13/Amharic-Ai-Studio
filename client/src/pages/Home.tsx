@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ComplianceGate, type GatePayload } from "@/components/ComplianceGate";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, apiRequest, API_BASE, authHeaders } from "@/lib/queryClient";
 import type { Project } from "@shared/schema";
@@ -169,6 +170,8 @@ export default function Home() {
   const [mode, setMode] = useState<"guided" | "pro">("guided");
   const [step, setStep] = useState(1);
   const [pid, setPid] = useState<number | null>(null);
+  const [cgToken, setCgToken] = useState<string | null>(null); // TikTok Compliance Gate: signed "allowed" token (none = locked)
+  const cgH = (): Record<string, string> => (cgToken ? { "x-compliance": cgToken } : {});
   const [data, setData] = useState<ProjectData>(emptyProject());
   const [status, setStatus] = useState("draft");
   const [predicting, setPredicting] = useState(false);
@@ -469,7 +472,7 @@ export default function Home() {
   });
   const tiktokUpload = () => run("tiktok", async () => {
     const meta = await ensureMeta();
-    const r = await api<any>("POST", "/api/tiktok/upload", { video: downloadName, projectId: pid });
+    const r = await api<any>("POST", "/api/tiktok/upload", { video: downloadName, projectId: pid }, cgH());
     copy(`${meta.caption}\n\n${meta.hashtags.join(" ")}`); // TikTok's inbox upload cannot carry a caption: it is copied for pasting
     toast({ title: "ወደ TikTok Inbox ተልኳል", description: `መግለጫውና ታጎቹ ተቀድተዋል — በTikTok መተግበሪያህ ውስጥ ረቂቁን ከፍተህ ለጥፋቸው (publish_id: ${r.publishId})።` });
   });
@@ -520,7 +523,7 @@ export default function Home() {
   const publishAll = () => run("publish", async () => {
     const targets = platformsOf(data);
     const meta = await ensureMeta();
-    const r = await api<{ results: { platform: string; ok: boolean; mode: string; message: string; ref?: string }[] }>("POST", "/api/publish", { video: downloadName, platforms: targets, caption: meta.caption, title: (postMeta?.name === downloadName && postMeta.title) || s?.title || data.topic, hashtags: meta.hashtags, projectId: pid });
+    const r = await api<{ results: { platform: string; ok: boolean; mode: string; message: string; ref?: string }[] }>("POST", "/api/publish", { video: downloadName, platforms: targets, caption: meta.caption, title: (postMeta?.name === downloadName && postMeta.title) || s?.title || data.topic, hashtags: meta.hashtags, projectId: pid }, cgH());
     setPublishRes(r.results);
     const posted = { ...(data.posted || {}) };
     r.results.forEach((x) => { if (x.ok) posted[x.platform] = { at: new Date().toISOString(), ref: x.ref }; });
@@ -666,7 +669,7 @@ export default function Home() {
 
   async function approve() {
     let by = data.approval.by;
-    try { const r = await api<any>("POST", `/api/projects/${pid}/approve`, { by, note: data.approval.note }); by = r.by || by; }
+    try { const r = await api<any>("POST", `/api/projects/${pid}/approve`, { by, note: data.approval.note }, cgH()); by = r.by || by; }
     catch (e: any) { toast({ title: "ማጽደቅ አልተቻለም", description: String(e.message || e), variant: "destructive" }); return; }
     up({ approval: { ...data.approval, by, approved: true, at: new Date().toISOString() } });
     setStatus("approved");
@@ -678,7 +681,8 @@ export default function Home() {
     try {
       const { blob, ext } = await preview.current.record((p) => setRenderP(p));
       if (!blob || !blob.size) throw new Error("ቪዲዮው ባዶ ሆኖ ወጣ — እንደገና ሞክር (ገጹን ሳትቀይር ጠብቅ)።");
-      const r = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1&bumpers=1`, { method: "POST", headers: { "Content-Type": blob.type || "video/webm", ...authHeaders() }, body: blob });
+      const r = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1&bumpers=1`, { method: "POST", headers: { "Content-Type": blob.type || "video/webm", ...authHeaders(), ...cgH() }, body: blob });
+      if (r.status === 403) throw new Error("በTikTok የሕግ ፍተሻ ታግዷል — በ«ማጽደቅ» ደረጃ 22ቱን ሕጎች አስፈትሽ።");
       if (!r.ok) throw new Error(`ቪዲዮው አልተቀመጠም (${r.status})`);
       const j = await r.json();
       if (!j?.name) throw new Error("ቪዲዮው አልተቀመጠም");
@@ -717,12 +721,27 @@ export default function Home() {
     const old = data.script.hook;
     return { ...data, script: { ...data.script, hook: data.variantB }, segments: data.segments.map((g) => (g.kind === "hook" && g.text === old ? { ...g, text: data.variantB! } : g)) };
   }, [data]);
+  const cgPayload = useMemo<GatePayload | null>(() => (s ? {
+    ref: String(pid || ""), lang: data.language === "en" ? "en" : "am", title: s.title || data.topic || "", hook: s.hook || "", script: scriptText(s),
+    caption: data.check?.caption || "", hashtags: data.check?.hashtags || [],
+    source: data.newsSource ? { name: data.newsSource.source || "", url: data.newsSource.link || "", at: data.newsSource.at || "" } : null,
+    sources: (data.newsSource?.read?.sources || []).filter((x: any) => x.url).map((x: any) => ({ name: x.name, url: x.url, at: "" })),
+  } : null), [s, pid, data.language, data.topic, data.check?.caption, data.check?.hashtags, data.newsSource]);
+  /** rule 14 fix: the outlet's name at the start of the title and the caption (the hook already carries it from the writer) */
+  const cgAutoFix = () => {
+    const src = (data.newsSource?.source || "").trim(); if (!src || !s) return;
+    const core = src.split(/\s+/)[0];
+    const title = (s.title || "").includes(core) ? s.title : `${core}፦ ${s.title || data.topic || ""}`;
+    const cap = data.check?.caption || "";
+    up({ script: { ...s, title }, ...(data.check ? { check: { ...data.check, caption: cap.includes(core) ? cap : `${src} እንደዘገበው፦ ${cap}` } } : {}) } as any);
+  };
   const gate = [
     { ok: !!s, t: "ስክሪፕት ተዘጋጅቷል" },
     { ok: !!data.audioUrl, t: "የአማርኛ ድምጽ ተፈጥሯል" },
     { ok: !!data.check && !checkStale, t: "የቅርብ ጊዜ የደህንነት ፍተሻ ተካሂዷል" },
     { ok: !!data.check && data.check.status !== "red", t: "ፍተሻው ቀይ (የተከለከለ) አይደለም" },
     { ok: data.approval.aiLabel, t: "AI ይዘት መሆኑን በመድረኩ ላይ ለማሳወቅ ተስማምቻለሁ (AIGC label)" },
+    { ok: !!cgToken, t: "TikTok የሕግ ፍተሻ (22 ሕጎች) አልፏል — ያለዚህ ማጽደቅ/Export/ማተም አይቻልም" },
     { ok: data.approval.by.trim().length > 1, t: "የአጽዳቂው ስም ገብቷል" },
     ...(needsConsent ? [{ ok: consentOk, t: "የፊት/ድምጽ ባለቤት ፈቃድ ተመዝግቧል" }] : []),
     ...(authStatus.data?.hasUsers ? [{ ok: !!me && (me.role === "approver" || me.role === "admin"), t: "እንደ አጽዳቂ ወይም አስተዳዳሪ ገብተሃል" }] : []),
@@ -1574,6 +1593,7 @@ export default function Home() {
           <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="note">ማስታወሻ (አማራጭ)</Label>
             <Input id="note" value={data.approval.note} onChange={(e) => up({ approval: { ...data.approval, note: e.target.value } })} data-testid="input-approval-note" /></div>
         </div>
+        <div className="mt-4"><ComplianceGate module="amharic_page" payload={cgPayload} onToken={setCgToken} aiLabeled={data.approval.aiLabel} onAiLabeled={(v) => up({ approval: { ...data.approval, aiLabel: v } })} autoFix={cgAutoFix} /></div>
         <div className="mt-4 flex flex-wrap items-center gap-3">
           {data.approval.approved ? (
             <div className="flex items-center gap-2 text-sm font-semibold text-primary" data-testid="text-approved"><CheckCircle2 className="h-5 w-5" /> በ{data.approval.by} ጸድቋል · {new Date(data.approval.at).toLocaleString()}</div>
@@ -1596,7 +1616,7 @@ export default function Home() {
         {!data.approval.approved && !externalReady ? <div className="space-y-2"><p className="text-sm text-muted-foreground">ከጸደቀ በኋላ ብቻ ይከፈታል።</p>{data.script && <AmProofBar data={data} exported={false} />}</div> : (
           <div className="space-y-3">
             <div className="flex flex-wrap gap-2">
-              <Button onClick={renderVideo} disabled={renderP !== null} data-testid="button-render">{renderP !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Film className="h-4 w-4" />} ቪዲዮውን አዘጋጅ</Button>
+              <Button onClick={renderVideo} disabled={renderP !== null || !cgToken} title={cgToken ? "" : "TikTok የሕግ ፍተሻ አልፏል? — በላይ ያለውን ፍተሻ አስኪድ"} data-testid="button-render">{renderP !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Film className="h-4 w-4" />} ቪዲዮውን አዘጋጅ</Button>
               {download && <a href={download} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground" data-testid="link-download"><Download className="h-4 w-4" /> ቪዲዮውን አውርድ</a>}
               {downloadName && <Button onClick={async () => { const pc = externalReady && postMeta ? postMeta : c; const r = await shareVideoFile(downloadName, `${pc?.caption || ""}\n\n${(pc?.hashtags || []).join(" ")}`.trim()); toast({ title: r.ok ? "ማጋራት" : "ማጋራት አልተቻለም", description: r.message, variant: r.ok ? undefined : "destructive" }); }} data-testid="button-share-video"><Send className="h-4 w-4" /> ወደ TikTok አጋራ</Button>}
               {(c || externalReady) && <Button variant="secondary" onClick={() => { const pc = (externalReady && postMeta ? postMeta : c)!; copy(`${pc.caption}\n\n${pc.hashtags.join(" ")}`); }} data-testid="button-copy-caption"><Copy className="h-4 w-4" /> መግለጫ ቅዳ</Button>}
