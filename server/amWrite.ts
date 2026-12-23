@@ -141,10 +141,14 @@ async function gather(body: any) {
   for (const c of found) push(c);
   const reads = await Promise.all(cands.slice(0, 6).map((c) => readStory(c.url, c.key, c.title || title, c.rss || "").then((r) => ({ c, r })).catch(() => ({ c, r: { url: c.url, text: "", words: 0, method: "", status: "failed", error: "read failed" } as ReadResult }))));
   reads.sort((a, b) => b.r.words - a.r.words);
+  // a report from another week is a different story (e.g. an older article found by headline search): never mixed in
+  const storyT = +new Date(mem?.publishedAt || st.publishedAt || Date.now()) || Date.now();
+  const otherWeek = (u: string) => { const m = u.match(/\/(20\d\d)\/(\d{1,2})\/(?:(\d{1,2})\/)?/); if (!m) return false; const t = Date.UTC(+m[1], +m[2] - 1, m[3] ? +m[3] : 15); return Math.abs(t - storyT) > (m[3] ? 10 : 25) * 86400_000; };
   let fullOthers = 0;
   for (const { c, r } of reads) {
-    const use = r.words >= 150 ? fullOthers < 3 : r.words >= 60 && texts.length < 4;
-    sources.push({ name: c.name, badge: c.badge, url: r.url || c.url, words: r.words, method: r.method, status: r.status, error: r.error, role: "corroborating" });
+    const stale = otherWeek(r.url || c.url);
+    const use = !stale && (r.words >= 150 ? fullOthers < 3 : r.words >= 60 && texts.length < 4);
+    sources.push({ name: c.name, badge: c.badge, url: r.url || c.url, words: stale ? 0 : r.words, method: r.method, status: stale ? "failed" : r.status, error: stale ? "ሌላ ቀን የወጣ ዘገባ — አልተቀላቀለም" : r.error, role: "corroborating" });
     if (!use) continue;
     if (r.words >= 150) fullOthers++;
     texts.push({ name: c.name, text: r.text, official: !!c.official, words: r.words });
@@ -169,7 +173,7 @@ export function registerAmWrite(app: Express, ctx: Ctx) {
       if (!g.title) return res.status(400).json({ message: "ዜና አልተመረጠም።" });
       // ---------------- GATE 1: enough verified full text (≥150 words) or nothing is written at all
       if (g.pulled < 150) return res.status(422).json({ message: BLOCKED, blocked: true, article: { full: false, pulledWords: g.pulled, primaryWords: g.primaryWords, sources: g.sources } });
-      const fullSources = g.texts.filter((t) => t.words >= 150).length || 1;
+      const fullSources = g.texts.length || 1; // every source whose text was cross-checked
       const allTexts = g.texts.map((t) => t.text);
       const facts = dateFacts([g.title, ...allTexts], g.at || undefined), table = dateTable(facts), srcDays = sourceWeekdays([g.title, ...allTexts]);
       const nbe = isNbeStory(`${g.title} ${allTexts.join(" ")}`);
