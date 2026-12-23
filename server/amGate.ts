@@ -133,7 +133,7 @@ export const dropWeekday = (l: string) => l.replace(new RegExp(`${NB}(?:ዕለ�
 
 // ---------------------------------------------------------------- punctuation, spelling, names, numbers
 const TYPOS: [RegExp, string][] = [
-  [new RegExp(`${NB}ሆረዋል${NA}`, "g"), "ሆነዋል"], [new RegExp(`${NB}ማገገምቢያ${NA}`, "g"), "ማገገሚያ"], [new RegExp(`${NB}ሆናዋል${NA}`, "g"), "ሆኗል"],
+  [new RegExp(`${NB}ሆረዋል${NA}`, "g"), "ሆነዋል"], [new RegExp(`${NB}ማገገምቢያ${NA}`, "g"), "ማገገሚያ"], [new RegExp(`${NB}ሆናዋል${NA}`, "g"), "ሆኗል"], [/ጥቀማ/g, "ጥቅማ"],
   [new RegExp(`${NB}ለአደጋ(?:ው)?\\s+ማገቢያ${NA}`, "g"), "ለአደጋ ምላሽ"], [new RegExp(`${NB}ብቅ\\s+(?:እንደሚሉ|ብለው|ይላሉ|አሉ)${NA}`, "g"), "ቀርበው ማብራሪያ እንደሚሰጡ"],
 ];
 // a verb glued to the word before it: "አጠናክረውቀጥለዋል" → "አጠናክረው ቀጥለዋል"
@@ -333,7 +333,8 @@ export function percentDigits(l: string): { line: string; fixes: number } {
   let fixes = 0;
   const keys = Object.keys(AM_NUM).sort((a, b) => b.length - a.length).join("|");
   const line = l.replace(new RegExp(`(^|\\s|[በከየለ])(${keys})\\s+በመቶ`, "g"), (_a, pre, w) => { fixes++; return `${pre}${AM_NUM[w]} በመቶ`; });
-  return { line, fixes };
+  const line2 = line.replace(/(\d(?:[\d.,]*\d)?)\s*%/g, (_a, n) => { fixes++; return `${n} በመቶ`; });
+  return { line: line2, fixes };
 }
 
 /** typed law references in the sources: [{kind:"አዋጅ"|"ደንብ"|"መመሪያ", no:"1386/2017"}] */
