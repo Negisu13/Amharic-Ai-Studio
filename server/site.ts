@@ -34,7 +34,12 @@ CREATE INDEX IF NOT EXISTS site_articles_pub ON site_articles(status, lang, publ
 CREATE INDEX IF NOT EXISTS site_articles_cat ON site_articles(status, lang, category, published_at DESC);
 ALTER TABLE site_articles ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT '';
 ALTER TABLE site_articles ADD COLUMN IF NOT EXISTS source_title TEXT NOT NULL DEFAULT '';
-CREATE TABLE IF NOT EXISTS site_kv (k TEXT PRIMARY KEY, v JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
+CREATE TABLE IF NOT EXISTS site_kv (k TEXT PRIMARY KEY, v JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+ALTER TABLE site_articles ADD COLUMN IF NOT EXISTS takeaways JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE site_articles ADD COLUMN IF NOT EXISTS why TEXT NOT NULL DEFAULT '';
+ALTER TABLE site_articles ADD COLUMN IF NOT EXISTS persp JSONB;
+ALTER TABLE site_articles ADD COLUMN IF NOT EXISTS poll JSONB;
+CREATE TABLE IF NOT EXISTS site_poll_votes (article_id BIGINT NOT NULL, device TEXT NOT NULL, choice INT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (article_id, device));`;
 let dbOk = false;
 const ready: Promise<void> = (async () => {
   if (!pool) { console.error("[site] DATABASE_URL is not set — the news website shows no articles until PostgreSQL is connected."); return; }
@@ -56,9 +61,10 @@ const LINKS = {
 const CATS: Record<string, { am: string; en: string; dot: string }> = {
   ethiopia: { am: "ኢትዮጵያ", en: "Ethiopia & Africa", dot: "#22B8CF" }, world: { am: "ዓለም", en: "World", dot: "#D4AF37" }, us: { am: "አሜሪካ", en: "U.S.", dot: "#22B8CF" },
   politics: { am: "ፖለቲካ", en: "Politics", dot: "#22B8CF" }, economy: { am: "ኢኮኖሚ", en: "Business", dot: "#D4AF37" }, tech: { am: "ቴክኖሎጂ", en: "Tech & AI", dot: "#22B8CF" },
-  sports: { am: "ስፖርት", en: "Sports", dot: "#F2C94C" }, social: { am: "ማኅበራዊ", en: "Health & Society", dot: "#D4AF37" }, news: { am: "ዜና", en: "News", dot: "#DC2626" },
+  sports: { am: "ስፖርት", en: "Sports", dot: "#F2C94C" }, social: { am: "ማኅበራዊ", en: "Health & Society", dot: "#D4AF37" },
+  viral: { am: "ቫይራል እና መዝናኛ", en: "Viral & Entertainment", dot: "#F2C94C" }, diaspora: { am: "ዲያስፖራ", en: "Diaspora", dot: "#22B8CF" }, news: { am: "ዜና", en: "News", dot: "#DC2626" },
 };
-const BAR: Record<"am" | "en", string[]> = { en: ["ethiopia", "world", "us", "politics", "economy", "tech", "sports", "social"], am: ["ethiopia", "world", "politics", "economy", "tech", "sports", "social"] };
+const BAR: Record<"am" | "en", string[]> = { en: ["ethiopia", "world", "us", "politics", "economy", "tech", "sports", "viral", "diaspora", "social"], am: ["ethiopia", "world", "politics", "economy", "tech", "sports", "viral", "diaspora", "social"] };
 const REGIONS: Record<string, { am: string; en: string }> = {
   ethiopia: { am: "ኢትዮጵያ", en: "Ethiopia" }, "east-africa": { am: "ምሥራቅ አፍሪካ", en: "East Africa" }, africa: { am: "አፍሪካ", en: "Africa" }, us: { am: "አሜሪካ", en: "U.S." },
   "middle-east": { am: "መካከለኛው ምሥራቅ", en: "Middle East" }, europe: { am: "አውሮፓ", en: "Europe" }, global: { am: "ዓለም አቀፍ", en: "Global" },
@@ -80,6 +86,11 @@ const T: Record<string, [string, string]> = {
   explainers: ["ማብራሪያዎች", "Explainers"], tips: ["ዜና ይጠቁሙን", "Share News Tips"], terms: ["የአጠቃቀም ደንብ", "Terms of Use"], adWith: ["ከእኛ ጋር ያስተዋውቁ", "Advertise with Us"],
   cookie: ["ይህ ድረ-ገጽ ቋንቋና የንባብ ቀለም ለማስታወስ ብቻ cookie ይጠቀማል።", "This site uses cookies only to remember your language and reading mode."], accept: ["እሺ", "OK"],
   sponsor: ["የስፖንሰር ቦታ", "Sponsored"], sponsorTx: ["ንግድዎን እዚህ ያስተዋውቁ — media@mmizanmedia.com", "Advertise your business here — media@mmizanmedia.com"], moreIn: ["ተጨማሪ", "More in"],
+  swipe: ["⚡ ፈጣን", "⚡ Swipe"], brevity: ["⏱ በ15 ሰከንድ ጨርሰው", "⏱ The 15-second read"], why: ["ለምን አስፈላጊ ሆነ?", "Why it matters"], listen: ["🎧 አድምጥ", "🎧 Listen"], pause: ["⏸ አቁም", "⏸ Pause"],
+  storyCard: ["📸 እንደ ካርድ አጋራ", "📸 Share as Story Card"], readFull: ["ሙሉውን አንብብ", "Read full story"], balance: ["⚖️ ሚዛን ላይ አስቀምጠው", "⚖️ The Mizan Balance"],
+  poll: ["📊 የእርስዎ አስተያየት", "📊 Live Poll"], voted: ["ስለመረጡ እናመሰግናለን", "Thanks for voting"], votes: ["ድምፅ", "votes"], top5: ["🎧 የዕለቱ 5 ዋና ዜናዎች በ2 ደቂቃ", "🎧 Today's Top 5 in 2 Minutes"],
+  quiz: ["🧠 የሳምንቱ 5 ጥያቄዎች", "🧠 Weekly News Quiz"], quizNone: ["የዚህ ሳምንት ጥያቄዎች በቅርቡ ይዘጋጃሉ።", "This week's quiz is being prepared — check back soon."], score: ["ውጤትዎ", "Your score"],
+  tryReward: ["🎁 ወደ ሚዛን ሪዋርድ", "🎁 Go to Mizan Reward"], next: ["ቀጣይ", "Next"], shareScore: ["ውጤቱን አጋራ", "Share your score"], again: ["እንደገና", "Try again"],
 };
 const t = (k: string, l: L) => (T[k] || [k, k])[l === "en" ? 1 : 0];
 const catName = (c: string, l: L) => (CATS[c] ? CATS[c][l] : c);
@@ -159,9 +170,9 @@ function isAdmin(req: Request) {
 const pwOk = (pw: string) => { if (!ADMIN_PW) return false; const a = crypto.createHash("sha256").update(pw).digest(), b = crypto.createHash("sha256").update(ADMIN_PW).digest(); return crypto.timingSafeEqual(a, b); };
 
 // ---------- article data ----------
-type Art = { id: number; status: string; lang: L; category: string; title: string; summary: string; body: string; source_name: string; source_url: string; image_id: number | null; studio_card: boolean; video_url: string; featured: boolean; breaking: boolean; views: number; published_at: string | null; updated_at: string; created_at: string; origin: string; region: string; source_title: string };
-const rowToArt = (r: any): Art => ({ ...r, id: Number(r.id), views: Number(r.views), image_id: r.image_id == null ? null : Number(r.image_id), published_at: r.published_at ? new Date(r.published_at).toISOString() : null, updated_at: new Date(r.updated_at).toISOString(), created_at: new Date(r.created_at).toISOString() });
-const COLS = "id,status,lang,category,title,summary,body,source_name,source_url,image_id,studio_card,video_url,featured,breaking,views,published_at,updated_at,created_at,origin,region,source_title";
+type Art = { id: number; status: string; lang: L; category: string; title: string; summary: string; body: string; source_name: string; source_url: string; image_id: number | null; studio_card: boolean; video_url: string; featured: boolean; breaking: boolean; views: number; published_at: string | null; updated_at: string; created_at: string; origin: string; region: string; source_title: string; takeaways: string[]; why: string; persp: { a: { label: string; text: string }; b: { label: string; text: string } } | null; poll: { q: string; opts: string[] } | null };
+const rowToArt = (r: any): Art => ({ ...r, takeaways: Array.isArray(r.takeaways) ? r.takeaways : [], why: r.why || "", persp: r.persp && r.persp.a && r.persp.b ? r.persp : null, poll: r.poll && r.poll.q && Array.isArray(r.poll.opts) && r.poll.opts.length >= 2 ? r.poll : null, id: Number(r.id), views: Number(r.views), image_id: r.image_id == null ? null : Number(r.image_id), published_at: r.published_at ? new Date(r.published_at).toISOString() : null, updated_at: new Date(r.updated_at).toISOString(), created_at: new Date(r.created_at).toISOString() });
+const COLS = "id,status,lang,category,title,summary,body,source_name,source_url,image_id,studio_card,video_url,featured,breaking,views,published_at,updated_at,created_at,origin,region,source_title,takeaways,why,persp,poll";
 async function published(lang: L, opts: { cat?: string; limit?: number; offset?: number; exclude?: number; region?: string; video?: boolean } = {}) {
   if (!dbOk) return [] as Art[];
   const args: any[] = [lang]; let w = "status='published' AND lang=$1";
@@ -183,6 +194,86 @@ function cleanInput(b: any, prev?: Art) {
     featured: !!b.featured, breaking: !!b.breaking, region: REGIONS[String(b.region)] ? String(b.region) : prev?.region || "",
   };
 }
+
+/** Smart Brevity / Balance / Poll fields (admin form or Auto-Pilot) */
+function cleanExtras(b: any) {
+  const lines = (v: any, n: number, len: number) => (Array.isArray(v) ? v : String(v || "").split(/\n+/)).map((x: any) => clip(x, len)).filter(Boolean).slice(0, n);
+  const takeaways = lines(b.takeaways, 3, 200), why = clip(b.why, 300);
+  const pa = b.persp?.a || {}, pb = b.persp?.b || {};
+  const persp = clip(pa.text, 400) && clip(pb.text, 400) ? { a: { label: clip(pa.label, 60) || "A", text: clip(pa.text, 400) }, b: { label: clip(pb.label, 60) || "B", text: clip(pb.text, 400) } } : null;
+  const opts = lines(b.poll?.opts, 3, 80), pq = clip(b.poll?.q, 160);
+  const poll = pq && opts.length >= 2 ? { q: pq, opts } : null;
+  return { takeaways, why, persp, poll };
+}
+/** box shown when an article has no stored takeaways: first sentence of the first paragraphs + the summary */
+function autoBrevity(a: Art): { takeaways: string[]; why: string } {
+  if (a.takeaways.length) return { takeaways: a.takeaways, why: a.why };
+  const first = (p: string) => (p.match(/^[\s\S]*?[.።!?](?=\s|$)/) || [p])[0].trim();
+  const paras = a.body.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  const sents = (p: string) => p.match(/[^.።!?]+[.።!?]+(?=\s|$)|[^.።!?]+$/g) || [p];
+  const pool = [...paras.map(first), ...paras.flatMap((p) => sents(p).slice(1))].map((s) => s.trim());
+  const tk: string[] = []; for (const s of pool) { if (tk.length >= 3) break; if (s.length > 20 && s.length < 260 && !tk.includes(s)) tk.push(s); }
+  return { takeaways: tk, why: a.why };
+}
+
+// ---------- live utility strip: dates + USD/ETB, EUR/ETB (open.er-api.com, refreshed every 6 h, last value kept) ----------
+let FX: { usd: number; eur: number; at: string } | null = null;
+async function refreshFx() {
+  try {
+    const r = await fetch("https://open.er-api.com/v6/latest/USD", { signal: AbortSignal.timeout(10_000) });
+    const j: any = await r.json(); const etb = Number(j?.rates?.ETB), eur = Number(j?.rates?.EUR);
+    if (j?.result === "success" && etb > 0 && eur > 0) { FX = { usd: etb, eur: etb / eur, at: new Date().toISOString() }; if (dbOk) void kvSet("fx", FX).catch(() => {}); }
+  } catch { /* keep the last value */ }
+}
+void ready.then(async () => { if (!FX && dbOk) { try { const r = await one("SELECT v FROM site_kv WHERE k='fx'"); if (r?.v?.usd) FX = r.v; } catch { /* none yet */ } } await refreshFx(); });
+setInterval(refreshFx, 6 * 3600_000).unref();
+function utilStrip(lang: L) {
+  const now = new Date(), e = ethiopian(now);
+  const greg = now.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Addis_Ababa" });
+  const et = `${ET_DAYS[e.wd]}፣ ${ET_MONTHS[e.month - 1]} ${e.day} ቀን ${e.year} ዓ.ም.`;
+  const fx = FX ? `<span>💵 USD/ETB <b>${FX.usd.toFixed(2)}</b></span><span>💶 EUR/ETB <b>${FX.eur.toFixed(2)}</b></span>` : "";
+  return `<div class="ustrip"><div class="wrap">${lang === "en" ? `<span>📅 ${greg}</span><span>${et}</span>` : `<span>📅 ${et}</span><span>${greg}</span>`}${fx}</div></div>`;
+}
+
+// shared browser code: 🎧 listen (Web Speech API), 📸 9:16 story card (canvas), 📊 poll, ⚡ swipe actions
+const CLIENT_JS = `
+function MZvoice(l){try{var vs=speechSynthesis.getVoices();for(var i=0;i<vs.length;i++)if((vs[i].lang||"").toLowerCase().indexOf(l)===0)return vs[i]}catch(e){}return null}
+var MZs={on:false,btn:null};
+function MZstop(){try{speechSynthesis.cancel()}catch(e){}MZs.on=false;if(MZs.btn){MZs.btn.textContent=MZs.btn.getAttribute("data-label");MZs.btn=null}}
+function MZspeak(parts,lang,btn,rate){if(!window.speechSynthesis)return;if(MZs.on&&MZs.btn===btn){MZstop();return}MZstop();MZs.on=true;MZs.btn=btn;if(btn)btn.textContent=btn.getAttribute("data-stop");var i=0;
+function nx(){if(!MZs.on)return;if(i>=parts.length){MZstop();return}var u=new SpeechSynthesisUtterance(parts[i++]);u.lang=lang==="am"?"am-ET":"en-US";var v=MZvoice(lang==="am"?"am":"en");if(v)u.voice=v;u.rate=rate||1;u.onend=nx;u.onerror=nx;speechSynthesis.speak(u)}nx()}
+function MZwrap(x,s,w){var words=s.split(/\\s+/),lines=[],cur="";for(var i=0;i<words.length;i++){var tt=cur?cur+" "+words[i]:words[i];if(x.measureText(tt).width>w&&cur){lines.push(cur);cur=words[i]}else cur=tt}if(cur)lines.push(cur);return lines}
+function MZcard(o,btn){var c=document.createElement("canvas");c.width=1080;c.height=1920;var x=c.getContext("2d");var F='"Noto Sans Ethiopic","Inter",sans-serif';
+var go=function(img,logo){var g=x.createLinearGradient(0,0,0,1920);g.addColorStop(0,"#0E223D");g.addColorStop(1,"#071426");x.fillStyle=g;x.fillRect(0,0,1080,1920);
+if(logo)x.drawImage(logo,70,70,120,120);x.fillStyle="#D4AF37";x.font="800 54px "+F;x.fillText("ሚዛን ሚዲያ",215,130);x.fillStyle="#A9B6C8";x.font="700 30px "+F;x.fillText("MIZAN MEDIA",217,178);
+if(img){var r=Math.max(1080/img.width,760/img.height),w=img.width*r,h=img.height*r;x.save();x.beginPath();x.rect(0,250,1080,760);x.clip();x.drawImage(img,(1080-w)/2,250+(760-h)/2,w,h);x.restore()}
+x.fillStyle="#D4AF37";x.fillRect(0,1010,1080,8);var y=1090;x.font="800 34px "+F;var cw=x.measureText(o.cat).width+48;x.fillStyle="#22B8CF";x.fillRect(70,y-44,cw,62);x.fillStyle="#071426";x.fillText(o.cat,94,y);
+y+=110;x.fillStyle="#FFFFFF";x.font="800 70px "+F;var tl=MZwrap(x,o.title,940).slice(0,6);for(var i=0;i<tl.length;i++){x.fillText(tl[i],70,y);y+=88}
+if(o.point){y+=30;x.fillStyle="#F2C94C";x.fillRect(70,y-36,8,46);x.fillStyle="#D5DEEA";x.font="600 40px "+F;var pl=MZwrap(x,o.point,900).slice(0,4);for(var j=0;j<pl.length;j++){x.fillText(pl[j],100,y);y+=56}}
+x.fillStyle="#D4AF37";x.fillRect(70,1770,940,4);x.fillStyle="#F2C94C";x.font="800 46px "+F;x.fillText("mmizanmedia.com",70,1850);
+c.toBlob(function(b){if(!b)return;var name="mizan-media-story.png";var f;try{f=new File([b],name,{type:"image/png"})}catch(e){}
+if(f&&navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f],title:o.title,text:o.title+" — mmizanmedia.com"}).catch(function(){})}
+else{var a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},2000)}
+if(btn)btn.textContent=btn.getAttribute("data-label")},"image/png")};
+if(btn){btn.setAttribute("data-label",btn.getAttribute("data-label")||btn.textContent);btn.textContent="⏳"}
+var load=function(src){return new Promise(function(res){if(!src)return res(null);var i=new Image();i.onload=function(){res(i)};i.onerror=function(){res(null)};i.src=src})};
+var fonts=document.fonts&&document.fonts.load?Promise.all([document.fonts.load("800 70px \\"Noto Sans Ethiopic\\""),document.fonts.load("600 40px \\"Noto Sans Ethiopic\\"")]).catch(function(){}):Promise.resolve();
+Promise.all([load(o.img),load(window.MZB+"/static/logo.png"),fonts]).then(function(r){go(r[0],r[1])})}
+function MZpoll(box){var id=box.getAttribute("data-id"),k="mm_poll_"+id,dev;try{dev=localStorage.getItem("mm_dev");if(!dev){dev=Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("mm_dev",dev)}}catch(e){dev="x"+Math.random().toString(36).slice(2)}
+var show=function(counts,mine){var tot=counts.reduce(function(a,b){return a+b},0)||1;var bs=box.querySelectorAll("button.o");for(var i=0;i<bs.length;i++){var pc=Math.round(counts[i]*100/tot);bs[i].querySelector(".bar").style.width=pc+"%";bs[i].querySelector(".pc").textContent=pc+"%";bs[i].disabled=true;if(i===mine)bs[i].classList.add("me")}
+box.querySelector(".tot").textContent=counts.reduce(function(a,b){return a+b},0)+" "+box.getAttribute("data-votes")+" · "+box.getAttribute("data-thanks")};
+var counts=JSON.parse(box.getAttribute("data-counts")||"[]"),m=null;try{m=localStorage.getItem(k)}catch(e){}if(m!==null)show(counts,Number(m));
+var bs=box.querySelectorAll("button.o");for(var i=0;i<bs.length;i++)(function(i){bs[i].addEventListener("click",function(){fetch(window.MZB+"/poll/"+id,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({choice:i,device:dev})}).then(function(r){return r.json()}).then(function(j){if(j&&j.counts){try{localStorage.setItem(k,String(j.mine))}catch(e){}show(j.counts,j.mine)}}).catch(function(){})})})(i)}
+function MZinit(){var d=document;var data=d.getElementById("mzdata");var D=data?JSON.parse(data.textContent):null;var canSpeak=!!window.speechSynthesis;
+var hideNoVoice=function(){var ls=d.querySelectorAll("[data-say]");for(var i=0;i<ls.length;i++){var l=ls[i].getAttribute("data-lang");if(!canSpeak||(l==="am"&&!MZvoice("am")))ls[i].style.display="none";else ls[i].style.display=""}};
+if(canSpeak){hideNoVoice();try{speechSynthesis.onvoiceschanged=hideNoVoice}catch(e){}}else hideNoVoice();
+var ss=d.querySelectorAll("[data-say]");for(var i=0;i<ss.length;i++)(function(b){b.setAttribute("data-label",b.textContent);b.addEventListener("click",function(){var r=Number(b.getAttribute("data-rate")||1);MZspeak(JSON.parse(b.getAttribute("data-say")),b.getAttribute("data-lang"),b,r)})})(ss[i]);
+var sp=d.getElementById("speed");if(sp)sp.addEventListener("click",function(){var r=sp.textContent==="1x"?1.25:1;sp.textContent=r===1?"1x":"1.25x";var lb=d.getElementById("listen");if(lb){lb.setAttribute("data-rate",r);if(MZs.on){MZstop();lb.click()}}});
+var cs=d.querySelectorAll("[data-card]");for(var j=0;j<cs.length;j++)(function(b){b.addEventListener("click",function(){MZcard(JSON.parse(b.getAttribute("data-card")),b)})})(cs[j]);
+var sh=d.querySelectorAll("[data-share]");for(var k=0;k<sh.length;k++)(function(b){b.addEventListener("click",function(){var u=b.getAttribute("data-share"),tt=b.getAttribute("data-title")||"";if(navigator.share)navigator.share({title:tt,text:tt,url:u}).catch(function(){});else window.open("https://wa.me/?text="+encodeURIComponent(tt+" "+u),"_blank")})})(sh[k]);
+var ps=d.querySelectorAll(".poll[data-id]");for(var p=0;p<ps.length;p++)MZpoll(ps[p]);
+if(/[?&]card=1/.test(location.search)){var cb=d.querySelector("[data-card]");if(cb)setTimeout(function(){cb.click()},400)}}
+`;
 
 // ---------- page shell ----------
 const CSS = `
@@ -238,7 +329,7 @@ article.story{max-width:780px;margin:0 auto}article.story h1{font-size:clamp(26p
 @media (max-width:640px){.hb .pill.gold,.hb .theme-d{display:none}.bar{gap:6px}.hb{gap:6px;flex-wrap:nowrap}.livebtn{padding:5px 9px;font-size:11.5px}}
 @media (max-width:430px){.brand>span{display:none}.icon{min-width:34px;height:34px;padding:0 7px}}
 @media (max-width:640px){.hero .ov{position:static;background:var(--card);padding:14px 16px 16px}.hero h1{color:var(--tx);font-size:23px}.hero p{color:var(--mut)}.hero .meta{color:var(--mut)}}
-nav.secbar{position:sticky;top:62px;z-index:19;background:var(--card);border-bottom:1px solid var(--line)}nav.secbar .wrap{display:flex;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}nav.secbar .wrap::-webkit-scrollbar{display:none}
+nav.secbar{position:relative;z-index:19;background:var(--card);border-bottom:1px solid var(--line)}nav.secbar .wrap{display:flex;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}nav.secbar .wrap::-webkit-scrollbar{display:none}
 nav.secbar a{padding:11px 13px;font-weight:700;font-size:14px;white-space:nowrap;border-bottom:3px solid transparent;color:var(--mut)}nav.secbar a.on,nav.secbar a:hover{border-color:var(--gold);color:var(--tx)}
 .drawer{position:fixed;inset:0;z-index:50;display:none}.drawer.open{display:block}.drawer .bg{position:absolute;inset:0;background:rgba(0,0,0,.55)}
 .drawer .pn{position:absolute;left:0;top:0;bottom:0;width:min(380px,88vw);background:var(--bg);border-right:1px solid var(--line);overflow-y:auto;padding:16px}
@@ -258,6 +349,18 @@ nav.secbar a{padding:11px 13px;font-weight:700;font-size:14px;white-space:nowrap
 .sponsor{margin:26px 0;border:1px dashed var(--line);border-radius:14px;padding:16px;text-align:center;color:var(--mut);font-size:14px}.sponsor b{display:block;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin-bottom:4px}
 .cbar{position:fixed;left:12px;right:12px;bottom:12px;z-index:40;max-width:640px;margin:0 auto;background:var(--card);border:1px solid var(--gold);border-radius:14px;padding:10px 12px;display:none;gap:10px;align-items:center;font-size:13.5px;box-shadow:0 8px 30px rgba(0,0,0,.35)}.cbar.show{display:flex}.cbar span{flex:1}
 .share a.x{font-weight:800}.cardimg{position:relative}.cardimg .brandtx{position:absolute;inset:auto 0 0 0;padding:8px 10px;font-weight:800;font-size:13px;color:#fff;background:linear-gradient(transparent,rgba(7,20,38,.85))}
+.ustrip{background:var(--bg);border-bottom:1px solid var(--line);font-size:12.5px;color:var(--mut)}.ustrip .wrap{display:flex;gap:14px;overflow-x:auto;white-space:nowrap;padding-top:5px;padding-bottom:5px;scrollbar-width:none}.ustrip b{color:var(--gold)}
+.brev{border:2px solid var(--gold);border-radius:14px;padding:12px 16px;margin:0 0 18px;background:var(--card)}.brev h3{margin:0 0 6px;font-size:15px;color:var(--gold)}.brev ul{margin:0;padding-left:20px}.brev li{margin:5px 0;font-size:16px}.brev .why{margin-top:8px;font-size:15px}.brev .why b{color:var(--cyan)}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}.tools button,.tools a{font:inherit;font-size:13.5px;font-weight:700;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);cursor:pointer}.tools .gold{background:var(--btn);color:#071426;border-color:var(--btn)}
+.bal{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0}.bal>div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}.bal b{display:block;color:var(--cyan);font-size:13px;margin-bottom:4px}.bal>div+div b{color:var(--gold)}@media (max-width:560px){.bal{grid-template-columns:1fr}}
+.poll{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:18px 0}.poll h3{margin:0 0 10px;font-size:16px}.poll button.o{display:block;width:100%;text-align:left;font:inherit;padding:10px 12px;margin:6px 0;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--tx);cursor:pointer;position:relative;overflow:hidden}
+.poll button.o .bar{position:absolute;left:0;top:0;bottom:0;background:color-mix(in srgb,var(--cyan) 28%,transparent);width:0;transition:width .5s}.poll button.o span{position:relative}.poll button.o.me{border-color:var(--gold)}.poll .pc{float:right;font-weight:800;position:relative}
+.top5{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1px solid var(--gold);border-radius:14px;padding:10px 14px;margin:0 0 14px;cursor:pointer;font-weight:800;color:var(--tx);width:100%;font-family:inherit;font-size:15px}.top5 small{color:var(--mut);font-weight:600}
+.swp{height:calc(100svh - 150px);overflow-y:auto;scroll-snap-type:y mandatory;border-radius:16px;margin:-10px -16px 0}.swp section{height:calc(100svh - 150px);scroll-snap-align:start;position:relative;display:flex;flex-direction:column;justify-content:flex-end;background:#0b1b33 center/cover no-repeat;color:#fff}
+.swp section .sh{background:linear-gradient(transparent,rgba(7,20,38,.95) 40%);padding:28px 18px 18px}.swp h2{font-size:24px;line-height:1.25;margin:8px 0}.swp p{color:#d5deea;margin:0 0 12px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.swp .act{display:flex;gap:8px;flex-wrap:wrap}.swp .act a,.swp .act button{font:inherit;font-size:13.5px;font-weight:700;padding:9px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(14,34,61,.85);color:#fff;cursor:pointer}.swp .act .gold{background:var(--btn);color:#071426;border-color:var(--btn)}
+.qz{max-width:680px;margin:0 auto}.qz .q{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}.qz .q h3{margin:0 0 10px;font-size:17px}.qz button.o{display:block;width:100%;text-align:left;font:inherit;padding:10px 12px;margin:6px 0;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--tx);cursor:pointer}
+.qz button.o.ok{border-color:#5ee0a8;background:color-mix(in srgb,#5ee0a8 18%,var(--card2))}.qz button.o.no{border-color:var(--red)}.qz .res{text-align:center;border:2px solid var(--gold);border-radius:16px;padding:22px;background:var(--card)}.qz .res .big{font-size:48px;font-weight:800;color:var(--gold)}
 .srch{display:flex;gap:8px;margin:4px 0 16px}.srch input{flex:1;font:inherit;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--tx)}
 `;
 function cardImg(a: Art, base: string) {
@@ -271,7 +374,7 @@ function shell(o: { req: Request; base: string; lang: L; title: string; desc: st
   const tick = (o.ticker || []).length
     ? `<div class="ticker" role="marquee"><b>${t("breaking", lang)}</b><div class="tr">${o.ticker!.map((a) => `<a href="${base}/a/${a.id}">${esc(a.title)}</a>`).join("")}</div></div>` : "";
   const on = (k: string) => (o.active === k ? ' class="on"' : "");
-  const bar = `<a href="${base}/"${on("home")}>${t("top", lang)}</a>${BAR[lang].map((c) => `<a href="${base}/c/${c}"${on(c)}>${catName(c, lang)}</a>`).join("")}<a href="${base}/video"${on("video")}>${t("video", lang)}</a>`;
+  const bar = `<a href="${base}/"${on("home")}>${t("top", lang)}</a><a href="${base}/swipe"${on("swipe")}>${t("swipe", lang)}</a>${BAR[lang].map((c) => `<a href="${base}/c/${c}"${on(c)}>${catName(c, lang)}</a>`).join("")}<a href="${base}/video"${on("video")}>${t("video", lang)}</a>`;
   const topics = [...BAR[lang], "news"].map((c) => `<a href="${base}/c/${c}">${catName(c, lang)}</a>`).join("") + `<a href="${base}/video">${t("video", lang)}</a>`;
   const regions = Object.keys(REGIONS).map((r) => `<a href="${base}/r/${r}">${REGIONS[r][lang]}</a>`).join("");
   return `<!doctype html><html lang="${lang}" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -290,12 +393,12 @@ ${tick}<header class="top"><div class="wrap bar"><button class="icon" id="mbtn" 
 <span class="lang"><a href="${alt("en")}"${lang === "en" ? ' class="on"' : ""}>EN</a><a href="${alt("am")}"${lang === "am" ? ' class="on"' : ""}>አማ</a></span>
 <button class="icon theme-d" id="theme" title="${t("readMode", lang)}" aria-label="${t("readMode", lang)}">◐</button>
 <a class="pill gold" href="${LINKS.reward}" target="_blank" rel="noopener">🎁 ${t("reward", lang)}</a></div></div>
-<nav class="secbar" aria-label="${t("menu", lang)}"><div class="wrap">${bar}</div></nav></header>
+<nav class="secbar" aria-label="${t("menu", lang)}"><div class="wrap">${bar}</div></nav></header>${utilStrip(lang)}
 <div class="drawer" id="drw" aria-hidden="true"><div class="bg" id="dbg"></div><div class="pn"><div class="row" style="display:flex;justify-content:space-between;align-items:center"><a class="brand" href="${base}/"><img src="${base}/static/logo.png" alt="" width="36" height="36"><span>ሚዛን ሚዲያ<small>MIZAN MEDIA</small></span></a><button class="icon" id="dx" aria-label="Close">✕</button></div>
 <form action="${base}/search" method="get" role="search"><input type="search" name="q" id="dq" placeholder="${t("searchPh", lang)}" aria-label="${t("search", lang)}"><button class="btn" type="submit">🔍</button></form>
 <details open><summary>${t("topics", lang)}</summary><div class="cols">${topics}</div></details>
 <details><summary>${t("regions", lang)}</summary><div class="cols">${regions}</div></details>
-<details><summary>${t("programs", lang)}</summary><div class="one"><a href="${base}/video">${t("studio", lang)}</a><a href="${LINKS.youtube}" target="_blank" rel="noopener">${t("explainers", lang)} · YouTube</a><a href="${LINKS.reward}" target="_blank" rel="noopener">🎁 ${t("reward", lang)}</a></div></details>
+<details><summary>${t("programs", lang)}</summary><div class="one"><a href="${base}/swipe">${t("swipe", lang)}</a><a href="${base}/quiz">${t("quiz", lang)}</a><a href="${base}/video">${t("studio", lang)}</a><a href="${LINKS.youtube}" target="_blank" rel="noopener">${t("explainers", lang)} · YouTube</a><a href="${LINKS.reward}" target="_blank" rel="noopener">🎁 ${t("reward", lang)}</a></div></details>
 <details><summary>${t("company", lang)}</summary><div class="one"><a href="${base}/about">${t("about", lang)}</a><a href="${base}/#advertise">${t("adWith", lang)}</a><a href="${base}/contact">${t("tips", lang)}</a><a href="${base}/editorial">${t("editorial", lang)}</a><a href="${base}/contact">${t("contact", lang)}</a><a href="${base}/privacy">${t("privacy", lang)}</a><a href="${base}/terms">${t("terms", lang)}</a></div></details>
 <div class="row" style="display:flex;gap:8px;margin-top:14px"><span class="lang"><a href="${alt("en")}"${lang === "en" ? ' class="on"' : ""}>EN</a><a href="${alt("am")}"${lang === "am" ? ' class="on"' : ""}>አማ</a></span><button class="icon" id="theme2">◐ ${t("readMode", lang)}</button></div></div></div>
 <main><div class="wrap">${o.body}</div></main>
@@ -303,11 +406,13 @@ ${tick}<header class="top"><div class="wrap bar"><button class="icon" id="mbtn" 
 <div><a href="${base}/about">${t("about", lang)}</a> · <a href="${base}/editorial">${t("editorial", lang)}</a> · <a href="${base}/privacy">${t("privacy", lang)}</a> · <a href="${base}/terms">${t("terms", lang)}</a> · <a href="${base}/contact">${t("contact", lang)}</a> · <a href="${base}/rss.xml?lang=${lang}">RSS</a><br>
 <a href="${LINKS.youtube}" target="_blank" rel="noopener">YouTube</a> · <a href="${LINKS.tiktok}" target="_blank" rel="noopener">TikTok</a> · <a href="${LINKS.telegram}" target="_blank" rel="noopener">Telegram</a> · <a href="${LINKS.facebook}" target="_blank" rel="noopener">Facebook</a> · <a href="mailto:contact@mmizanmedia.com">Email</a></div></div></footer>
 <div class="cbar" id="cbar" role="dialog" aria-label="Cookies"><span>${t("cookie", lang)} <a href="${base}/privacy" style="color:var(--cyan)">${t("privacy", lang)}</a></span><button class="btn" id="cok" style="padding:7px 14px">${t("accept", lang)}</button></div>
+<script nonce="${nonce}">${CLIENT_JS}</script>
 <script nonce="${nonce}">(function(){var d=document,dr=d.getElementById("drw"),mb=d.getElementById("mbtn");function op(f){dr.classList.add("open");dr.setAttribute("aria-hidden","false");mb.setAttribute("aria-expanded","true");if(f)setTimeout(function(){d.getElementById("dq").focus()},50)}function cl(){dr.classList.remove("open");dr.setAttribute("aria-hidden","true");mb.setAttribute("aria-expanded","false")}
 mb.addEventListener("click",function(){op(false)});d.getElementById("sbtn").addEventListener("click",function(){op(true)});d.getElementById("dx").addEventListener("click",cl);d.getElementById("dbg").addEventListener("click",cl);d.addEventListener("keydown",function(e){if(e.key==="Escape")cl()});
 function tg(){var h=d.documentElement,n=h.dataset.theme==="light"?"dark":"light";h.dataset.theme=n;try{localStorage.setItem("mm_theme",n)}catch(e){}}d.getElementById("theme").addEventListener("click",tg);d.getElementById("theme2").addEventListener("click",tg);
 try{document.cookie="ml=${lang};path=/;max-age=31536000;samesite=lax"}catch(e){}
 var cb=d.getElementById("cbar");try{if(!localStorage.getItem("mm_ck"))cb.classList.add("show")}catch(e){}d.getElementById("cok").addEventListener("click",function(){cb.classList.remove("show");try{localStorage.setItem("mm_ck","1")}catch(e){}});
+window.MZB=${JSON.stringify(base)};MZinit();
 var cp=d.getElementById("copy");if(cp)cp.addEventListener("click",function(){var u=cp.getAttribute("data-u");(navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(function(){cp.textContent=cp.getAttribute("data-ok")},function(){prompt("",u)})});})();</script>
 </body></html>`;
 }
@@ -374,6 +479,12 @@ const AP_FEEDS: { name: string; url: string; cat: string; region: string }[] = [
   { name: "TechCrunch", url: "https://techcrunch.com/feed/", cat: "tech", region: "global" },
   { name: "BBC Sport", url: "https://feeds.bbci.co.uk/sport/rss.xml", cat: "sports", region: "global" },
   { name: "ESPN", url: "https://www.espn.com/espn/rss/news", cat: "sports", region: "us" },
+  // Viral & Entertainment + Diaspora
+  { name: "BBC News", url: "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml", cat: "viral", region: "global" },
+  { name: "Africanews", url: "https://www.africanews.com/feed/rss?themes=culture", cat: "viral", region: "africa" },
+  { name: "AllAfrica", url: "https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=site:allafrica.com+(music+OR+film+OR+festival+OR+artist+OR+viral)+when:3d", cat: "viral", region: "africa" },
+  { name: "AllAfrica", url: "https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=site:allafrica.com+diaspora+when:5d", cat: "diaspora", region: "africa" },
+  { name: "Ethiopian diaspora news", url: "https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=%22Ethiopian+diaspora%22+OR+%22Ethiopian-American%22+OR+%22Ethiopian+community%22+when:7d", cat: "diaspora", region: "ethiopia" },
 ];
 const kvGet = async <T>(k: string, d: T): Promise<T> => { try { const r = dbOk ? await one("SELECT v FROM site_kv WHERE k=$1", [k]) : null; return r ? (r.v as T) : d; } catch { return d; } };
 const kvSet = (k: string, v: any) => q("INSERT INTO site_kv(k,v,updated_at) VALUES ($1,$2,now()) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()", [k, JSON.stringify(v)]);
@@ -385,11 +496,11 @@ async function apFeed(f: (typeof AP_FEEDS)[number]) {
   try {
     const r = await fetch(f.url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; MizanMediaNews/1.0; +https://mmizanmedia.com)" }, signal: AbortSignal.timeout(12_000) });
     const xml = (await r.text()).slice(0, 3_000_000);
-    return Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 15).map((m) => {
+    return Array.from(xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/g)).slice(0, 15).map((m) => {
       const g = (tag: string) => (m[1].match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`)) || [])[1] || "";
       const title = stripTags(g("title")).replace(/\s+[-–|]\s+(ENA|Ethiopian News Agency)[^-–|]*$/i, "").trim();
       const pub = new Date(stripTags(g("pubDate")) || stripTags(g("dc:date")) || Date.now());
-      return { feed: f, title, link: stripTags(g("link")), at: isNaN(+pub) ? new Date() : pub, rss: stripTags(g("content:encoded")) };
+      return { feed: f, title, link: stripTags(g("link")).replace(/^http:\/\//, "https://"), at: isNaN(+pub) ? new Date() : pub, rss: stripTags(g("content:encoded")) };
     }).filter((x) => x.title.length > 20 && /^https:\/\//.test(x.link));
   } catch { return []; }
 }
@@ -415,6 +526,12 @@ function apChecks(o: any, src: string): string[] {
   if (shared > 3) p.push("several passages are copied word for word from the source — rewrite them in your own words");
   if (!CATS[String(o?.category)] || o?.category === "news") p.push("category must be one of the listed keys");
   if (!REGIONS[String(o?.region)]) p.push("region must be one of the listed keys");
+  const tk: string[] = Array.isArray(o?.takeaways) ? o.takeaways.map((x: any) => String(x || "").trim()).filter(Boolean) : [];
+  if (tk.length !== 3) p.push("give exactly 3 takeaways");
+  if (!String(o?.why || "").trim()) p.push("give a one-sentence \"why\"");
+  const extra = [...tk, String(o?.why || ""), JSON.stringify(o?.perspectives || ""), JSON.stringify(o?.poll || "")].join("\n");
+  if (/[\u1200-\u139F]/.test(extra)) p.push("takeaways/why/poll must be English only");
+  const inv2 = inventedNumbers([...tk, String(o?.why || ""), JSON.stringify(o?.perspectives || "")].join("\n"), src); if (inv2.length) p.push(`numbers not in the source (takeaways/why/perspectives): ${inv2.slice(0, 6).join(", ")}`);
   return p;
 }
 // topic beats geography: an Ethiopian bank / tech / sport story goes to Business / Tech & AI / Sports (its region stays "ethiopia")
@@ -469,19 +586,25 @@ SOURCE (${c.feed.name}):
 ${src}
 === END ===
 Rules: report ONLY facts in the source — every number, name, title, place and date exactly as in the source; no outside background, no guesses, no opinion. Write in your OWN words and sentence structure — never copy sentences (short direct quotes of officials may stay in quotation marks). Neutral, clear, professional; attribute claims ("according to ${c.feed.name}", "officials said"). 3–5 paragraphs of 2–4 sentences, 150–450 words in total. Headline: factual, 20–110 characters, no clickbait. Summary: 1–2 sentences.
-Choose "category" by TOPIC first, from: ${cats}. Business, markets, banks, currency, debt, trade and finance = "economy"; technology, telecom, internet and AI = "tech"; sport = "sports"; health, education and society = "social" — even when the story is about Ethiopia or Africa. Use "ethiopia" only for other Ethiopia/Africa news (politics, security, government, diplomacy, general news), "us" for other U.S. domestic news, "world" for other international news. The source section suggests "${c.feed.cat}".
+Choose "category" by TOPIC first, from: ${cats}. Entertainment, music, film, celebrities, culture and viral/trending human-interest stories = "viral"; stories mainly about Ethiopians or Africans living abroad and their communities (diaspora) = "diaspora". Business, markets, banks, currency, debt, trade and finance = "economy"; technology, telecom, internet and AI = "tech"; sport = "sports"; health, education and society = "social" — even when the story is about Ethiopia or Africa. Use "ethiopia" only for other Ethiopia/Africa news (politics, security, government, diplomacy, general news), "us" for other U.S. domestic news, "world" for other international news. The source section suggests "${c.feed.cat}".
 Choose "region" from: ${regs} — the place the story is about (an Ethiopian bank story is category "economy" with region "ethiopia").
 "breaking": true only for a major, urgent event (disaster, war escalation, head-of-state change); otherwise false.
-Return JSON: {"title":"...","summary":"...","paragraphs":["...","...","..."],"category":"...","region":"...","breaking":false}`;
+Also write, from the same source facts only:
+"takeaways": exactly 3 very short key points (each under 20 words);
+"why": ONE sentence — why this matters to readers;
+"perspectives": ONLY if the source itself reports two different sides/positions, {"a":{"label":"short side name","text":"that side's position, 1–2 sentences"},"b":{...}} — otherwise null (never invent a side);
+"poll": one short neutral reader question about the story with 2–3 short answer options, e.g. {"q":"...","options":["...","..."]} (no loaded or offensive wording).
+Return JSON: {"title":"...","summary":"...","paragraphs":["...","...","..."],"category":"...","region":"...","breaking":false,"takeaways":["...","...","..."],"why":"...","perspectives":null,"poll":{"q":"...","options":["...","..."]}}`;
       try {
         let o = await AIH.llmJSON(AP_SYS, prompt), bad = apChecks(o, src);
         if (bad.length) { o = await AIH.llmJSON(AP_SYS, `${prompt}\n\nYour previous draft failed these checks — fix every one:\n- ${bad.join("\n- ")}`); bad = apChecks(o, src); }
         if (bad.length) { log.skipped++; log.items.push({ title: c.title, source: c.feed.name, why: bad.join("; ").slice(0, 200) }); continue; }
         const paras = o.paragraphs.map((x: any) => String(x).trim()).filter(Boolean);
         o.category = topicCategory(String(o.category), `${o.title} ${o.title} ${o.summary} ${paras.join(" ")}`);
-        const row = await one(`INSERT INTO site_articles(status,lang,category,region,title,summary,body,source_name,source_url,source_title,studio_card,breaking,origin,published_at)
-          VALUES ('published','en',$1,$2,$3,$4,$5,$6,$7,$8,true,$9,'autopilot',now()) RETURNING id`,
-          [o.category, o.region, clip(o.title, 220), clip(o.summary, 600), clip(paras.join("\n"), 40000), c.feed.name, clip(r.url || c.link, 500), clip(c.title, 300), !!o.breaking]);
+        const ex = cleanExtras({ takeaways: o.takeaways, why: o.why, persp: o.perspectives, poll: o.poll ? { q: o.poll.q, opts: o.poll.options } : null });
+        const row = await one(`INSERT INTO site_articles(status,lang,category,region,title,summary,body,source_name,source_url,source_title,studio_card,breaking,origin,published_at,takeaways,why,persp,poll)
+          VALUES ('published','en',$1,$2,$3,$4,$5,$6,$7,$8,true,$9,'autopilot',now(),$10,$11,$12,$13) RETURNING id`,
+          [o.category, o.region, clip(o.title, 220), clip(o.summary, 600), clip(paras.join("\n"), 40000), c.feed.name, clip(r.url || c.link, 500), clip(c.title, 300), !!o.breaking, JSON.stringify(ex.takeaways), ex.why, ex.persp ? JSON.stringify(ex.persp) : null, ex.poll ? JSON.stringify(ex.poll) : null]);
         log.published++; log.items.push({ title: String(o.title), id: Number(row.id), cat: String(o.category), source: c.feed.name });
       } catch (e: any) { log.skipped++; log.items.push({ title: c.title, source: c.feed.name, why: `writer error: ${String(e?.message || e).slice(0, 120)}` }); }
     }
@@ -492,6 +615,34 @@ Return JSON: {"title":"...","summary":"...","paragraphs":["...","...","..."],"ca
   }
   return log;
 }
+// 🧠 weekly quiz: 5 multiple-choice questions from this week's English stories
+type Quiz = { at: string; questions: { q: string; opts: string[]; a: number; id?: number }[] };
+async function buildQuiz(): Promise<Quiz> {
+  if (!dbOk) throw new Error("database not connected");
+  if (!AIH) throw new Error("text model not ready");
+  const rows = await q("SELECT id, title, summary, body FROM site_articles WHERE status='published' AND lang='en' AND published_at > now() - interval '7 days' ORDER BY views DESC, published_at DESC LIMIT 12");
+  if (rows.length < 3) throw new Error("not enough English stories this week (need 3+)");
+  const src = rows.map((r: any) => `[#${r.id}] ${r.title}\n${r.summary}\n${String(r.body).slice(0, 900)}`).join("\n\n");
+  const prompt = `From these news stories published this week, write a 5-question multiple-choice news quiz. Each question tests ONE clear fact stated in a story (no trick questions, no opinions, nothing graphic). 3 options each, exactly one correct; wrong options plausible but clearly wrong per the story.
+STORIES:
+${src}
+Return JSON: {"questions":[{"q":"...","options":["...","...","..."],"answer":0,"story":123}]}  ("answer" = index of the correct option; "story" = the [#id] it comes from)`;
+  const ids = new Set(rows.map((r: any) => Number(r.id)));
+  const o = await AIH.llmJSON(AP_SYS, prompt);
+  const qs = (Array.isArray(o?.questions) ? o.questions : []).map((x: any) => {
+    const opts = (Array.isArray(x?.options) ? x.options : []).map((s: any) => clip(s, 120)).filter(Boolean).slice(0, 4);
+    const a = Number(x?.answer), id = Number(x?.story);
+    return { q: clip(x?.q, 220), opts, a, id: ids.has(id) ? id : undefined };
+  }).filter((x: any) => x.q && x.opts.length >= 2 && x.a >= 0 && x.a < x.opts.length && !/[\u1200-\u139F]/.test(x.q + x.opts.join(""))).slice(0, 5);
+  if (qs.length < 3) throw new Error("quiz writer returned too few valid questions");
+  const quiz: Quiz = { at: new Date().toISOString(), questions: qs };
+  await kvSet("quiz_en", quiz);
+  return quiz;
+}
+// refresh the quiz once a week (checked every 6 hours)
+setInterval(async () => { try { if (!dbOk || !AIH) return; const qz = await kvGet<Quiz | null>("quiz_en", null); if (!qz || Date.now() - +new Date(qz.at) > 7 * 86400_000) await buildQuiz(); } catch { /* next time */ } }, 6 * 3600_000).unref();
+setTimeout(async () => { try { if (dbOk && AIH && !(await kvGet<Quiz | null>("quiz_en", null))) await buildQuiz(); } catch { /* later */ } }, 6 * 60_000).unref();
+
 // scheduler: checks every 5 minutes whether a run is due (first run a few minutes after start)
 setTimeout(() => {
   const tick = async () => {
@@ -534,7 +685,7 @@ export function registerSite(app: Express) {
   R.get("/robots.txt", (req, res) => { res.type("text").send(`User-agent: *\nAllow: /\nDisallow: ${base(req)}/admin\nDisallow: ${base(req)}/search\nSitemap: ${originOf(req)}${base(req)}/sitemap.xml\n`); });
   R.get("/sitemap.xml", wrap(async (req, res) => {
     const o = originOf(req) + base(req); const rows = dbOk ? await q("SELECT id, updated_at FROM site_articles WHERE status='published' ORDER BY published_at DESC LIMIT 2000") : [];
-    const urls = ["/", ...Object.keys(CATS).map((c) => `/c/${c}`), "/video", ...Object.keys(REGIONS).map((r) => `/r/${r}`), "/about", "/editorial", "/privacy", "/terms", "/contact"].map((p) => `<url><loc>${o}${p}</loc></url>`)
+    const urls = ["/", ...Object.keys(CATS).map((c) => `/c/${c}`), "/video", "/swipe", "/quiz", ...Object.keys(REGIONS).map((r) => `/r/${r}`), "/about", "/editorial", "/privacy", "/terms", "/contact"].map((p) => `<url><loc>${o}${p}</loc></url>`)
       .concat(rows.map((r) => `<url><loc>${o}/a/${r.id}</loc><lastmod>${new Date(r.updated_at).toISOString()}</lastmod></url>`));
     res.type("application/xml").send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`);
   }));
@@ -557,10 +708,11 @@ export function registerSite(app: Express) {
     if (feat) {
       const grid = rest.slice(0, 6), shown = [feat.id, ...grid.map((a) => a.id)];
       const tr = await trending(lang);
-      const blockCats = ["ethiopia", "world", "economy", "tech", "sports"];
+      const blockCats = ["ethiopia", "world", "economy", "tech", "sports", "viral", "diaspora"];
       const blocks = (await Promise.all(blockCats.map(async (c) => ({ c, list: (await published(lang, { cat: c, limit: 6 })).filter((a) => !shown.includes(a.id)).slice(0, 4) }))))
         .filter((x) => x.list.length).map((x) => `<section class="blk"><div class="hd"><div class="h2">${catName(x.c, lang)}</div><a class="va" href="${b}/c/${x.c}">${t("viewAll", lang)}</a></div><div class="rows">${x.list.map((a) => rowHtml(a, b, lang)).join("")}</div></section>`).join("");
-      top = `<a class="hero" href="${b}/a/${feat.id}"><img src="${cardImg(feat, b)}" alt=""><div class="ov"><span class="chip"><i style="background:${CATS[feat.category]?.dot}"></i>${catName(feat.category, lang)}</span>${feat.breaking ? ` <span class="live"><i></i>LIVE · ${t("breaking", lang)}</span>` : ""}
+      const t5 = all.slice(0, 5), parts = [lang === "en" ? "Mizan Media. Today's top five stories." : "ሚዛን ሚዲያ። የዕለቱ አምስት ዋና ዜናዎች።", ...t5.flatMap((a, i) => [`${i + 1}. ${a.title}.`, a.summary])].filter(Boolean);
+      top = `<button class="top5" data-say="${esc(JSON.stringify(parts))}" data-lang="${lang}" data-stop="⏸ ${t("top5", lang).replace(/^🎧\s*/, "")}">${t("top5", lang)} <small>▶</small></button><a class="hero" href="${b}/a/${feat.id}"><img src="${cardImg(feat, b)}" alt=""><div class="ov"><span class="chip"><i style="background:${CATS[feat.category]?.dot}"></i>${catName(feat.category, lang)}</span>${feat.breaking ? ` <span class="live"><i></i>LIVE · ${t("breaking", lang)}</span>` : ""}
 <h1>${esc(feat.title)}</h1>${feat.summary ? `<p>${esc(feat.summary)}</p>` : ""}<div class="meta">${ago(feat.published_at, lang)}${feat.source_name ? ` · ${t("source", lang)}${lang === "en" ? ":" : "፦"} ${esc(feat.source_name)}` : ""}</div></div></a>
 ${grid.length ? `<div class="g2">${grid.map((a) => cardHtml(a, b, lang)).join("")}</div>` : ""}
 <div class="cols2"><div>${blocks || ""}</div><aside>${trendHtml(tr, b, lang)}${sponsor(lang)}</aside></div>`;
@@ -631,6 +783,18 @@ ${list.length ? `<div class="grid">${list.map((a) => cardHtml(a, b, lang)).join(
     const enc = encodeURIComponent(url), encT = encodeURIComponent(a.title);
     const desc = a.summary || a.body.slice(0, 200);
     const ogImage = a.image_id ? `${origin}${b}/i/${a.image_id}.jpg` : `${origin}${b}/static/og.jpg`;
+    const brev = autoBrevity(a), colon = lang === "en" ? ":" : "፦";
+    const say = JSON.stringify([a.title, a.summary, ...a.body.split(/\n+/)].map((s) => s.trim()).filter(Boolean));
+    const card = JSON.stringify({ title: a.title, cat: catName(a.category, lang), point: brev.takeaways[0] || a.summary.slice(0, 180), img: cardImg(a, b) });
+    const brevBox = brev.takeaways.length ? `<div class="brev"><h3>${t("brevity", lang)}</h3><ul>${brev.takeaways.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${brev.why ? `<div class="why"><b>${t("why", lang)}${colon}</b> ${esc(brev.why)}</div>` : ""}</div>` : "";
+    const tools = `<div class="tools"><button id="listen" data-say="${esc(say)}" data-lang="${lang}" data-stop="${t("pause", lang)}">${t("listen", lang)}</button><button id="speed" data-say-speed>1x</button><button class="gold" data-card="${esc(card)}">${t("storyCard", lang)}</button></div>`;
+    const bal = a.persp ? `<div class="h2">${t("balance", lang)}</div><div class="bal"><div><b>${esc(a.persp.a.label)}</b>${esc(a.persp.a.text)}</div><div><b>${esc(a.persp.b.label)}</b>${esc(a.persp.b.text)}</div></div>` : "";
+    let pollBox = "";
+    if (a.poll) {
+      const counts = a.poll.opts.map(() => 0);
+      for (const r of await q("SELECT choice, COUNT(*)::int AS n FROM site_poll_votes WHERE article_id=$1 GROUP BY choice", [a.id])) if (counts[r.choice] !== undefined) counts[r.choice] = Number(r.n);
+      pollBox = `<div class="poll" data-id="${a.id}" data-counts="${esc(JSON.stringify(counts))}" data-votes="${t("votes", lang)}" data-thanks="${t("voted", lang)}"><h3>${t("poll", lang)}${colon} ${esc(a.poll.q)}</h3>${a.poll.opts.map((o) => `<button class="o"><span class="bar"></span><span>${esc(o)}</span><span class="pc"></span></button>`).join("")}<div class="meta tot"></div></div>`;
+    }
     html(res, shell({ req, base: b, lang, nonce: nonceOf(res), path: `/a/${a.id}`, active: a.category, ticker: await ticker(lang), type: "article", ogImage,
       title: `${a.title} · ሚዛን ሚዲያ`, desc,
       jsonld: { "@context": "https://schema.org", "@type": "NewsArticle", headline: a.title.slice(0, 110), description: desc, image: [ogImage], datePublished: a.published_at, dateModified: a.updated_at, inLanguage: lang, mainEntityOfPage: url, articleSection: catName(a.category, lang), isAccessibleForFree: true, ...(a.source_name ? { isBasedOn: a.source_url || a.source_name } : {}),
@@ -639,11 +803,50 @@ ${list.length ? `<div class="grid">${list.map((a) => cardHtml(a, b, lang)).join(
 <span class="chip"><i style="background:${CATS[a.category]?.dot}"></i>${catName(a.category, lang)}</span>${a.breaking ? ` <span class="bk">${t("breaking", lang)}</span>` : ""}
 <h1>${esc(a.title)}</h1>${a.summary ? `<p class="lede">${esc(a.summary)}</p>` : ""}
 <div class="byline"><span>🗓 ${t("published", lang)}${lang === "en" ? ":" : "፦"} ${esc(dates(a.published_at, lang))}</span><span>⏱ ${readMin(a.body)} ${t("readMin", lang)}</span><span>👁 ${a.views.toLocaleString("en-US")} ${lang === "en" && a.views === 1 ? "view" : t("views", lang)}</span>${a.source_name ? `<span>📰 ${t("source", lang)}${lang === "en" ? ":" : "፦"} ${esc(a.source_name)}</span>` : ""}</div>
-${media}${photo}<div class="body">${paras}</div>
+${tools}${brevBox}${media}${photo}<div class="body">${paras}</div>${bal}${pollBox}
 ${a.source_name || a.source_url ? `<div class="src"><b>${t("source", lang)}${lang === "en" ? ":" : "፦"}</b> ${a.source_url ? `<a href="${esc(a.source_url)}" target="_blank" rel="noopener nofollow" style="color:var(--cyan)">${esc(a.source_name || a.source_url)}</a>` : esc(a.source_name)}</div>` : ""}
 <div class="share"><span class="meta" style="margin:0;align-self:center">${t("share", lang)}${lang === "en" ? ":" : "፦"}</span><a href="https://www.facebook.com/sharer/sharer.php?u=${enc}" target="_blank" rel="noopener">Facebook</a><a href="https://t.me/share/url?url=${enc}&text=${encT}" target="_blank" rel="noopener">Telegram</a><a href="https://wa.me/?text=${encT}%20${enc}" target="_blank" rel="noopener">WhatsApp</a><a class="x" href="https://twitter.com/intent/tweet?url=${enc}&text=${encT}" target="_blank" rel="noopener">X</a><button id="copy" data-u="${esc(url)}" data-ok="${t("copied", lang)}">${t("copy", lang)}</button></div></article>
 ${rel.length + more.length ? `<div class="h2">${t("related", lang)}</div><div class="grid">${rel.concat(more).map((x) => cardHtml(x, b, lang)).join("")}</div>` : ""}
 <div style="max-width:780px;margin:0 auto">${trendHtml(await trending(lang, [a.id]), b, lang)}</div>` }));
+  }));
+
+  R.post("/poll/:id", express.json({ limit: "1kb" }), wrap(async (req, res) => {
+    const id = Number(req.params.id) || 0, choice = Number(req.body?.choice), dev = String(req.body?.device || "").replace(/[^a-z0-9]/gi, "").slice(0, 64);
+    if (!dbOk || !id || dev.length < 6) return res.status(400).json({ message: "bad request" });
+    if (limited("poll:" + ipOf(req), 60, 3600_000)) return res.status(429).json({ message: "too many votes" });
+    const r = await one("SELECT poll FROM site_articles WHERE id=$1 AND status='published'", [id]);
+    const opts = r?.poll?.opts; if (!Array.isArray(opts) || !(choice >= 0 && choice < opts.length)) return res.status(400).json({ message: "bad choice" });
+    await q("INSERT INTO site_poll_votes(article_id, device, choice) VALUES ($1,$2,$3) ON CONFLICT (article_id, device) DO NOTHING", [id, dev, choice]);
+    const mine = Number((await one("SELECT choice FROM site_poll_votes WHERE article_id=$1 AND device=$2", [id, dev]))?.choice ?? choice);
+    const counts = opts.map(() => 0); for (const x of await q("SELECT choice, COUNT(*)::int AS n FROM site_poll_votes WHERE article_id=$1 GROUP BY choice", [id])) if (counts[x.choice] !== undefined) counts[x.choice] = Number(x.n);
+    res.setHeader("Cache-Control", "no-store"); res.json({ counts, mine });
+  }));
+
+  // ⚡ swipe feed
+  R.get("/swipe", sec, wrap(async (req, res) => {
+    const lang = langOf(req), b = base(req), list = await published(lang, { limit: 30 });
+    const secs = list.map((a) => { const sum = a.summary || a.body.slice(0, 220); const card = JSON.stringify({ title: a.title, cat: catName(a.category, lang), point: autoBrevity(a).takeaways[0] || sum.slice(0, 180), img: cardImg(a, b) });
+      return `<section style="background-image:url('${cardImg(a, b)}')"><div class="sh"><span class="chip" style="color:#F2C94C"><i style="background:${CATS[a.category]?.dot}"></i>${catName(a.category, lang)}</span>${a.breaking ? ` <span class="live"><i></i>LIVE</span>` : ""}
+<h2>${esc(a.title)}</h2><p>${esc(sum)}</p><div class="meta" style="color:#c2cede;margin-bottom:10px">${ago(a.published_at, lang)}${a.source_name ? ` · ${esc(a.source_name)}` : ""}</div>
+<div class="act"><a class="gold" href="${b}/a/${a.id}">${t("readFull", lang)}</a><button data-card="${esc(card)}">📸 Story Card</button><button data-say="${esc(JSON.stringify([a.title, sum]))}" data-lang="${lang}" data-stop="${t("pause", lang)}">${t("listen", lang)}</button><button data-share="${esc(originOf(req) + b + "/a/" + a.id)}" data-title="${esc(a.title)}">↗ ${t("share", lang)}</button></div></div></section>`; }).join("");
+    html(res, shell({ req, base: b, lang, nonce: nonceOf(res), path: "/swipe", active: "swipe", title: `${t("swipe", lang)} · ሚዛን ሚዲያ`, desc: lang === "en" ? "Swipe through today's news — Mizan Media" : "የዕለቱን ዜናዎች በፍጥነት ያንሸራትቱ — ሚዛን ሚዲያ",
+      body: list.length ? `<div class="swp">${secs}</div>` : `<div class="empty">${t("emptyHome", lang)}</div>` }), 200, "public, max-age=60");
+  }));
+
+  // 🧠 weekly quiz (built from the week's English stories)
+  R.get("/quiz", sec, wrap(async (req, res) => {
+    const lang = langOf(req), b = base(req), qz = await kvGet<Quiz | null>("quiz_en", null);
+    const body = qz && qz.questions?.length ? `<div class="qz"><div class="h2">${t("quiz", lang)}</div><p class="meta">${lang === "en" ? "Five questions from this week's Mizan Media stories." : "ከዚህ ሳምንት የሚዛን ሚዲያ የእንግሊዝኛ ዜናዎች የተዘጋጁ 5 ጥያቄዎች።"}</p>
+<script type="application/json" id="qzdata">${JSON.stringify(qz.questions).replace(/</g, "\\u003c")}</script><div id="qzq"></div><div id="qzr" class="res" style="display:none"><div class="meta">${t("score", lang)}</div><div class="big" id="qzs"></div><b>Mizan Media Weekly Quiz</b>
+<div class="tools" style="justify-content:center;margin-top:14px"><button class="gold" id="qzcard">📸 ${t("shareScore", lang)}</button><button id="qzsh">↗ ${t("share", lang)}</button><a class="gold" href="${LINKS.reward}" target="_blank" rel="noopener">${t("tryReward", lang)}</a><button id="qzag">${t("again", lang)}</button></div></div></div>
+<script nonce="${nonceOf(res)}">(function(){var Q=JSON.parse(document.getElementById("qzdata").textContent),box=document.getElementById("qzq"),sc=0,done=0;function el(t,x,c){var e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e}
+function draw(){box.textContent="";sc=0;done=0;document.getElementById("qzr").style.display="none";Q.forEach(function(q,n){var d=el("div",null,"q");d.appendChild(el("h3",(n+1)+". "+q.q));q.opts.forEach(function(o,i){var bt=el("button",o,"o");bt.onclick=function(){if(d.dataset.done)return;d.dataset.done="1";done++;if(i===q.a){sc++;bt.classList.add("ok")}else{bt.classList.add("no");d.querySelectorAll("button.o")[q.a].classList.add("ok")}
+if(q.id){var a=el("a","→ "+${JSON.stringify(lang === "en" ? "Read the story" : "ዜናውን ያንብቡ")});a.href=${JSON.stringify(b)}+"/a/"+q.id;a.style.color="var(--cyan)";a.style.fontSize="13px";d.appendChild(a)}if(done===Q.length)fin()};d.appendChild(bt)});box.appendChild(d)})}
+function fin(){var r=document.getElementById("qzr");document.getElementById("qzs").textContent=sc+"/"+Q.length;r.style.display="";r.scrollIntoView({behavior:"smooth"})}
+var txt=function(){return sc+"/"+Q.length+" — Mizan Media Weekly Quiz"};document.getElementById("qzcard").onclick=function(){MZcard({title:txt(),cat:"🧠 QUIZ",point:${JSON.stringify(lang === "en" ? "Test your news knowledge at mmizanmedia.com/quiz" : "የዜና እውቀትዎን በmmizanmedia.com/quiz ይፈትኑ")},img:null},this)};
+document.getElementById("qzsh").onclick=function(){var u=location.origin+${JSON.stringify(b)}+"/quiz";if(navigator.share)navigator.share({title:txt(),text:txt(),url:u}).catch(function(){});else window.open("https://wa.me/?text="+encodeURIComponent(txt()+" "+u),"_blank")};
+document.getElementById("qzag").onclick=function(){draw();window.scrollTo(0,0)};draw()})();</script>` : `<div class="empty">${t("quizNone", lang)}</div>`;
+    html(res, shell({ req, base: b, lang, nonce: nonceOf(res), path: "/quiz", title: `${t("quiz", lang)} · ሚዛን ሚዲያ`, desc: "Mizan Media Weekly News Quiz — 5 questions from this week's news.", body }), 200, "public, max-age=300");
   }));
 
   for (const p of Object.keys(PAGES)) {
@@ -683,6 +886,7 @@ ${rel.length + more.length ? `<div class="h2">${t("related", lang)}</div><div cl
     let row;
     if (prev) row = await one(`UPDATE site_articles SET title=$1,summary=$2,body=$3,category=$4,lang=$5,source_name=$6,source_url=$7,video_url=$8,image_id=$9,studio_card=$10,featured=$11,breaking=$12,status=$13,updated_at=now(),published_at=CASE WHEN $13='published' THEN COALESCE(published_at, now()) ELSE published_at END WHERE id=$14 RETURNING id,status`, [...vals, id]);
     else row = await one(`INSERT INTO site_articles(title,summary,body,category,lang,source_name,source_url,video_url,image_id,studio_card,featured,breaking,status,origin,published_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'admin',CASE WHEN $13='published' THEN now() END) RETURNING id,status`, vals);
+    if (b.extras) { const ex = cleanExtras(b.extras); await q("UPDATE site_articles SET takeaways=$1, why=$2, persp=$3, poll=$4 WHERE id=$5", [JSON.stringify(ex.takeaways), ex.why, ex.persp ? JSON.stringify(ex.persp) : null, ex.poll ? JSON.stringify(ex.poll) : null, row.id]); }
     if (c.featured) await q("UPDATE site_articles SET featured=false WHERE id<>$1 AND lang=$2 AND featured", [row.id, c.lang]); // one top story per language
     res.json({ ok: true, id: Number(row.id), status: row.status });
   }));
@@ -705,6 +909,7 @@ ${rel.length + more.length ? `<div class="h2">${t("related", lang)}</div><div cl
       perRun: Math.min(3, Math.max(1, Number(b.perRun) || cur.perRun)), perDay: Math.min(48, Math.max(1, Number(b.perDay) || cur.perDay)) };
     await kvSet("ap_cfg", cfg); res.json({ ok: true, cfg });
   }));
+  R.post("/admin/api/quiz", need, wrap(async (_req, res) => { try { const qz = await buildQuiz(); res.json({ ok: true, n: qz.questions.length }); } catch (e: any) { res.status(400).json({ message: String(e?.message || e) }); } }));
   R.post("/admin/api/autopilot/run", need, wrap(async (_req, res) => { if (apBusy) return res.json({ ok: true, busy: true }); void apRun("manual"); res.json({ ok: true, started: true }); }));
   const imageUpload = async (req: Request, res: Response) => {
     if (!dbOk) return res.status(503).json({ message: "ዳታቤዝ አልተገናኘም።" });
@@ -738,6 +943,7 @@ ${rel.length + more.length ? `<div class="h2">${t("related", lang)}</div><div cl
     if (c.image_id && !(await one("SELECT 1 FROM site_images WHERE id=$1", [c.image_id]))) c.image_id = null;
     const r = await one(`INSERT INTO site_articles(title,summary,body,category,lang,source_name,source_url,video_url,image_id,studio_card,status,origin) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'draft',$11) RETURNING id`,
       [c.title, c.summary, c.body, c.category, c.lang, c.source_name, c.source_url, c.video_url, c.image_id, c.studio_card || !c.image_id, clip(req.body?.origin, 20) || "studio"]);
+    if (req.body?.extras) { const ex = cleanExtras({ takeaways: req.body.extras.takeaways, why: req.body.extras.why }); if (ex.takeaways.length || ex.why) await q("UPDATE site_articles SET takeaways=$1, why=$2 WHERE id=$3", [JSON.stringify(ex.takeaways), ex.why, r.id]); }
     res.json({ ok: true, id: Number(r.id), status: "draft", admin: "/site/admin" });
   }));
 
@@ -768,12 +974,16 @@ ${configured ? "" : `<div class="empty" style="margin-top:16px">በRailway → V
 <p class="meta" style="margin:4px 0 8px">የእንግሊዝኛ ዜናዎችን ብቻ ከታመኑ ምንጮች በራሱ ቃላት ጽፎ ያትማል። የአማርኛ ዜና በፍጹም አያትምም።</p>
 <div class="row"><label style="margin:0"><input type="checkbox" id="ap_on" style="width:auto"> ON</label><label style="margin:0">በየ <select id="ap_every" style="width:auto"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="6">6</option></select> ሰዓቱ</label>
 <label style="margin:0">በአንድ ዙር <select id="ap_run" style="width:auto"><option>1</option><option>2</option><option>3</option></select></label><label style="margin:0">በቀን እስከ <input id="ap_day" type="number" min="1" max="48" style="width:70px"></label>
-<button class="btn small" id="ap_save">አስቀምጥ</button><button class="btn ghost small" id="ap_go">▶ Run Now (አሁን አስኪድ)</button></div><div id="ap_log" style="margin-top:8px"></div></div>
+<button class="btn small" id="ap_save">አስቀምጥ</button><button class="btn ghost small" id="ap_go">▶ Run Now (አሁን አስኪድ)</button><button class="btn ghost small" id="qz_go">🧠 Refresh Quiz</button></div><div id="ap_log" style="margin-top:8px"></div></div>
 <div class="row" style="margin-top:14px"><button class="btn small" id="new">+ አዲስ ዜና</button><select id="flt" style="width:auto"><option value="">ሁሉም</option><option value="draft">ረቂቆች (Draft)</option><option value="published">የታተሙ</option></select><span class="meta" id="cnt"></span></div>
 <div id="ed" class="it hide"><b id="edt">ዜና አስተካክል</b><input type="hidden" id="f_id"><label>ርዕስ</label><input id="f_title" maxlength="220"><div class="f2"><div><label>ምድብ</label><select id="f_cat"></select></div><div><label>ቋንቋ</label><select id="f_lang"><option value="am">አማርኛ (AM)</option><option value="en">English (EN)</option></select></div></div>
 <label>አጭር ማጠቃለያ</label><textarea id="f_sum" style="min-height:70px" maxlength="600"></textarea><label>ሙሉ ጽሑፍ (በየአንቀጹ አዲስ መስመር)</label><textarea id="f_body" style="min-height:220px"></textarea>
 <div class="f2"><div><label>የምንጭ ስም (ለምሳሌ ኢዜአ)</label><input id="f_src" maxlength="120"></div><div><label>የምንጭ ሊንክ (አማራጭ)</label><input id="f_srcu" placeholder="https://"></div></div>
 <label>የቪዲዮ ሊንክ (YouTube / TikTok / .mp4 — አማራጭ)</label><input id="f_vid" placeholder="https://"><label>ፎቶ</label><div class="row"><input type="file" id="f_file" accept="image/jpeg,image/png,image/webp" style="width:auto"><span class="meta" id="f_img"></span><label style="margin:0"><input type="checkbox" id="f_card" style="width:auto"> የስቱዲዮ ካርድ ተጠቀም</label></div>
+<div class="it" style="border-color:var(--gold);margin:10px 0"><b>⏱ በ15 ሰከንድ ጨርሰው · ⚖️ ሚዛን · 📊 Poll (አማራጭ)</b>
+<label>3 ዋና ነጥቦች (በየመስመሩ አንድ — ባዶ ከሆነ ከዜናው በራሱ)</label><textarea id="x_tk" style="min-height:70px"></textarea><label>ለምን አስፈላጊ ሆነ? / Why it matters (1 ዓረፍተ ነገር)</label><input id="x_why" maxlength="300">
+<div class="f2"><div><label>ወገን A — ስም</label><input id="x_al" maxlength="60"><label>ወገን A — አቋም</label><textarea id="x_at" style="min-height:60px"></textarea></div><div><label>ወገን B — ስም</label><input id="x_bl" maxlength="60"><label>ወገን B — አቋም</label><textarea id="x_bt" style="min-height:60px"></textarea></div></div>
+<label>Poll ጥያቄ</label><input id="x_pq" maxlength="160"><label>አማራጮች (2–3፣ በየመስመሩ አንድ)</label><textarea id="x_po" style="min-height:60px"></textarea></div>
 <div class="row" style="margin-top:8px"><label style="margin:0"><input type="checkbox" id="f_feat" style="width:auto"> ዋና ዜና (Featured)</label><label style="margin:0"><input type="checkbox" id="f_brk" style="width:auto"> ሰበር ዜና (ቲከር)</label></div>
 <div class="row" style="margin-top:12px"><button class="btn small" id="s_draft">ረቂቅ አስቀምጥ</button><button class="btn small" id="s_pub" style="background:#5ee0a8">አትም (Publish)</button><button class="btn ghost small" id="s_x">ዝጋ</button></div><p class="meta" id="emsg"></p></div>
 <div id="list"></div></div></div>
@@ -789,9 +999,9 @@ var e=el("button","አስተካክል",{class:"btn ghost small"});e.onclick=func
 if(a.status==="published"){var v=el("a","ይመልከቱ ↗",{class:"btn ghost small",href:B+"/a/"+a.id,target:"_blank"});r.appendChild(v);var u=el("button","ከድረ-ገጹ አውርድ",{class:"btn ghost small"});u.onclick=function(){call("/api/status",{id:a.id,status:"draft"}).then(load).catch(function(x){alert(x.message)})};r.appendChild(u)}
 else{var p=el("button","አትም",{class:"btn small"});p.onclick=function(){if(confirm("ይህ ዜና በድረ-ገጹ ላይ ይታተም?"))call("/api/status",{id:a.id,status:"published"}).then(load).catch(function(x){alert(x.message)})};r.appendChild(p)}
 var d=el("button","ሰርዝ",{class:"btn small danger"});d.onclick=function(){if(confirm("ይህ ዜና ሙሉ በሙሉ ይሰረዝ? መመለስ አይቻልም።"))call("/api/delete",{id:a.id}).then(load).catch(function(x){alert(x.message)})};r.appendChild(d);c.appendChild(r);L.appendChild(c)})}
-function edit(a){a=a||{lang:"am",category:"news"};IMG=a.image_id||null;$("ed").classList.remove("hide");$("edt").textContent=a.id?"ዜና አስተካክል #"+a.id:"አዲስ ዜና";$("f_id").value=a.id||"";$("f_title").value=a.title||"";$("f_cat").value=a.category||"news";$("f_lang").value=a.lang||"am";$("f_sum").value=a.summary||"";$("f_body").value=a.body||"";
+function edit(a){a=a||{lang:"am",category:"news"};IMG=a.image_id||null;var NL=String.fromCharCode(10),P=a.persp||{a:{},b:{}},Q=a.poll||{opts:[]};$("x_tk").value=(a.takeaways||[]).join(NL);$("x_why").value=a.why||"";$("x_al").value=P.a.label||"";$("x_at").value=P.a.text||"";$("x_bl").value=P.b.label||"";$("x_bt").value=P.b.text||"";$("x_pq").value=Q.q||"";$("x_po").value=(Q.opts||[]).join(NL);$("ed").classList.remove("hide");$("edt").textContent=a.id?"ዜና አስተካክል #"+a.id:"አዲስ ዜና";$("f_id").value=a.id||"";$("f_title").value=a.title||"";$("f_cat").value=a.category||"news";$("f_lang").value=a.lang||"am";$("f_sum").value=a.summary||"";$("f_body").value=a.body||"";
 $("f_src").value=a.source_name||"";$("f_srcu").value=a.source_url||"";$("f_vid").value=a.video_url||"";$("f_card").checked=!!a.studio_card;$("f_feat").checked=!!a.featured;$("f_brk").checked=!!a.breaking;$("f_img").textContent=IMG?"ፎቶ #"+IMG+" ተያይዟል":"";$("f_file").value="";$("emsg").textContent="";window.scrollTo(0,0)}
-function save(st){var b={id:$("f_id").value||undefined,title:$("f_title").value,category:$("f_cat").value,lang:$("f_lang").value,summary:$("f_sum").value,body:$("f_body").value,source_name:$("f_src").value,source_url:$("f_srcu").value,video_url:$("f_vid").value,image_id:IMG,studio_card:$("f_card").checked,featured:$("f_feat").checked,breaking:$("f_brk").checked,status:st};
+function save(st){var b={id:$("f_id").value||undefined,title:$("f_title").value,category:$("f_cat").value,lang:$("f_lang").value,summary:$("f_sum").value,body:$("f_body").value,source_name:$("f_src").value,source_url:$("f_srcu").value,video_url:$("f_vid").value,image_id:IMG,studio_card:$("f_card").checked,featured:$("f_feat").checked,breaking:$("f_brk").checked,status:st,extras:{takeaways:$("x_tk").value,why:$("x_why").value,persp:{a:{label:$("x_al").value,text:$("x_at").value},b:{label:$("x_bl").value,text:$("x_bt").value}},poll:{q:$("x_pq").value,opts:$("x_po").value}}};
 if(st==="published"&&!confirm("ይህ ዜና በድረ-ገጹ ላይ ይታተም?"))return;call("/api/save",b).then(function(){$("ed").classList.add("hide");load()}).catch(function(x){$("emsg").textContent=x.message})}
 $("f_file").onchange=function(){var f=this.files[0];if(!f)return;$("f_img").textContent="በመጫን ላይ…";call("/api/image",f,true,f.type).then(function(j){IMG=j.id;$("f_img").textContent="ፎቶ #"+j.id+" ተያይዟል"}).catch(function(x){$("f_img").textContent=x.message})};
 $("go").onclick=function(){call("/login",{password:$("pw").value}).then(function(){$("pw").value="";load()}).catch(function(x){$("lerr").textContent=x.message})};$("pw").onkeydown=function(e){if(e.key==="Enter")$("go").click()};
@@ -800,6 +1010,7 @@ function apLoad(){call("/api/autopilot").then(function(d){$("ap_on").checked=d.c
 var L=$("ap_log");L.textContent="";(d.log||[]).slice(0,6).forEach(function(g){var c=el("div",null,{class:"meta",style:"border-top:1px solid var(--line);padding:6px 0"});c.appendChild(el("b",new Date(g.at).toLocaleString()+" · "+(g.trigger==="manual"?"በእጅ":"በሰዓት")+" — ተሳቡ "+g.fetched+" · ተፈተሹ "+g.checked+" · ታተሙ "+g.published+" · ታለፉ "+g.skipped+(g.error?" · ⚠ "+g.error:"")));
 (g.items||[]).forEach(function(i){var r=el("div",(i.id?"✅ ":"⏭ ")+"["+i.source+"] "+i.title+(i.cat?" → "+i.cat:"")+(i.why?" — "+i.why:""));if(i.id){var a=el("a"," ↗",{href:B+"/a/"+i.id,target:"_blank",style:"color:var(--cyan)"});r.appendChild(a)}c.appendChild(r)});L.appendChild(c)});if(d.busy)setTimeout(function(){apLoad();load()},8000)}).catch(function(){})}
 $("ap_save").onclick=function(){call("/api/autopilot",{on:$("ap_on").checked,every:$("ap_every").value,perRun:$("ap_run").value,perDay:$("ap_day").value}).then(apLoad).catch(function(x){alert(x.message)})};
+$("qz_go").onclick=function(){var b=this;b.textContent="⏳ …";call("/api/quiz",{}).then(function(j){b.textContent="🧠 Refresh Quiz";alert("✅ "+j.n+" ጥያቄዎች ተዘጋጁ — /quiz")}).catch(function(x){b.textContent="🧠 Refresh Quiz";alert(x.message)})};
 $("ap_go").onclick=function(){call("/api/autopilot/run",{}).then(function(){$("ap_st").textContent="⏳ እየሠራ ነው…";setTimeout(apLoad,4000)}).catch(function(x){alert(x.message)})};
 var _load=load;load=function(){return _load().then(apLoad)};
 ${configured ? "load();" : ""}})();</script></body></html>`;

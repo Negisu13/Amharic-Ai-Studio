@@ -12,7 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { API_BASE } from "@/lib/queryClient";
 
 export type SiteDraft = { title: string; summary: string; body: string; category: string; lang: "am" | "en"; source_name: string; source_url: string; video_url?: string; origin: string };
-const CATS: [string, string][] = [["ethiopia", "ኢትዮጵያ · Ethiopia & Africa"], ["world", "ዓለም · World"], ["us", "አሜሪካ · U.S."], ["politics", "ፖለቲካ · Politics"], ["economy", "ኢኮኖሚ · Business"], ["tech", "ቴክኖሎጂ · Tech & AI"], ["sports", "ስፖርት · Sports"], ["social", "ማኅበራዊ · Health & Society"], ["news", "ዜና · News"]];
+const CATS: [string, string][] = [["ethiopia", "ኢትዮጵያ · Ethiopia & Africa"], ["world", "ዓለም · World"], ["us", "አሜሪካ · U.S."], ["politics", "ፖለቲካ · Politics"], ["economy", "ኢኮኖሚ · Business"], ["tech", "ቴክኖሎጂ · Tech & AI"], ["sports", "ስፖርት · Sports"], ["social", "ማኅበራዊ · Health & Society"], ["viral", "ቫይራል እና መዝናኛ · Viral & Entertainment"], ["diaspora", "ዲያስፖራ · Diaspora"], ["news", "ዜና · News"]];
 
 /** studio / page category names → website categories */
 export function siteCategory(c?: string) {
@@ -31,6 +31,8 @@ const KEYWORDS: [string, RegExp][] = [
   ["sports", /ስፖርት|እግር ኳስ|ኳስ|ሊግ|ዋንጫ|ማራቶን|ሩጫ|አትሌት|ኦሎምፒክ|ጨዋታ|ክለብ|ቡድኑ|ጎል|\b(sports?|football|soccer|league|cup|marathon|athlet\w*|olympic\w*|match|goal|club|coach|tournament|fifa|caf)\b/gi],
   ["tech", /ቴክኖሎጂ|ዲጂታል|ኢንተርኔት|ቴሌኮም|ሶፍትዌር|ሳይበር|ሳተላይት|ሞባይል|ኤአይ|ሰው ሰራሽ አስተውሎት|\b(tech\w*|digital|internet|telecom\w*|software|cyber\w*|satellite|mobile|AI|artificial intelligence|startups?|app)\b/g],
   ["politics", /ፖለቲካ|ፓርላማ|ምርጫ|ፓርቲ|ሕገ መንግሥት|ህገ መንግስት|ምክር ቤት|ጠቅላይ ሚኒስትር|ፕሬዚዳንት|ዲፕሎማሲ|ስምምነት ተፈራረሙ|ግጭት|ሰላም|\b(politic\w*|parliament|elections?|part(y|ies)|constitution\w*|prime minister|president|diplomac\w*|conflict|peace talks|government)\b/gi],
+  ["diaspora", /ዲያስፖራ|በውጭ (?:ሀገር|አገር) የሚኖሩ|ትውልደ ኢትዮጵያውያን|\b(diaspora|ethiopian-americans?|expatriates?|abroad)\b/gi],
+  ["viral", /ሙዚቃ|ዘፈን|ድምፃዊ|ዘፋኝ|ፊልም|ተዋናይ|ኮሜዲ|መዝናኛ|ፌስቲቫል|ኮንሰርት|ቫይራል|ቲክቶክ|\b(music|singer|songs?|albums?|film|movie|actor|actress|celebrit\w*|entertainment|festival|concert|viral|tiktok|comedy)\b/gi],
   ["social", /ጤና|ሆስፒታል|ትምህርት|ተማሪ|ዩኒቨርሲቲ|ማኅበራዊ|ማህበራዊ|ሰብዓዊ|ስደተኛ|ረሃብ|ድርቅ|በሽታ|ክትባት|\b(health|hospital|education|schools?|students?|universit\w*|humanitarian|refugees?|famine|drought|disease|vaccin\w*|society)\b/gi],
 ];
 export function guessCategory(text: string, fallback: string) {
@@ -83,9 +85,10 @@ export function PublishToSite({ make, label = "ወደ ድረ-ገጽ አትም", 
   const { toast } = useToast();
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false);
   const [f, setF] = useState<SiteDraft>({ title: "", summary: "", body: "", category: "news", lang: "am", source_name: "", source_url: "", video_url: "", origin: "studio" });
+  const [tk, setTk] = useState(""), [why, setWhy] = useState("");
   const [photo, setPhoto] = useState<File | null>(null), [card, setCard] = useState(true), [done, setDone] = useState<number | null>(null);
   const en = f.lang === "en";
-  useEffect(() => { if (open) { const d = make(); if (d) setF({ video_url: "", ...d, category: guessCategory(`${d.title}\n${d.title}\n${d.summary}\n${d.body}`, d.category) }); setPhoto(null); setCard(true); setDone(null); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { const d = make(); if (d) setF({ video_url: "", ...d, category: guessCategory(`${d.title}\n${d.title}\n${d.summary}\n${d.body}`, d.category) }); setTk(""); setWhy(""); setPhoto(null); setCard(true); setDone(null); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const up = (p: Partial<SiteDraft>) => setF((x) => ({ ...x, ...p }));
   async function send() {
     if (f.title.trim().length < 4) { toast({ title: en ? "A title is needed" : "ርዕስ ያስፈልጋል", variant: "destructive" }); return; }
@@ -94,7 +97,7 @@ export function PublishToSite({ make, label = "ወደ ድረ-ገጽ አትም", 
       let image_id: number | null = null;
       if (photo) image_id = (await post("/api/site/image", await fitJpeg(photo), "image/jpeg")).id;
       else if (card) image_id = (await post("/api/site/image", await studioCard(f.title.trim(), f.category), "image/jpeg")).id;
-      const r = await post("/api/site/draft", JSON.stringify({ ...f, image_id, studio_card: !photo }), "application/json");
+      const r = await post("/api/site/draft", JSON.stringify({ ...f, image_id, studio_card: !photo, extras: { takeaways: tk.split(/\n+/).map((s) => s.trim()).filter(Boolean).slice(0, 3), why: why.trim() } }), "application/json");
       setDone(r.id);
       toast({ title: en ? `Draft #${r.id} sent to the website` : `ረቂቅ #${r.id} ወደ ድረ-ገጹ ተልኳል`, description: en ? "It goes live only after an admin publishes it." : "አድሚን ካጸደቀው በኋላ ብቻ ይታተማል።" });
     } catch (e: any) { toast({ title: en ? "Could not send" : "መላክ አልተቻለም", description: e.message, variant: "destructive" }); }
@@ -127,6 +130,9 @@ export function PublishToSite({ make, label = "ወደ ድረ-ገጽ አትም", 
               </div>
               <div className="space-y-1.5"><Label>{en ? "Short summary" : "አጭር ማጠቃለያ"}</Label><Textarea rows={2} maxLength={600} value={f.summary} onChange={(e) => up({ summary: e.target.value })} data-testid="input-site-summary" /></div>
               <div className="space-y-1.5"><Label>{en ? "Full story text (one paragraph per line)" : "የዜናው ሙሉ ጽሑፍ (በየአንቀጹ አዲስ መስመር)"}</Label><Textarea rows={8} value={f.body} onChange={(e) => up({ body: e.target.value })} data-testid="input-site-body" /></div>
+              <div className="space-y-1.5 rounded-lg border border-[#D4AF37]/60 p-2"><Label>{en ? "⏱ 15-second read — 3 key points (one per line, optional)" : "⏱ በ15 ሰከንድ ጨርሰው — 3 ዋና ነጥቦች (በየመስመሩ አንድ፤ አማራጭ)"}</Label>
+                <Textarea rows={3} value={tk} onChange={(e) => setTk(e.target.value)} placeholder={en ? "Empty = taken from the story automatically" : "ባዶ ከሆነ ከዜናው በራሱ ይወሰዳል"} data-testid="input-site-takeaways" />
+                <Label>{en ? "Why it matters (1 sentence, optional)" : "ለምን አስፈላጊ ሆነ? (1 ዓረፍተ ነገር፤ አማራጭ)"}</Label><Input value={why} maxLength={300} onChange={(e) => setWhy(e.target.value)} data-testid="input-site-why" /></div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5"><Label>{en ? "Source name" : "የምንጭ ስም"}</Label><Input value={f.source_name} maxLength={120} placeholder={en ? "e.g. Reuters" : "ለምሳሌ ኢዜአ"} onChange={(e) => up({ source_name: e.target.value })} data-testid="input-site-source" /></div>
                 <div className="space-y-1.5"><Label>{en ? "Source link (optional)" : "የምንጭ ሊንክ (አማራጭ)"}</Label><Input value={f.source_url} placeholder="https://" onChange={(e) => up({ source_url: e.target.value })} data-testid="input-site-source-url" /></div>
