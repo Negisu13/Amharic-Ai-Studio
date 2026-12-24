@@ -107,7 +107,7 @@ function css() {
 *{box-sizing:border-box}body{margin:0;font-family:"Noto Sans Ethiopic","Noto Sans",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg);line-height:1.55}
 a{color:var(--g)}.wrap{max-width:880px;margin:0 auto;padding:0 18px}
 header{background:var(--g);color:#fff;padding:18px 0 22px}header .brand{display:flex;gap:12px;align-items:center}
-.seal{width:46px;height:46px;border-radius:50%;border:2px solid var(--gold);display:grid;place-items:center;font-weight:800;color:var(--gold);font-size:15px;flex:none}
+.seal.mk{width:56px;height:56px;padding:0;background:#fbf7ec;object-fit:cover}.seal{width:46px;height:46px;border-radius:50%;border:2px solid var(--gold);display:grid;place-items:center;font-weight:800;color:var(--gold);font-size:15px;flex:none}
 header h1{font-size:20px;margin:0}header p{margin:2px 0 0;font-size:13px;opacity:.9}
 .lang{margin-left:auto;display:flex;flex:none;border:1px solid rgba(255,255,255,.5);border-radius:999px;overflow:hidden}.lang button{background:none;border:0;color:#fff;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}.lang button.on{background:var(--gold);color:#1b1b1b}
 .notice{background:#fff7e0;border:1px solid #e9cf7a;border-radius:12px;padding:12px 14px;margin:16px 0;font-size:14px}
@@ -169,8 +169,8 @@ function page(s: Settings, nonce: string, base: string) {
   const contact = [s.phone && `<a href="tel:${esc(s.phone.replace(/[^\d+]/g, ""))}">${esc(s.phone)}</a>`, s.email && `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>`].filter(Boolean).join(" · ");
   return `<!doctype html><html lang="en" data-l="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(BRAND)} - ${esc(NAME)}</title><meta name="description" content="${live ? "Arizona notary public services: acknowledgments, jurats, copy certifications and mobile notary." : "Arizona notary commission pending — notify me when bookings open."}">
-${live ? "" : '<meta name="robots" content="noindex,nofollow">'}<meta property="og:title" content="${esc(BRAND)} — ${esc(NAME)}"><meta property="og:type" content="website"><meta property="og:image" content="${OG_IMG}"><meta name="twitter:card" content="summary_large_image"><style nonce="${nonce}">${css()}</style></head><body>
-<header><div class="wrap"><div class="brand"><div class="seal">NBS</div><div><h1>${esc(BRAND)}</h1><p>${esc(NAME)} · <span class="en">${live ? "Arizona Notary Public" : "Arizona notary commission pending"}</span><span class="am">${live ? "የአሪዞና ኖተሪ ፐብሊክ" : "የአሪዞና የኖተሪ ሹመት በሂደት ላይ"}</span></p></div>
+${live ? "" : '<meta name="robots" content="noindex,nofollow">'}<meta property="og:title" content="${esc(BRAND)} — ${esc(NAME)}"><meta property="og:type" content="website"><meta property="og:image" content="${OG_IMG}"><meta name="twitter:card" content="summary_large_image"><link rel="icon" type="image/png" href="/notary/favicon.png"><style nonce="${nonce}">${css()}</style></head><body>
+<header><div class="wrap"><div class="brand"><img class="seal mk" src="/notary/mark.png" alt="NBS" width="56" height="56"><div><h1>${esc(BRAND)}</h1><p>${esc(NAME)} · <span class="en">${live ? "Arizona Notary Public" : "Arizona notary commission pending"}</span><span class="am">${live ? "የአሪዞና ኖተሪ ፐብሊክ" : "የአሪዞና የኖተሪ ሹመት በሂደት ላይ"}</span></p></div>
 <div class="lang"><button type="button" data-lang="en" class="on">EN</button><button type="button" data-lang="am">አማ</button></div></div></div></header>
 <main class="wrap">
 <div class="hero"><img src="/notary/hero.jpg" alt="Notary desk with an Arizona desert view" width="1100" height="1202" decoding="async"></div>
