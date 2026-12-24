@@ -174,7 +174,7 @@ ${live ? "" : '<meta name="robots" content="noindex,nofollow">'}<meta property="
 <header><div class="wrap"><div class="brand"><img class="seal mk" src="/notary/mark.png" alt="NBS" width="56" height="56"><div><h1>${esc(BRAND)}</h1><p>${esc(NAME)} · <span class="en">${live ? "Arizona Notary Public" : "Arizona notary commission pending"}</span><span class="am">${live ? "የአሪዞና ኖተሪ ፐብሊክ" : "የአሪዞና የኖተሪ ሹመት በሂደት ላይ"}</span></p></div>
 <div class="lang"><button type="button" data-lang="en" class="on">EN</button><button type="button" data-lang="am">አማ</button></div></div></div></header>
 <main class="wrap">
-${live ? `<div class="logo"><img src="/notary/logo-full.jpg" alt="${esc(BRAND)} — ${esc(NAME)}" width="720" height="705"></div>` : ""}
+<div class="logo"><img src="/notary/${live ? "logo-full" : "logo-pending"}.jpg" alt="${esc(BRAND)} — ${esc(NAME)}" width="720" height="705"></div>
 <div class="hero"><img src="/notary/hero.jpg" alt="Notary desk with an Arizona desert view" width="1100" height="1202" decoding="async"></div>
 ${commission}
 <div class="stmt"><b>Notice</b>${esc(STATEMENT_EN)}</div>
