@@ -58,7 +58,10 @@ const isLive = (s: Settings) => !!s.commission && !!s.county && !!s.expires && n
 // ---------- helpers ----------
 const esc = (s: any) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const clip = (v: any, n: number) => String(v ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
-const ipOf = (req: Request) => String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+// behind the Cloudflare Worker for the own domain, the visitor's IP arrives in x-nbs-ip (trusted only with the shared key)
+const PROXY_KEY = process.env.NOTARY_PROXY_KEY || "";
+const viaProxy = (req: Request) => !!PROXY_KEY && String(req.headers["x-nbs-key"] || "") === PROXY_KEY;
+const ipOf = (req: Request) => (viaProxy(req) && req.headers["x-nbs-ip"] ? String(req.headers["x-nbs-ip"]) : String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim());
 const SECRET = process.env.NOTARY_SECRET || process.env.NOTARY_ADMIN_PASSWORD || crypto.randomBytes(32).toString("hex");
 const hash = (s: string) => crypto.createHmac("sha256", SECRET).update(s).digest("hex").slice(0, 24);
 const hostOf = (req: Request) => String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
@@ -80,7 +83,7 @@ function headers(res: Response, nonce: string, noindex: boolean) {
 }
 function sameOrigin(req: Request) {
   const o = String(req.headers.origin || req.headers.referer || "");
-  try { return !!o && new URL(o).host === String(req.headers["x-forwarded-host"] || req.headers.host); } catch { return false; }
+  try { if (!o) return false; const h = new URL(o).host.toLowerCase(); return h === String(req.headers["x-forwarded-host"] || req.headers.host).toLowerCase() || HOSTS.includes(h); } catch { return false; }
 }
 
 // ---------- the required statements ----------
