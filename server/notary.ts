@@ -110,6 +110,21 @@ const SERVICES: { id: string; en: string; am: string; den: string; dam: string }
   { id: "mobile", en: "Mobile notary (within Arizona)", am: "ተንቀሳቃሽ ኖተሪ (በአሪዞና ውስጥ)", den: "The notary comes to you anywhere in Arizona. Only travel mileage at the Arizona state employee rate may be added.", dam: "ኖተሪው ወደ እርስዎ ይመጣል (በአሪዞና ውስጥ ብቻ)። ተጨማሪ ሊጠየቅ የሚችለው የጉዞ ኪሎሜትር ክፍያ በአሪዞና የመንግሥት ሠራተኛ ተመን ብቻ ነው።" },
 ];
 
+const FAQ: [string, string, string, string][] = [
+  ["What does a notary do?", "A notary is an impartial witness. The notary checks your identity, makes sure you understand and are signing willingly, and records the act in a journal. A notary does not check whether a document is true or legal.",
+   "ኖተሪ ምን ይሠራል?", "ኖተሪ ገለልተኛ ምስክር ነው። ማንነትዎን ያረጋግጣል፣ በፈቃድዎና ተረድተው መፈረምዎን ያያል፣ ድርጊቱንም በመዝገብ ይጽፋል። ሰነዱ እውነት ወይም ሕጋዊ መሆኑን አያረጋግጥም።"],
+  ["Can you help me fill in or choose my document?", "No. Only an attorney can prepare legal documents or advise which form you need. Please bring your document already prepared.",
+   "ሰነዴን እንድሞላ ወይም እንድመርጥ ትረዱኛላችሁ?", "አይቻልም። ሕጋዊ ሰነድ ማዘጋጀት ወይም የትኛው ቅጽ እንደሚያስፈልግ መምከር የሚችለው ጠበቃ ብቻ ነው። ሰነድዎን አዘጋጅተው ይምጡ።"],
+  ["Can a family member sign for me, or can I sign over video?", "No. Every signer must appear in person in front of the notary with valid photo ID.",
+   "ቤተሰቤ በእኔ ፋንታ መፈረም ይችላል? በቪዲዮስ?", "አይቻልም። እያንዳንዱ ፈራሚ ሕጋዊ የፎቶ መታወቂያ ይዞ በኖተሪው ፊት በአካል መቅረብ አለበት።"],
+  ["My document is in Amharic. Can it be notarized?", "The notary must be able to read the notarial certificate, which must be in English. The document itself may be in another language. Bring a translator who attends in person if you do not speak English.",
+   "ሰነዴ በአማርኛ ነው። ኖተሪ ማድረግ ይቻላል?", "የኖተሪው ማረጋገጫ ክፍል (certificate) በእንግሊዝኛ መሆን አለበት፤ ሰነዱ ራሱ በሌላ ቋንቋ ሊሆን ይችላል። እንግሊዝኛ የማይናገሩ ከሆነ በአካል የሚገኝ አስተርጓሚ ይዘው ይምጡ።"],
+  ["Do you do apostilles or documents for use in Ethiopia?", "Apostilles and authentications are issued only by the Arizona Secretary of State. A notary can notarize a signature first when that step is required; ask the office that will receive the document what it needs.",
+   "አፖስቲል ወይም ለኢትዮጵያ የሚሆን ሰነድ ትሠራላችሁ?", "አፖስቲልና ማረጋገጫ የሚሰጠው በአሪዞና የግዛት ጸሐፊ (Secretary of State) ብቻ ነው። ያ ደረጃ ሲያስፈልግ ኖተሪው መጀመሪያ ፊርማውን ማረጋገጥ ይችላል፤ ሰነዱን የሚቀበለውን መሥሪያ ቤት የሚፈልገውን ይጠይቁ።"],
+  ["Can the notary refuse?", "Yes. A notary must refuse if the signer cannot be identified, does not appear to understand, seems pressured, or the document has blank spaces.",
+   "ኖተሪው ሊከለክል ይችላል?", "አዎ። ፈራሚው መለየት ካልተቻለ፣ ያልተረዳ ወይም የተገደደ ከመሰለ፣ ወይም ሰነዱ ባዶ ቦታ ካለው ኖተሪው መከልከል አለበት።"],
+];
+
 function css() {
   return `:root{--g:#0f3d2e;--gold:#c9a227;--ink:#1d2421;--mut:#5b6660;--bg:#f7f5ef;--card:#fff;--line:#e4e0d4}
 *{box-sizing:border-box}body{margin:0;font-family:"Noto Sans Ethiopic","Noto Sans",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg);line-height:1.55}
@@ -119,7 +134,7 @@ header{background:var(--g);color:#fff;padding:18px 0 22px}header .brand{display:
 header h1{font-size:20px;margin:0}header p{margin:2px 0 0;font-size:13px;opacity:.9}
 .lang{margin-left:auto;display:flex;flex:none;border:1px solid rgba(255,255,255,.5);border-radius:999px;overflow:hidden}.lang button{background:none;border:0;color:#fff;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}.lang button.on{background:var(--gold);color:#1b1b1b}
 .notice{background:#fff7e0;border:1px solid #e9cf7a;border-radius:12px;padding:12px 14px;margin:16px 0;font-size:14px}
-.notice.live{background:#eaf6ef;border-color:#9fd0b3}.notice.pause{background:#fdecea;border-color:#f1a9a0;margin-top:0}.post{margin-bottom:10px}.post h3{margin:2px 0 6px;font-size:16px}.post p{margin:0;white-space:pre-line;font-size:14.5px}.pd{font-size:12px;color:var(--mut)}
+.notice.live{background:#eaf6ef;border-color:#9fd0b3}.notice.pause{background:#fdecea;border-color:#f1a9a0;margin-top:0}.post{margin-bottom:10px}.post h3{margin:2px 0 6px;font-size:16px}.post p{margin:0;white-space:pre-line;font-size:14.5px}.pd{font-size:12px;color:var(--mut)}.faq{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:8px}.faq summary{font-weight:600;cursor:pointer}.faq p{margin:8px 0 2px;font-size:14px}.cta{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:10px 14px;background:rgba(15,61,46,.96)}.cta a{flex:1;text-align:center;background:var(--gold);color:#1b1b1b;font-weight:700;text-decoration:none;border-radius:10px;padding:10px}@media(min-width:700px){.cta{display:none}}@media(max-width:699px){footer{padding-bottom:84px}}
 .stmt{background:#fff;border:2px solid var(--g);border-radius:12px;padding:12px 14px;margin:14px 0;font-size:14px}
 .stmt b{display:block;margin-bottom:4px}
 section{margin:22px 0}h2{font-size:18px;margin:0 0 10px;color:var(--g)}
@@ -205,6 +220,7 @@ ${postsHtml}
 ${s.mileage ? `<tr><td><span class="en">Mobile travel — mileage only</span><span class="am">ተንቀሳቃሽ — የጉዞ ኪሎሜትር ብቻ</span></td><td><span class="en">Arizona state employee mileage rate (gao.az.gov/travel)</span><span class="am">የአሪዞና የመንግሥት ሠራተኛ ተመን (gao.az.gov/travel)</span></td></tr>` : ""}
 </table>
 <p style="font-size:13px;color:var(--mut)"><span class="en">Attention customer: fees charged by an Arizona notary public may vary from "no charge" up to $10. No service or transaction fees are charged. You are told the fee before any notarial act. Posted pursuant to A.R.S. § 38-412 and A.A.C. R2-12-1102.</span><span class="am">ማሳሰቢያ፦ የአሪዞና ኖተሪ ክፍያ ከ«ያለ ክፍያ» እስከ $10 ብቻ ነው። ምንም የአገልግሎት ወይም የግብይት ተጨማሪ ክፍያ የለም። ክፍያው ከአገልግሎቱ በፊት ይነገርዎታል።</span></p></section>
+<section><h2><span class="en">Questions</span><span class="am">ተደጋግመው የሚጠየቁ</span></h2>${FAQ.map((q) => `<details class="faq"><summary><span class="en">${esc(q[0])}</span><span class="am">${esc(q[2])}</span></summary><p class="en">${esc(q[1])}</p><p class="am">${esc(q[3])}</p></details>`).join("")}</section>
 <section><h2><span class="en">What to bring</span><span class="am">ምን ይዘው ይምጡ</span></h2><div class="card">
 <ul class="tight en"><li>Every signer in person — no video calls.</li><li>Unexpired photo ID: state driver license or ID card, U.S. passport, U.S. military ID, other U.S./state/tribal government photo ID, or a qualifying consular ID card.</li><li>Your complete original document. For a jurat, leave it unsigned and fill in every blank first.</li><li>Deeds, deeds of trust and other real-estate documents, and powers of attorney: your right thumbprint is taken in the notary journal (Arizona law since Sept 12, 2026).</li><li>If you need a translator, bring one who will be present in person.</li></ul>
 <ul class="tight am"><li>እያንዳንዱ ፈራሚ በአካል መገኘት አለበት — በቪዲዮ አይቻልም።</li><li>ጊዜው ያላለፈ የፎቶ መታወቂያ፦ የግዛት መንጃ ፈቃድ ወይም መታወቂያ፣ የአሜሪካ ፓስፖርት፣ የአሜሪካ ወታደራዊ መታወቂያ፣ ሌላ የመንግሥት/የጎሳ መንግሥት የፎቶ መታወቂያ ወይም ብቁ የቆንስላ መታወቂያ።</li><li>የተሟላ ዋናው ሰነድ። ለጁራት ሳይፈርሙ ይምጡ፤ ባዶ ቦታዎችን አስቀድመው ይሙሉ።</li><li>የቤት/የመሬት ሰነዶችና የውክልና ሰነድ (Power of Attorney)፦ የቀኝ አውራ ጣት አሻራዎ በኖተሪ መዝገቡ ላይ ይወሰዳል (ከሴፕቴምበር 12፣ 2026 ጀምሮ የአሪዞና ሕግ)።</li><li>አስተርጓሚ ካስፈለገዎ በአካል የሚገኝ ይዘው ይምጡ።</li></ul></div></section>
@@ -213,7 +229,9 @@ ${s.mileage ? `<tr><td><span class="en">Mobile travel — mileage only</span><sp
 <p><b>${esc(BRAND)}</b> — ${esc(NAME)}${s.area ? ` · ${esc(s.area)}` : ""}${contact ? ` · ${contact}` : ""}</p>
 <p>${esc(STATEMENT_EN)}</p><p>${esc(STATEMENT_AM)}</p>
 <p><span class="en">A notary public is an impartial witness and verifies identity and willingness to sign; a notarization does not make a document true, legal or valid.</span><span class="am">ኖተሪ ገለልተኛ ምስክር ነው፤ የፈራሚውን ማንነትና በፈቃዱ መፈረሙን ያረጋግጣል እንጂ ሰነዱን እውነት ወይም ሕጋዊ አያደርገውም።</span></p>
+<p><span class="en">Privacy: the name and contact details you send are used only to reply to you about notary appointments. They are never sold or shared. Ask to have them deleted at any time.</span><span class="am">ግላዊነት፦ የሚልኩት ስምና አድራሻ ስለ ኖተሪ ቀጠሮ ለመመለስ ብቻ ይውላል። አይሸጥም፣ ለማንም አይሰጥም። በማንኛውም ጊዜ እንዲሰረዝ መጠየቅ ይችላሉ።</span></p>
 <p>© ${new Date().getFullYear()} ${esc(NAME)}</p></div></footer>
+${live && s.phone ? `<div class="cta"><a href="tel:${esc(s.phone.replace(/[^\d+]/g, ""))}"><span class="en">📞 Call</span><span class="am">📞 ይደውሉ</span></a><a href="sms:${esc(s.phone.replace(/[^\d+]/g, ""))}"><span class="en">💬 Text</span><span class="am">💬 መልእክት</span></a></div>` : ""}
 <script nonce="${nonce}">
 (function(){var d=document,H=d.documentElement;function L(l){H.setAttribute("data-l",l);H.lang=l==="am"?"am":"en";d.querySelectorAll("[data-lang]").forEach(function(b){b.classList.toggle("on",b.getAttribute("data-lang")===l)});try{localStorage.setItem("nbsL",l)}catch(e){}}
 d.querySelectorAll("[data-lang]").forEach(function(b){b.onclick=function(){L(b.getAttribute("data-lang"))}});try{var s=localStorage.getItem("nbsL");if(s)L(s)}catch(e){}
@@ -249,7 +267,7 @@ function adminPage(nonce: string, base: string) {
 <label>Title — Amharic</label><input name="title_am" maxlength="120"><label>Message — Amharic</label><textarea name="body_am" rows="3" maxlength="2000"></textarea>
 <button class="pri" style="margin-top:10px">Post</button> <span id="pfm"></span></form>
 <div id="pl" style="margin-top:12px"></div></section>
-<section><h2>Requests</h2><table id="t"><tr><th>#</th><th>When</th><th>Who</th><th>What</th><th>Status</th></tr></table></section></div>
+<section><h2>Requests <a href="${base}/admin/api/export.csv" style="font-size:13px;font-weight:400;margin-left:8px">⬇ Download all (CSV)</a></h2><table id="t"><tr><th>#</th><th>When</th><th>Who</th><th>What</th><th>Status</th></tr></table></section></div>
 <script nonce="${nonce}">
 (function(){var d=document,B="${base}";function api(p,o){return fetch(B+p,Object.assign({credentials:"same-origin",headers:{"Content-Type":"application/json"}},o||{})).then(function(r){if(r.status===401)throw 401;return r.json()})}
 function load(){api("/admin/api/data").then(function(j){d.getElementById("login").hidden=true;d.getElementById("app").hidden=false;var f=d.getElementById("sf");
@@ -263,7 +281,8 @@ var t=d.getElementById("t");t.querySelectorAll("tr.r").forEach(function(r){r.rem
 function td(s){var c=d.createElement("td");c.textContent=s;tr.appendChild(c);return c}td(x.id);td(new Date(x.created_at).toLocaleString());td(x.name+"\\n"+x.phone+(x.email?"\\n"+x.email:""));
 td((x.kind==="waitlist"?"Notify list":x.service+" · "+x.pref_date+" "+x.pref_time+" · "+x.place+" "+x.city+" · signers "+x.signers)+(x.notes?"\\n"+x.notes:""));
 var c=td("");var s=d.createElement("select");["new","contacted","confirmed","done","cancelled"].forEach(function(v){var o=d.createElement("option");o.value=v;o.textContent=v;if(v===x.status)o.selected=true;s.appendChild(o)});
-s.onchange=function(){api("/admin/api/status",{method:"POST",body:JSON.stringify({id:x.id,status:s.value})})};c.appendChild(s);t.appendChild(tr)})}).catch(function(e){if(e!==401)alert("Error")})}
+s.onchange=function(){api("/admin/api/status",{method:"POST",body:JSON.stringify({id:x.id,status:s.value})})};c.appendChild(s);
+var del=d.createElement("button");del.className="sec";del.type="button";del.textContent="Delete";del.style.marginLeft="6px";del.onclick=function(){if(confirm("Delete this request permanently?"))api("/admin/api/delete",{method:"POST",body:JSON.stringify({id:x.id})}).then(load)};c.appendChild(del);t.appendChild(tr)})}).catch(function(e){if(e!==401)alert("Error")})}
 d.getElementById("in").onclick=function(){api("/admin/api/login",{method:"POST",body:JSON.stringify({password:d.getElementById("pw").value})}).then(function(j){if(j.ok)load();else d.getElementById("le").textContent=j.message||"Wrong password"}).catch(function(){d.getElementById("le").textContent="Wrong password"})};
 d.getElementById("sf").onsubmit=function(e){e.preventDefault();var f=e.target,o={};["commission","county","expires","area","phone","email","feeAck","feeCopy","feeOath"].forEach(function(k){o[k]=f.elements[k].value});o.mileage=f.elements.mileage.checked;
 api("/admin/api/settings",{method:"POST",body:JSON.stringify(o)}).then(function(j){d.getElementById("sm").textContent=j.ok?(j.live?"Saved — site is LIVE (booking open)":"Saved — site is in PENDING mode"):(j.message||"Error")})};
@@ -375,6 +394,18 @@ export function registerNotary(app: Express) {
     const id = Number(req.body?.id);
     if (dbOk) await pool!.query("DELETE FROM notary_posts WHERE id=$1", [id]); else mem.posts = mem.posts.filter((x) => x.id !== id);
     res.json({ ok: true });
+  });
+  app.post("/notary/admin/api/delete", need, async (req, res) => {
+    const id = Number(req.body?.id);
+    if (dbOk) await pool!.query("DELETE FROM notary_requests WHERE id=$1", [id]); else mem.requests = mem.requests.filter((x) => x.id !== id);
+    res.json({ ok: true });
+  });
+  app.get("/notary/admin/api/export.csv", need, async (_req, res) => {
+    const rows = dbOk ? (await pool!.query("SELECT id,created_at,kind,status,name,phone,email,service,pref_date,pref_time,place,city,signers,lang,notes FROM notary_requests ORDER BY id")).rows : mem.requests;
+    const cols = ["id", "created_at", "kind", "status", "name", "phone", "email", "service", "pref_date", "pref_time", "place", "city", "signers", "lang", "notes"];
+    const cell = (v: any) => { let t = v instanceof Date ? v.toISOString() : String(v ?? ""); if (/^[=+\-@]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+    res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Disposition", 'attachment; filename="nbs-notary-requests.csv"');
+    res.type("text/csv").send("\ufeff" + [cols.join(","), ...rows.map((r: any) => cols.map((c) => cell(r[c])).join(","))].join("\r\n"));
   });
   app.post("/notary/admin/api/status", need, async (req, res) => {
     const id = Number(req.body?.id), st = String(req.body?.status || "");
