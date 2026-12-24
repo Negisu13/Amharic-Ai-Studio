@@ -100,6 +100,7 @@ const STATEMENT_AM = "እኔ በዚህ ግዛት (አሪዞና) ሕግን ለመ
 const NAME = "Negisu Berihun Sisay";
 const OG_IMG = (HOSTS[0] ? `https://${HOSTS[0]}` : "") + "/notary/og.jpg";
 const BRAND = "NBS Arizona Notary";
+const BIZ_EMAIL = "info@nbsarizonanotary.com";
 
 const SERVICES: { id: string; en: string; am: string; den: string; dam: string }[] = [
   { id: "ack", en: "Acknowledgment", am: "የፊርማ እውቅና (Acknowledgment)", den: "You declare that you signed the document. It may be signed before you arrive; you must still appear in person with valid ID.", dam: "ሰነዱን እርስዎ እንደፈረሙ ያረጋግጣሉ። አስቀድሞ ተፈርሞ ሊመጣ ይችላል፤ ግን በአካል ከሕጋዊ መታወቂያ ጋር መቅረብ ግዴታ ነው።" },
@@ -134,7 +135,7 @@ header{background:var(--g);color:#fff;padding:18px 0 22px}header .brand{display:
 header h1{font-size:20px;margin:0}header p{margin:2px 0 0;font-size:13px;opacity:.9}
 .lang{margin-left:auto;display:flex;flex:none;border:1px solid rgba(255,255,255,.5);border-radius:999px;overflow:hidden}.lang button{background:none;border:0;color:#fff;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}.lang button.on{background:var(--gold);color:#1b1b1b}
 .notice{background:#fff7e0;border:1px solid #e9cf7a;border-radius:12px;padding:12px 14px;margin:16px 0;font-size:14px}
-.notice.live{background:#eaf6ef;border-color:#9fd0b3}.notice.pause{background:#fdecea;border-color:#f1a9a0;margin-top:0}.post{margin-bottom:10px}.post h3{margin:2px 0 6px;font-size:16px}.post p{margin:0;white-space:pre-line;font-size:14.5px}.pd{font-size:12px;color:var(--mut)}section.first{margin-top:6px}.faq{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:8px}.faq summary{font-weight:600;cursor:pointer}.faq p{margin:8px 0 2px;font-size:14px}.cta{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:10px 14px;background:rgba(15,61,46,.96)}.cta a{flex:1;text-align:center;background:var(--gold);color:#1b1b1b;font-weight:700;text-decoration:none;border-radius:10px;padding:10px}@media(min-width:700px){.cta{display:none}}@media(max-width:699px){footer{padding-bottom:84px}}
+.notice.live{background:#eaf6ef;border-color:#9fd0b3}.notice.pause{background:#fdecea;border-color:#f1a9a0;margin-top:0}.post{margin-bottom:10px}.post h3{margin:2px 0 6px;font-size:16px}.post p{margin:0;white-space:pre-line;font-size:14.5px}.pd{font-size:12px;color:var(--mut)}section.first{margin-top:6px}.mail{font-size:14.5px;margin:12px 0 0}.faq{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:8px}.faq summary{font-weight:600;cursor:pointer}.faq p{margin:8px 0 2px;font-size:14px}.cta{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:10px 14px;background:rgba(15,61,46,.96)}.cta a{flex:1;text-align:center;background:var(--gold);color:#1b1b1b;font-weight:700;text-decoration:none;border-radius:10px;padding:10px}@media(min-width:700px){.cta{display:none}}@media(max-width:699px){footer{padding-bottom:84px}}
 .stmt{background:#fff;border:2px solid var(--g);border-radius:12px;padding:12px 14px;margin:14px 0;font-size:14px}
 .stmt b{display:block;margin-bottom:4px}
 section{margin:22px 0}h2{font-size:18px;margin:0 0 10px;color:var(--g)}
@@ -197,7 +198,8 @@ function page(s: Settings, nonce: string, base: string, posts: Post[] = []) {
     <button class="pri" id="go" type="submit" style="margin-top:10px"><span class="en">Notify me when bookings open</span><span class="am">ቀጠሮ ሲከፈት አሳውቁኝ</span></button>
     <div id="msg"></div>
   </form>`;
-  const contact = [s.phone && `<a href="tel:${esc(s.phone.replace(/[^\d+]/g, ""))}">${esc(s.phone)}</a>`, s.email && `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>`].filter(Boolean).join(" · ");
+  const email = s.email || BIZ_EMAIL;
+  const contact = [s.phone && `<a href="tel:${esc(s.phone.replace(/[^\d+]/g, ""))}">${esc(s.phone)}</a>`, `<a href="mailto:${esc(email)}">${esc(email)}</a>`].filter(Boolean).join(" · ");
   return `<!doctype html><html lang="en" data-l="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(BRAND)} - ${esc(NAME)}</title><meta name="description" content="${live ? "Arizona notary public services: acknowledgments, jurats, copy certifications and mobile notary." : "Arizona notary commission pending — notify me when bookings open."}">
 ${live ? "" : '<meta name="robots" content="noindex,nofollow">'}<meta property="og:title" content="${esc(BRAND)} — ${esc(NAME)}"><meta property="og:type" content="website"><meta property="og:image" content="${OG_IMG}"><meta name="twitter:card" content="summary_large_image"><link rel="icon" type="image/png" href="/notary/favicon.png"><style nonce="${nonce}">${css()}</style></head><body>
@@ -206,7 +208,7 @@ ${live ? "" : '<meta name="robots" content="noindex,nofollow">'}<meta property="
 <main class="wrap">
 <div class="hero"><img src="/notary/hero.jpg" alt="Notary desk with an Arizona desert view" width="1100" height="1202" decoding="async"></div>
 ${commission}
-<section class="first"><h2><span class="en">${live && !paused ? "Book in two taps" : "Get notified"}</span><span class="am">${live && !paused ? "በሁለት ንክኪ ቀጠሮ ይያዙ" : "ሲከፈት እናሳውቅዎ"}</span></h2>${paused ? pauseBox : ""}${form}</section>
+<section class="first"><h2><span class="en">${live && !paused ? "Book in two taps" : "Get notified"}</span><span class="am">${live && !paused ? "በሁለት ንክኪ ቀጠሮ ይያዙ" : "ሲከፈት እናሳውቅዎ"}</span></h2>${paused ? pauseBox : ""}${form}<p class="mail">✉️ <span class="en">Questions? Email</span><span class="am">ጥያቄ ካለዎት ኢሜይል ይላኩ፦</span> <a href="mailto:${esc(email)}">${esc(email)}</a></p></section>
 <div class="stmt"><b>Notice</b>${esc(STATEMENT_EN)}</div>
 <div class="stmt"><b>ማስታወቂያ</b>${esc(STATEMENT_AM)}</div>
 ${postsHtml}
