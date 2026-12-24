@@ -14,6 +14,7 @@ import { registerGlobal } from "./global";
 import { registerDesk } from "./desk";
 import { addBumpers } from "./bumpers";
 import { registerReward } from "./reward";
+import { registerNotary } from "./notary";
 import { registerSite, setSiteAI } from "./site";
 import { registerNewsroom } from "./newsroom";
 import { registerAmNewsroom } from "./amNewsroom";
@@ -189,6 +190,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerNewsroom(app); // English page live newsroom: tiered feeds → PostgreSQL, SSE, 24 h live / 72 h history
   registerGlobal(app, { llmJSON, fail, PUB, MEDIA, audioDuration }); // English "Mizan Media Global" page (separate routes)
   registerDesk(app, { llmJSON, fail, MEDIA }); // "Mizan Desk / ሚዛን ዴስክ" editorial & verification desk (separate routes + desk.db)
+  registerNotary(app); // "NBS Arizona Notary" — separate website: /notary (+ notary.<domain>), own tables and admin; touches nothing else
   registerReward(app, { fail }); // "Mizan Reward / ሚዛን ሪዋርድ" giveaway: /reward + hidden admin (separate routes + reward.db)
 
   app.get("/api/trends", async (_req, res) => {
