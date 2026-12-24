@@ -34,14 +34,22 @@ const ready = (async () => {
       CREATE TABLE IF NOT EXISTS notary_requests (id BIGSERIAL PRIMARY KEY, kind TEXT NOT NULL, service TEXT NOT NULL DEFAULT '', name TEXT NOT NULL,
         phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', pref_date TEXT NOT NULL DEFAULT '', pref_time TEXT NOT NULL DEFAULT '',
         place TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', signers INT NOT NULL DEFAULT 1, lang TEXT NOT NULL DEFAULT 'en', notes TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'new', ip_hash TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now());`);
+        status TEXT NOT NULL DEFAULT 'new', ip_hash TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+      CREATE TABLE IF NOT EXISTS notary_posts (id BIGSERIAL PRIMARY KEY, title_en TEXT NOT NULL DEFAULT '', body_en TEXT NOT NULL DEFAULT '',
+        title_am TEXT NOT NULL DEFAULT '', body_am TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now());`);
     dbOk = true;
   } catch (e: any) { console.error("[notary] tables:", e?.message || e); }
 })();
 type Settings = { commission: string; county: string; expires: string; phone: string; email: string; area: string;
-  feeAck: number; feeCopy: number; feeOath: number; mileage: boolean };
-const DEFAULTS: Settings = { commission: "", county: "", expires: "", phone: "", email: "", area: "Phoenix metro, Arizona", feeAck: 10, feeCopy: 10, feeOath: 10, mileage: true };
-const mem = { settings: { ...DEFAULTS }, requests: [] as any[] };
+  feeAck: number; feeCopy: number; feeOath: number; mileage: boolean; paused: boolean; pauseEn: string; pauseAm: string };
+const DEFAULTS: Settings = { commission: "", county: "", expires: "", phone: "", email: "", area: "Phoenix metro, Arizona", feeAck: 10, feeCopy: 10, feeOath: 10, mileage: true, paused: false, pauseEn: "", pauseAm: "" };
+const mem = { settings: { ...DEFAULTS }, requests: [] as any[], posts: [] as any[] };
+type Post = { id: number; title_en: string; body_en: string; title_am: string; body_am: string; created_at: string };
+async function getPosts(limit = 10): Promise<Post[]> {
+  await ready;
+  if (!dbOk) return [...mem.posts].reverse().slice(0, limit);
+  return (await pool!.query("SELECT id,title_en,body_en,title_am,body_am,created_at FROM notary_posts ORDER BY id DESC LIMIT $1", [limit])).rows;
+}
 async function getSettings(): Promise<Settings> {
   await ready;
   if (!dbOk) return mem.settings;
@@ -111,7 +119,7 @@ header{background:var(--g);color:#fff;padding:18px 0 22px}header .brand{display:
 header h1{font-size:20px;margin:0}header p{margin:2px 0 0;font-size:13px;opacity:.9}
 .lang{margin-left:auto;display:flex;flex:none;border:1px solid rgba(255,255,255,.5);border-radius:999px;overflow:hidden}.lang button{background:none;border:0;color:#fff;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}.lang button.on{background:var(--gold);color:#1b1b1b}
 .notice{background:#fff7e0;border:1px solid #e9cf7a;border-radius:12px;padding:12px 14px;margin:16px 0;font-size:14px}
-.notice.live{background:#eaf6ef;border-color:#9fd0b3}
+.notice.live{background:#eaf6ef;border-color:#9fd0b3}.notice.pause{background:#fdecea;border-color:#f1a9a0;margin-top:0}.post{margin-bottom:10px}.post h3{margin:2px 0 6px;font-size:16px}.post p{margin:0;white-space:pre-line;font-size:14.5px}.pd{font-size:12px;color:var(--mut)}
 .stmt{background:#fff;border:2px solid var(--g);border-radius:12px;padding:12px 14px;margin:14px 0;font-size:14px}
 .stmt b{display:block;margin-bottom:4px}
 section{margin:22px 0}h2{font-size:18px;margin:0 0 10px;color:var(--g)}
@@ -133,15 +141,22 @@ ul.tight{margin:4px 0;padding-left:20px;font-size:14px}footer{border-top:1px sol
 [data-l="am"] .en{display:none}[data-l="en"] .am{display:none}`;
 }
 
-function page(s: Settings, nonce: string, base: string) {
+function page(s: Settings, nonce: string, base: string, posts: Post[] = []) {
   const live = isLive(s);
+  const paused = live && s.paused;
   const fee = (n: number) => (n > 0 ? `$${n.toFixed(2)}` : "No charge");
   const feeAm = (n: number) => (n > 0 ? `$${n.toFixed(2)}` : "ያለ ክፍያ");
-  const svc = SERVICES.map((x) => `<div class="card"><h3><span class="en">${esc(x.en)}</span><span class="am">${esc(x.am)}</span></h3><p class="en">${esc(x.den)}</p><p class="am">${esc(x.dam)}</p>${live ? `<button class="sec" data-pick="${x.id}"><span class="en">Book this</span><span class="am">ይህን ያዙ</span></button>` : ""}</div>`).join("");
+  const svc = SERVICES.map((x) => `<div class="card"><h3><span class="en">${esc(x.en)}</span><span class="am">${esc(x.am)}</span></h3><p class="en">${esc(x.den)}</p><p class="am">${esc(x.dam)}</p>${live && !paused ? `<button class="sec" data-pick="${x.id}"><span class="en">Book this</span><span class="am">ይህን ያዙ</span></button>` : ""}</div>`).join("");
   const chips = SERVICES.map((x) => `<button type="button" data-svc="${x.id}"><span class="en">${esc(x.en)}</span><span class="am">${esc(x.am)}</span></button>`).join("");
   const commission = live ? `<div class="notice live"><b class="en">Commissioned Arizona Notary Public</b><b class="am">በአሪዞና የተሾሙ ኖተሪ ፐብሊክ</b><br>${esc(NAME)} · <span class="en">Commission No.</span><span class="am">የሹመት ቁጥር</span> ${esc(s.commission)} · ${esc(s.county)} County · <span class="en">Expires</span><span class="am">የሚያበቃው</span> ${esc(s.expires)}<br><span class="en">Verify at azsos.gov → Search for Notaries.</span><span class="am">በ azsos.gov → «Search for Notaries» ማረጋገጥ ይችላሉ።</span></div>`
     : `<div class="notice"><b class="en">Notary commission pending</b><b class="am">የኖተሪ ሹመት በሂደት ላይ ነው</b><br><span class="en">The application for an Arizona notary commission has been filed with the Arizona Secretary of State and is being processed. <b>No notarial services are offered and no appointments are booked until the commission is issued.</b> Leave your contact details below to be told when bookings open.</span><span class="am">የአሪዞና የኖተሪ ሹመት ማመልከቻ ለአሪዞና የግዛት ጸሐፊ (Secretary of State) ገብቶ በሂደት ላይ ነው። <b>ሹመቱ እስኪሰጥ ድረስ ምንም የኖተሪ አገልግሎት አይሰጥም፣ ቀጠሮም አይያዝም።</b> ቀጠሮ መያዝ ሲጀመር እንድናሳውቅዎ አድራሻዎን ከታች ይተዉ።</span></div>`;
-  const form = live ? `
+  const pauseBox = `<div class="notice pause"><b class="en">Bookings are paused for now</b><b class="am">ቀጠሮ መያዝ ለጊዜው ተቋርጧል</b>${s.pauseEn ? `<br><span class="en">${esc(s.pauseEn)}</span>` : ""}${s.pauseAm || s.pauseEn ? `<br><span class="am">${esc(s.pauseAm || s.pauseEn)}</span>` : ""}<br><span class="en">Leave your contact details and you will be told when bookings resume.</span><span class="am">አድራሻዎን ይተዉ፤ ቀጠሮ እንደገና ሲጀመር እናሳውቅዎታለን።</span></div>`;
+  const postsHtml = posts.length ? `<section><h2><span class="en">Announcements</span><span class="am">ማስታወቂያዎች</span></h2>${posts.map((p) => {
+    const d = new Date(p.created_at).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "America/Phoenix" });
+    const tA = p.title_am || p.title_en, bA = p.body_am || p.body_en;
+    return `<article class="card post"><div class="pd">${esc(d)}</div><h3><span class="en">${esc(p.title_en || tA)}</span><span class="am">${esc(tA)}</span></h3><p class="en">${esc(p.body_en || bA)}</p><p class="am">${esc(bA)}</p></article>`;
+  }).join("")}</section>` : "";
+  const form = live && !paused ? `
   <form id="f" autocomplete="on" novalidate>
     <div class="chips" id="chips">${chips}</div>
     <div class="row"><div><label for="date"><span class="en">Preferred date</span><span class="am">የሚመርጡት ቀን</span></label><input id="date" name="pref_date" type="date" required></div>
@@ -178,7 +193,8 @@ ${live ? "" : '<meta name="robots" content="noindex,nofollow">'}<meta property="
 ${commission}
 <div class="stmt"><b>Notice</b>${esc(STATEMENT_EN)}</div>
 <div class="stmt"><b>ማስታወቂያ</b>${esc(STATEMENT_AM)}</div>
-<section><h2><span class="en">${live ? "Book in two taps" : "Get notified"}</span><span class="am">${live ? "በሁለት ንክኪ ቀጠሮ ይያዙ" : "ሲከፈት እናሳውቅዎ"}</span></h2>${form}</section>
+${postsHtml}
+<section><h2><span class="en">${live && !paused ? "Book in two taps" : "Get notified"}</span><span class="am">${live && !paused ? "በሁለት ንክኪ ቀጠሮ ይያዙ" : "ሲከፈት እናሳውቅዎ"}</span></h2>${paused ? pauseBox : ""}${form}</section>
 <section><h2><span class="en">Services${live ? "" : " (after the commission is issued)"}</span><span class="am">አገልግሎቶች${live ? "" : " (ሹመቱ ከተሰጠ በኋላ)"}</span></h2><div class="grid">${svc}</div>
 <p style="font-size:13px;color:var(--mut)"><span class="en">Not offered: legal advice, preparing or filling in documents, immigration help, apostilles (issued only by the Arizona Secretary of State), remote online notarization, or certified copies of public records.</span><span class="am">የማይሰጡ፦ የሕግ ምክር፣ ሰነድ ማዘጋጀት ወይም መሙላት፣ የኢሚግሬሽን እርዳታ፣ አፖስቲል (የሚሰጠው በአሪዞና የግዛት ጸሐፊ ብቻ)፣ በኢንተርኔት የርቀት ኖተሪ፣ የመንግሥት መዝገቦች የተረጋገጠ ቅጂ።</span></p></section>
 <section><h2><span class="en">Fee schedule</span><span class="am">የክፍያ ዝርዝር</span></h2>
@@ -201,7 +217,7 @@ ${s.mileage ? `<tr><td><span class="en">Mobile travel — mileage only</span><sp
 <script nonce="${nonce}">
 (function(){var d=document,H=d.documentElement;function L(l){H.setAttribute("data-l",l);H.lang=l==="am"?"am":"en";d.querySelectorAll("[data-lang]").forEach(function(b){b.classList.toggle("on",b.getAttribute("data-lang")===l)});try{localStorage.setItem("nbsL",l)}catch(e){}}
 d.querySelectorAll("[data-lang]").forEach(function(b){b.onclick=function(){L(b.getAttribute("data-lang"))}});try{var s=localStorage.getItem("nbsL");if(s)L(s)}catch(e){}
-var svc="${live ? "ack" : ""}";function pick(id){svc=id;d.querySelectorAll("[data-svc]").forEach(function(b){b.classList.toggle("on",b.getAttribute("data-svc")===id)})}
+var svc="${live && !paused ? "ack" : ""}";function pick(id){svc=id;d.querySelectorAll("[data-svc]").forEach(function(b){b.classList.toggle("on",b.getAttribute("data-svc")===id)})}
 d.querySelectorAll("[data-svc]").forEach(function(b){b.onclick=function(){pick(b.getAttribute("data-svc"))}});d.querySelectorAll("[data-pick]").forEach(function(b){b.onclick=function(){pick(b.getAttribute("data-pick"));d.getElementById("f").scrollIntoView({behavior:"smooth"})}});if(svc)pick(svc);
 var dt=d.getElementById("date");if(dt){var t=new Date();dt.min=t.toISOString().slice(0,10);}
 var f=d.getElementById("f"),m=d.getElementById("msg"),go=d.getElementById("go");f.onsubmit=function(e){e.preventDefault();m.className="";m.textContent="";
@@ -223,11 +239,26 @@ function adminPage(nonce: string, base: string) {
 <div class="row"><div><label>Acknowledgment / jurat fee ($ per signature)</label><input name="feeAck" type="number" min="0" max="10" step="0.5"></div><div><label>Copy certification ($ per page)</label><input name="feeCopy" type="number" min="0" max="10" step="0.5"></div></div>
 <div class="row"><div><label>Oath / affirmation ($ per act)</label><input name="feeOath" type="number" min="0" max="10" step="0.5"></div><div><label><input name="mileage" type="checkbox" style="width:auto"> Charge mileage (state rate) for mobile</label></div></div>
 <button class="pri" style="margin-top:10px">Save</button> <span id="sm"></span></form></section>
+<section class="card"><h2>Bookings on / off</h2><p style="font-size:13px;color:var(--mut)">Pause stops new appointment requests (for a trip, illness, a full schedule…). Visitors can still leave contact details. Resume turns booking back on.</p>
+<div id="pst" style="font-weight:700;margin-bottom:6px"></div>
+<label>Note to visitors — English (optional, e.g. "Back on January 5")</label><input id="pen" maxlength="300">
+<label>Note to visitors — Amharic (optional)</label><input id="pam" maxlength="300">
+<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="pri" id="pz" type="button" style="background:#b42318">⏸ Pause bookings</button><button class="pri" id="rs" type="button">▶ Resume bookings</button></div><div id="pm"></div></section>
+<section class="card"><h2>Post an announcement</h2><p style="font-size:13px;color:var(--mut)">Shown at the top of the website (latest 5). Until the commission is issued, do not offer or advertise notary services in a post.</p>
+<form id="pf"><label>Title — English</label><input name="title_en" maxlength="120"><label>Message — English</label><textarea name="body_en" rows="3" maxlength="2000"></textarea>
+<label>Title — Amharic</label><input name="title_am" maxlength="120"><label>Message — Amharic</label><textarea name="body_am" rows="3" maxlength="2000"></textarea>
+<button class="pri" style="margin-top:10px">Post</button> <span id="pfm"></span></form>
+<div id="pl" style="margin-top:12px"></div></section>
 <section><h2>Requests</h2><table id="t"><tr><th>#</th><th>When</th><th>Who</th><th>What</th><th>Status</th></tr></table></section></div>
 <script nonce="${nonce}">
 (function(){var d=document,B="${base}";function api(p,o){return fetch(B+p,Object.assign({credentials:"same-origin",headers:{"Content-Type":"application/json"}},o||{})).then(function(r){if(r.status===401)throw 401;return r.json()})}
 function load(){api("/admin/api/data").then(function(j){d.getElementById("login").hidden=true;d.getElementById("app").hidden=false;var f=d.getElementById("sf");
 Object.keys(j.settings).forEach(function(k){var el=f.elements[k];if(!el)return;if(el.type==="checkbox")el.checked=!!j.settings[k];else el.value=j.settings[k]});
+var S=j.settings;d.getElementById("pen").value=S.pauseEn||"";d.getElementById("pam").value=S.pauseAm||"";
+d.getElementById("pst").textContent=S.paused?"Status: PAUSED — no new bookings":(j.live?"Status: OPEN — booking is on":"Status: pending commission (notify list only)");d.getElementById("pst").style.color=S.paused?"#b42318":"#0f3d2e";
+var pl=d.getElementById("pl");pl.innerHTML="";(j.posts||[]).forEach(function(p){var c=d.createElement("div");c.className="card post";var h=d.createElement("b");h.textContent=new Date(p.created_at).toLocaleDateString()+" — "+(p.title_en||p.title_am);
+var b=d.createElement("p");b.textContent=p.body_en||p.body_am;var x=d.createElement("button");x.className="sec";x.type="button";x.textContent="Delete";x.onclick=function(){if(confirm("Delete this announcement?"))api("/admin/api/posts/delete",{method:"POST",body:JSON.stringify({id:p.id})}).then(load)};
+c.appendChild(h);c.appendChild(b);c.appendChild(x);pl.appendChild(c)});
 var t=d.getElementById("t");t.querySelectorAll("tr.r").forEach(function(r){r.remove()});j.requests.forEach(function(x){var tr=d.createElement("tr");tr.className="r";
 function td(s){var c=d.createElement("td");c.textContent=s;tr.appendChild(c);return c}td(x.id);td(new Date(x.created_at).toLocaleString());td(x.name+"\\n"+x.phone+(x.email?"\\n"+x.email:""));
 td((x.kind==="waitlist"?"Notify list":x.service+" · "+x.pref_date+" "+x.pref_time+" · "+x.place+" "+x.city+" · signers "+x.signers)+(x.notes?"\\n"+x.notes:""));
@@ -236,6 +267,10 @@ s.onchange=function(){api("/admin/api/status",{method:"POST",body:JSON.stringify
 d.getElementById("in").onclick=function(){api("/admin/api/login",{method:"POST",body:JSON.stringify({password:d.getElementById("pw").value})}).then(function(j){if(j.ok)load();else d.getElementById("le").textContent=j.message||"Wrong password"}).catch(function(){d.getElementById("le").textContent="Wrong password"})};
 d.getElementById("sf").onsubmit=function(e){e.preventDefault();var f=e.target,o={};["commission","county","expires","area","phone","email","feeAck","feeCopy","feeOath"].forEach(function(k){o[k]=f.elements[k].value});o.mileage=f.elements.mileage.checked;
 api("/admin/api/settings",{method:"POST",body:JSON.stringify(o)}).then(function(j){d.getElementById("sm").textContent=j.ok?(j.live?"Saved — site is LIVE (booking open)":"Saved — site is in PENDING mode"):(j.message||"Error")})};
+function pause(on){api("/admin/api/pause",{method:"POST",body:JSON.stringify({paused:on,pauseEn:d.getElementById("pen").value,pauseAm:d.getElementById("pam").value})}).then(function(j){d.getElementById("pm").textContent=j.ok?(j.paused?"Paused.":"Resumed."):"Error";load()})}
+d.getElementById("pz").onclick=function(){pause(true)};d.getElementById("rs").onclick=function(){pause(false)};
+d.getElementById("pf").onsubmit=function(e){e.preventDefault();var f=e.target,o={};["title_en","body_en","title_am","body_am"].forEach(function(k){o[k]=f.elements[k].value});
+fetch(B+"/admin/api/posts",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(o)}).then(function(r){return r.json()}).then(function(j){d.getElementById("pfm").textContent=j.ok?"Posted.":(j.message||"Error");if(j.ok){f.reset();load()}})};
 load();})();
 </script></main></body></html>`;
 }
@@ -260,7 +295,8 @@ export function registerNotary(app: Express) {
   });
   const send = async (req: Request, res: Response) => {
     const s = await getSettings(); const nonce = crypto.randomBytes(16).toString("base64");
-    headers(res, nonce, !isLive(s)); res.type("html").send(page(s, nonce, baseOf(req)));
+    const posts = await getPosts(5).catch(() => []);
+    headers(res, nonce, !isLive(s)); res.type("html").send(page(s, nonce, baseOf(req), posts));
   };
   app.get(["/notary", "/notary/"], (req, res) => { send(req, res).catch(() => res.status(500).send("Service unavailable")); });
   app.get("/notary/robots.txt", async (_req, res) => { const s = await getSettings(); res.type("text/plain").send(isLive(s) ? "User-agent: *\nAllow: /\nDisallow: /notary/admin\n" : "User-agent: *\nDisallow: /\n"); });
@@ -273,7 +309,7 @@ export function registerNotary(app: Express) {
       if (limited("r:" + ip, 5, 3600_000)) return res.status(429).json({ en: "Too many requests — please call or try again later.", am: "ብዙ ጥያቄ ተልኳል — ቆይተው ይሞክሩ።" });
       const b = req.body || {};
       if (b.website) return res.json({ en: "Thank you.", am: "እናመሰግናለን።" }); // honeypot
-      const s = await getSettings(); const live = isLive(s);
+      const s = await getSettings(); const live = isLive(s) && !s.paused;
       const name = clip(b.name, 80), phone = clip(b.phone, 120);
       if (name.length < 3) return res.status(400).json({ en: "Please enter your full name.", am: "ሙሉ ስምዎን ያስገቡ።" });
       if (phone.replace(/\D/g, "").length < 7 && !/@/.test(phone)) return res.status(400).json({ en: "Please enter a phone number or email we can reach you at.", am: "የምናገኝዎትን ስልክ ወይም ኢሜይል ያስገቡ።" });
@@ -310,13 +346,35 @@ export function registerNotary(app: Express) {
   app.get("/notary/admin/api/data", need, async (_req, res) => {
     const s = await getSettings();
     const requests = dbOk ? (await pool!.query("SELECT id,kind,service,name,phone,email,pref_date,pref_time,place,city,signers,lang,notes,status,created_at FROM notary_requests ORDER BY id DESC LIMIT 300")).rows : [...mem.requests].reverse();
-    res.setHeader("Cache-Control", "no-store"); res.json({ settings: s, live: isLive(s), requests });
+    const posts = await getPosts(50);
+    res.setHeader("Cache-Control", "no-store"); res.json({ settings: s, live: isLive(s), requests, posts });
   });
   app.post("/notary/admin/api/settings", need, async (req, res) => {
+    const prev = await getSettings();
     const b = req.body || {}; const fee = (v: any) => Math.min(10, Math.max(0, Math.round((Number(v) || 0) * 2) / 2)); // never above the $10 legal maximum
     const s: Settings = { commission: clip(b.commission, 20), county: clip(b.county, 30).replace(/\s*county$/i, ""), expires: /^\d{4}-\d{2}-\d{2}$/.test(String(b.expires)) ? b.expires : "",
-      phone: clip(b.phone, 25), email: clip(b.email, 120), area: clip(b.area, 80), feeAck: fee(b.feeAck), feeCopy: fee(b.feeCopy), feeOath: fee(b.feeOath), mileage: !!b.mileage };
+      phone: clip(b.phone, 25), email: clip(b.email, 120), area: clip(b.area, 80), feeAck: fee(b.feeAck), feeCopy: fee(b.feeCopy), feeOath: fee(b.feeOath), mileage: !!b.mileage,
+      paused: prev.paused, pauseEn: prev.pauseEn, pauseAm: prev.pauseAm };
     await saveSettings(s); res.json({ ok: true, live: isLive(s) });
+  });
+  app.post("/notary/admin/api/pause", need, async (req, res) => {
+    const s = await getSettings(); const b = req.body || {};
+    s.paused = !!b.paused; s.pauseEn = clip(b.pauseEn, 300); s.pauseAm = clip(b.pauseAm, 300);
+    await saveSettings(s); res.json({ ok: true, paused: s.paused, live: isLive(s) });
+  });
+  app.post("/notary/admin/api/posts", need, async (req, res) => {
+    const b = req.body || {};
+    const p = { title_en: clip(b.title_en, 120), body_en: String(b.body_en ?? "").replace(/[\u0000-\u0009\u000b-\u001f]/g, " ").trim().slice(0, 2000),
+      title_am: clip(b.title_am, 120), body_am: String(b.body_am ?? "").replace(/[\u0000-\u0009\u000b-\u001f]/g, " ").trim().slice(0, 2000) };
+    if (!(p.title_en || p.title_am) || !(p.body_en || p.body_am)) return res.status(400).json({ message: "Write a title and a message (English or Amharic)." });
+    if (dbOk) await pool!.query("INSERT INTO notary_posts(title_en,body_en,title_am,body_am) VALUES ($1,$2,$3,$4)", [p.title_en, p.body_en, p.title_am, p.body_am]);
+    else mem.posts.push({ ...p, id: mem.posts.length + 1, created_at: new Date().toISOString() });
+    res.json({ ok: true });
+  });
+  app.post("/notary/admin/api/posts/delete", need, async (req, res) => {
+    const id = Number(req.body?.id);
+    if (dbOk) await pool!.query("DELETE FROM notary_posts WHERE id=$1", [id]); else mem.posts = mem.posts.filter((x) => x.id !== id);
+    res.json({ ok: true });
   });
   app.post("/notary/admin/api/status", need, async (req, res) => {
     const id = Number(req.body?.id), st = String(req.body?.status || "");
