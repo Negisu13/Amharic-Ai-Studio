@@ -128,6 +128,7 @@ label{display:block;font-size:13px;font-weight:600;margin:8px 0 3px}input,select
 .hp{position:absolute;left:-9999px}.ok{background:#eaf6ef;border:1px solid #9fd0b3;border-radius:12px;padding:12px;margin-top:10px}.err{color:#b42318;font-size:14px;margin-top:8px}
 ul.tight{margin:4px 0;padding-left:20px;font-size:14px}footer{border-top:1px solid var(--line);margin-top:30px;padding:18px 0 40px;font-size:12.5px;color:var(--mut)}
 
+.logo{text-align:center;margin:18px 0 4px}.logo img{width:min(320px,80%);height:auto}
 .hero{margin:14px 0 4px;border-radius:14px;overflow:hidden;height:230px;background:#e9e2cf}.hero img{width:100%;height:100%;object-fit:cover;object-position:50% 62%;display:block}@media(min-width:700px){.hero{height:300px}}
 [data-l="am"] .en{display:none}[data-l="en"] .am{display:none}`;
 }
@@ -173,6 +174,7 @@ ${live ? "" : '<meta name="robots" content="noindex,nofollow">'}<meta property="
 <header><div class="wrap"><div class="brand"><img class="seal mk" src="/notary/mark.png" alt="NBS" width="56" height="56"><div><h1>${esc(BRAND)}</h1><p>${esc(NAME)} · <span class="en">${live ? "Arizona Notary Public" : "Arizona notary commission pending"}</span><span class="am">${live ? "የአሪዞና ኖተሪ ፐብሊክ" : "የአሪዞና የኖተሪ ሹመት በሂደት ላይ"}</span></p></div>
 <div class="lang"><button type="button" data-lang="en" class="on">EN</button><button type="button" data-lang="am">አማ</button></div></div></div></header>
 <main class="wrap">
+${live ? `<div class="logo"><img src="/notary/logo-full.jpg" alt="${esc(BRAND)} — ${esc(NAME)}" width="720" height="705"></div>` : ""}
 <div class="hero"><img src="/notary/hero.jpg" alt="Notary desk with an Arizona desert view" width="1100" height="1202" decoding="async"></div>
 ${commission}
 <div class="stmt"><b>Notice</b>${esc(STATEMENT_EN)}</div>
