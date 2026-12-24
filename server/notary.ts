@@ -1,4 +1,4 @@
-// "NBS Arizona Notary — Negusy Berhane Sisay" — a standalone, isolated website module (own routes, own tables notary_*,
+// "NBS Arizona Notary — Negisu Berihun Sisay" — a standalone, isolated website module (own routes, own tables notary_*,
 // own admin). It does not use or change the Amharic page, the English page, Mizan Desk, Mizan Reward, Heal Patrol or mmizanmedia.com.
 // Served at /notary on the Railway app, and at the root of any host that starts with "notary." or is listed in NOTARY_HOSTS
 // (for a future own domain).
@@ -89,7 +89,8 @@ function sameOrigin(req: Request) {
 // ---------- the required statements ----------
 const STATEMENT_EN = "I am not an attorney licensed to practice law in this state. I am not allowed to draft legal records, give advice on legal matters, including immigration, or charge a fee for those activities.";
 const STATEMENT_AM = "እኔ በዚህ ግዛት (አሪዞና) ሕግን ለመተግበር ፈቃድ ያለኝ ጠበቃ አይደለሁም። ሕጋዊ ሰነዶችን ማዘጋጀት፣ ኢሚግሬሽንን ጨምሮ በሕግ ጉዳዮች ላይ ምክር መስጠት ወይም ለእነዚህ ተግባራት ክፍያ መጠየቅ አይፈቀድልኝም።";
-const NAME = "Negusy Berhane Sisay";
+const NAME = "Negisu Berihun Sisay";
+const OG_IMG = (HOSTS[0] ? `https://${HOSTS[0]}` : "") + "/notary/og.jpg";
 const BRAND = "NBS Arizona Notary";
 
 const SERVICES: { id: string; en: string; am: string; den: string; dam: string }[] = [
@@ -126,6 +127,8 @@ label{display:block;font-size:13px;font-weight:600;margin:8px 0 3px}input,select
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:7px 12px;font:inherit;font-size:13.5px;cursor:pointer}.chips button.on{background:var(--g);color:#fff;border-color:var(--g)}
 .hp{position:absolute;left:-9999px}.ok{background:#eaf6ef;border:1px solid #9fd0b3;border-radius:12px;padding:12px;margin-top:10px}.err{color:#b42318;font-size:14px;margin-top:8px}
 ul.tight{margin:4px 0;padding-left:20px;font-size:14px}footer{border-top:1px solid var(--line);margin-top:30px;padding:18px 0 40px;font-size:12.5px;color:var(--mut)}
+
+.hero{margin:14px 0 4px;border-radius:14px;overflow:hidden;height:230px;background:#e9e2cf}.hero img{width:100%;height:100%;object-fit:cover;object-position:50% 62%;display:block}@media(min-width:700px){.hero{height:300px}}
 [data-l="am"] .en{display:none}[data-l="en"] .am{display:none}`;
 }
 
@@ -166,10 +169,11 @@ function page(s: Settings, nonce: string, base: string) {
   const contact = [s.phone && `<a href="tel:${esc(s.phone.replace(/[^\d+]/g, ""))}">${esc(s.phone)}</a>`, s.email && `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>`].filter(Boolean).join(" · ");
   return `<!doctype html><html lang="en" data-l="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(BRAND)} - ${esc(NAME)}</title><meta name="description" content="${live ? "Arizona notary public services: acknowledgments, jurats, copy certifications and mobile notary." : "Arizona notary commission pending — notify me when bookings open."}">
-${live ? "" : '<meta name="robots" content="noindex,nofollow">'}<style nonce="${nonce}">${css()}</style></head><body>
+${live ? "" : '<meta name="robots" content="noindex,nofollow">'}<meta property="og:title" content="${esc(BRAND)} — ${esc(NAME)}"><meta property="og:type" content="website"><meta property="og:image" content="${OG_IMG}"><meta name="twitter:card" content="summary_large_image"><style nonce="${nonce}">${css()}</style></head><body>
 <header><div class="wrap"><div class="brand"><div class="seal">NBS</div><div><h1>${esc(BRAND)}</h1><p>${esc(NAME)} · <span class="en">${live ? "Arizona Notary Public" : "Arizona notary commission pending"}</span><span class="am">${live ? "የአሪዞና ኖተሪ ፐብሊክ" : "የአሪዞና የኖተሪ ሹመት በሂደት ላይ"}</span></p></div>
 <div class="lang"><button type="button" data-lang="en" class="on">EN</button><button type="button" data-lang="am">አማ</button></div></div></div></header>
 <main class="wrap">
+<div class="hero"><img src="/notary/hero.jpg" alt="Notary desk with an Arizona desert view" width="1100" height="1202" decoding="async"></div>
 ${commission}
 <div class="stmt"><b>Notice</b>${esc(STATEMENT_EN)}</div>
 <div class="stmt"><b>ማስታወቂያ</b>${esc(STATEMENT_AM)}</div>
