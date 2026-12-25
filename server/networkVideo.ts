@@ -8,6 +8,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { edgeTTS } from "./edgeTts";
+import { speak } from "./features";
 
 const NETWORK = (process.env.MIZAN_NETWORK_URL || "https://network.mmizanmedia.com").replace(/\/+$/, "");
 const W = 1080, H = 1920, MAX_FIELD = 180;
@@ -37,20 +38,18 @@ async function evidence(id: string, file: string) {
   fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
 }
 
-/** The free voice service sometimes closes the stream early (many requests in a row). Retry with growing pauses,
- *  then with the text cleaned of quote marks and brackets, before giving up on a sentence. */
-async function voiceOf(text: string, gender: "f" | "m"): Promise<Buffer> {
-  const clean = text.replace(/[“”„"«»‘’'`(){}\[\]<>*_#|]/g, " ").replace(/\s+/g, " ").trim();
-  const tries = [text, text, clean, clean, clean];
-  let last: unknown;
-  for (let i = 0; i < tries.length; i++) {
-    try { const b = await edgeTTS(tries[i], gender === "m" ? "male" : "female"); if (b.length > 1024) return b; throw new Error("empty audio"); }
-    catch (e) { last = e; await new Promise((r) => setTimeout(r, 1200 * (i + 1))); }
+type RunAI = (req: any, timeoutMs?: number) => Promise<any>;
+/** One sentence with the free Edge voice (two tries). Returns null when Edge is not answering. */
+async function edgeSentence(text: string, gender: "f" | "m", file: string): Promise<boolean> {
+  const clean = text.replace(/[“”„"«»‘’'`(){}\[\]<>*_#|]/g, " ").replace(/\s+/g, " ").trim() || text;
+  for (let i = 0; i < 2; i++) {
+    try { const b = await edgeTTS(i ? clean : text, gender === "m" ? "male" : "female"); if (b.length > 1024) { fs.writeFileSync(file, b); return true; } }
+    catch { await new Promise((r) => setTimeout(r, 1000 * (i + 1))); }
   }
-  throw new Error(`ድምጽ መፍጠር አልተቻለም («${text.slice(0, 40)}…») — ${String((last as Error)?.message || last).slice(0, 120)}`);
+  return false;
 }
 
-export function registerNetworkVideo(app: Express, MEDIA: string, PUB: string) {
+export function registerNetworkVideo(app: Express, MEDIA: string, PUB: string, runAI: RunAI) {
   // the request carries one subtitle picture per sentence, so it is sent as raw bytes (the app-wide JSON parser stops at 100 KB)
   app.post("/api/network/video", express.raw({ type: "application/octet-stream", limit: "16mb" }), async (req, res) => {
     if (!process.env.MIZAN_NETWORK_KEY) return res.status(503).json({ message: "MIZAN_NETWORK_KEY ገና አልተቀመጠም።" });
@@ -86,13 +85,31 @@ export function registerNetworkVideo(app: Express, MEDIA: string, PUB: string) {
       await fit(anchorImg, wide, "(H-h)/2-120", `scale=${W}:-2`); tick();
       const pics: string[] = [];
       for (let i = 0; i < photos.length; i++) { const p = path.join(dir, `p${i}`), f = path.join(dir, `pf${i}.png`); await evidence(photos[i], p); await fit(p, f); pics.push(f); tick(); }
-      // voice for every sentence
+      // voice for every sentence: Edge sentence by sentence; if Edge is not answering, the whole script is read in ONE
+      // request through the studio's own voice chain (same as the Amharic page) and cut back into sentences.
       const voice: { mp3: string; dur: number }[] = [];
-      for (let i = 0; i < n; i++) {
+      let whole = false;
+      for (let i = 0; i < n && !whole; i++) {
         const mp3 = path.join(dir, `s${i}.mp3`);
         if (process.env.NETWORK_VIDEO_FAKE_TTS === "1") await ff(["-f", "lavfi", "-i", `sine=f=300:d=${Math.max(1, lines[i].text.split(/\s+/).length / 2)}`, mp3]); // local tests only
-        else { fs.writeFileSync(mp3, await voiceOf(lines[i].text, gender)); await new Promise((r) => setTimeout(r, 350)); } // a short gap between requests
+        else if (!(await edgeSentence(lines[i].text, gender, mp3))) { whole = true; break; }
         voice.push({ mp3, dur: Math.max(0.8, (await probe(mp3)).dur) }); tick();
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      if (whole) {
+        const rest = lines.slice(voice.length);
+        let file = "", last: unknown;
+        for (const v of [gender === "m" ? "ameha" : "mekdes", gender === "m" ? "Puck" : "Kore"]) {
+          try { file = (await speak(rest.map((l: any) => l.text).join("\n"), v, undefined, path.join(dir, "whole"), runAI)).file; break; } catch (e) { last = e; }
+        }
+        if (!file) throw new Error(`ድምጽ መፍጠር አልተቻለም — ${String((last as Error)?.message || last).slice(0, 160)}`);
+        const total = (await probe(file)).dur, weight = rest.map((l: any) => l.text.replace(/\s+/g, "").length + 6), sum = weight.reduce((a: number, b: number) => a + b, 0);
+        let at = 0;
+        for (let k = 0; k < rest.length; k++) {
+          const d = Math.max(0.8, (total * weight[k]) / sum), mp3 = path.join(dir, `s${voice.length}.mp3`);
+          await ff(["-ss", at.toFixed(3), "-t", d.toFixed(3), "-i", file, "-c:a", "libmp3lame", "-q:a", "3", mp3]);
+          voice.push({ mp3, dur: d }); at += d; tick();
+        }
       }
       const chunks: string[] = []; let photoI = 0;
       const sentence = async (i: number) => {

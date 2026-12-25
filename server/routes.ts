@@ -193,7 +193,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerGlobal(app, { llmJSON, fail, PUB, MEDIA, audioDuration }); // English "Mizan Media Global" page (separate routes)
   registerDesk(app, { llmJSON, fail, MEDIA }); // "Mizan Desk / ሚዛን ዴስክ" editorial & verification desk (separate routes + desk.db)
   registerNotary(app); // "NBS Arizona Notary" — separate website: /notary (+ notary.<domain>), own tables and admin; touches nothing else
-  registerNetworkVideo(app, MEDIA, PUB); // "ሚዛን ኔትወርክ" tab: one-tap anchor news video (separate module)
+  registerNetworkVideo(app, MEDIA, PUB, runAI); // "ሚዛን ኔትወርክ" tab: one-tap anchor news video (separate module)
   registerNetworkFeed(app); // "ሚዛን ኔትወርክ" tab: published stories from network.mmizanmedia.com (separate module, read-only)
   registerReward(app, { fail }); // "Mizan Reward / ሚዛን ሪዋርድ" giveaway: /reward + hidden admin (separate routes + reward.db)
 
