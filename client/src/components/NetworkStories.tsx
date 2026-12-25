@@ -28,7 +28,7 @@ function script(s: Story, l: "am" | "en") {
   return [`${L.tag} ${s.title}`, "", s.summary, ...(facts.length ? ["", ...facts] : []), "", "————————", `${L.h}:`, ...src].join("\n").trim();
 }
 
-export default function NetworkStories({ onGo }: { onGo: (page: "net" | "en") => void }) {
+export default function NetworkStories({ onGo }: { onGo: (page: "en") => void }) {
   const { toast } = useToast();
   const [data, setData] = useState<{ stories?: Story[]; message?: string; setup?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,7 +60,7 @@ export default function NetworkStories({ onGo }: { onGo: (page: "net" | "en") =>
       return;
     }
     setGoing("");
-    const target = l === "am" ? "net" : "en";
+    const target = "en" as const;
     setHandoff({ page: target, text: script(s, l), files, ref: s.ref_no });
     onGo(target);
   }
@@ -69,9 +69,9 @@ export default function NetworkStories({ onGo }: { onGo: (page: "net" | "en") =>
     <div className="mx-auto max-w-3xl px-4 py-6">
       <div className="mb-1 flex items-center justify-between gap-3">
         <h1 className="text-xl font-bold">ሚዛን ኔትወርክ · <span className="text-base font-normal text-muted-foreground">Mizan Network</span></h1>
-        <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => onGo("net")} data-testid="button-network-studio">🎬 ቪዲዮዎቼ</Button><Button variant="outline" size="sm" onClick={() => load(true)} disabled={busy} data-testid="button-network-refresh">{busy ? "…" : "↻ አድስ"}</Button></div>
+        <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => load(true)} disabled={busy} data-testid="button-network-refresh">{busy ? "…" : "↻ አድስ"}</Button></div>
       </div>
-      <p className="mb-5 text-sm text-muted-foreground">በሚዛን ኔትወርክ የተረጋገጡና የታተሙ ዘገባዎች። አንዱን ይምረጡ — በአንድ ንክኪ ጽሑፉና ማስረጃዎቹ በገጹ ውስጥ በየቦታቸው ይገባሉ። ሚስጥራዊ ዘገባዎችና የአቅራቢዎች ማንነት እዚህ አይመጡም።</p>
+      <p className="mb-5 text-sm text-muted-foreground">በሚዛን ኔትወርክ የተረጋገጡና የታተሙ ዘገባዎች። አንዱን ይምረጡ — በአንድ ንክኪ ጽሑፉና ማስረጃዎቹ በገጹ ውስጥ በየቦታቸው ይገባሉ። ሚስጥራዊ ዘገባዎችና የአቅራቢዎች ማንነት እዚህ አይመጡም። የአማርኛ ቪዲዮ የሚሠራው በሚዛን ኔትወርክ ውስጥ ነው (ዘገባው → 🎬 ቪዲዮ ሥራ)።</p>
       {!data ? <p className="text-sm text-muted-foreground">Loading…</p>
         : data.setup ? (
           <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 text-sm">
@@ -105,7 +105,7 @@ export default function NetworkStories({ onGo }: { onGo: (page: "net" | "en") =>
                   </div>
                 )}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button size="sm" disabled={!!going} onClick={() => hand(s, "am")} data-testid={`button-network-am-${s.ref_no}`}>{going === `${s.id}:am` ? "⏳ ፋይሎች እየመጡ ነው…" : "🎬 በሚዛን ኔትወርክ ስቱዲዮ ሥራ"}</Button>
+                  
                   <Button size="sm" variant="outline" disabled={!!going} onClick={() => hand(s, "en")} data-testid={`button-network-en-${s.ref_no}`}>{going === `${s.id}:en` ? "⏳ …" : "🌍 For English Page"}</Button>
                 </div>
               </li>
