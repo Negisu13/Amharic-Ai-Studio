@@ -37,6 +37,19 @@ async function evidence(id: string, file: string) {
   fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
 }
 
+/** The free voice service sometimes closes the stream early (many requests in a row). Retry with growing pauses,
+ *  then with the text cleaned of quote marks and brackets, before giving up on a sentence. */
+async function voiceOf(text: string, gender: "f" | "m"): Promise<Buffer> {
+  const clean = text.replace(/[“”„"«»‘’'`(){}\[\]<>*_#|]/g, " ").replace(/\s+/g, " ").trim();
+  const tries = [text, text, clean, clean, clean];
+  let last: unknown;
+  for (let i = 0; i < tries.length; i++) {
+    try { const b = await edgeTTS(tries[i], gender === "m" ? "male" : "female"); if (b.length > 1024) return b; throw new Error("empty audio"); }
+    catch (e) { last = e; await new Promise((r) => setTimeout(r, 1200 * (i + 1))); }
+  }
+  throw new Error(`ድምጽ መፍጠር አልተቻለም («${text.slice(0, 40)}…») — ${String((last as Error)?.message || last).slice(0, 120)}`);
+}
+
 export function registerNetworkVideo(app: Express, MEDIA: string, PUB: string) {
   // the request carries one subtitle picture per sentence, so it is sent as raw bytes (the app-wide JSON parser stops at 100 KB)
   app.post("/api/network/video", express.raw({ type: "application/octet-stream", limit: "16mb" }), async (req, res) => {
@@ -78,7 +91,7 @@ export function registerNetworkVideo(app: Express, MEDIA: string, PUB: string) {
       for (let i = 0; i < n; i++) {
         const mp3 = path.join(dir, `s${i}.mp3`);
         if (process.env.NETWORK_VIDEO_FAKE_TTS === "1") await ff(["-f", "lavfi", "-i", `sine=f=300:d=${Math.max(1, lines[i].text.split(/\s+/).length / 2)}`, mp3]); // local tests only
-        else fs.writeFileSync(mp3, await edgeTTS(lines[i].text, gender === "m" ? "male" : "female"));
+        else { fs.writeFileSync(mp3, await voiceOf(lines[i].text, gender)); await new Promise((r) => setTimeout(r, 350)); } // a short gap between requests
         voice.push({ mp3, dur: Math.max(0.8, (await probe(mp3)).dur) }); tick();
       }
       const chunks: string[] = []; let photoI = 0;
