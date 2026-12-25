@@ -71,7 +71,7 @@ export function NetworkVideo({ s, picks }: { s: Story; picks: Ev[] }) {
   const [job, setJob] = useState<{ pct: number; url?: string } | null>(null);
   const [err, setErr] = useState("");
   const cv = useRef<HTMLCanvasElement>(null), sc = useRef<HTMLCanvasElement>(null);
-  const anchors = { f: en ? "Liya Haile · News Anchor" : "ሊያ ኃይሌ · የዜና አቅራቢ", m: en ? "Bereket Tesfaye · News Anchor" : "በረከት ተስፋዬ · የዜና አቅራቢ" };
+  const anchors = { f: en ? "Betelhem Weynshet · News Anchor" : "ቤተልሔም ወይንሸት · የዜና አቅራቢ", m: en ? "Dawit Alemu · News Anchor" : "ዳዊት አለሙ · የዜና አቅራቢ" };
   const lines = script.split("\n").map((x) => x.trim()).filter(Boolean);
   const secs = Math.round(lines.join(" ").split(/\s+/).length / (en ? 2.5 : 1.9) + lines.length * 0.4);
   const field = picks.find((e) => e.type === "video") || picks.find((e) => e.type === "audio");
