@@ -71,7 +71,7 @@ export default function NetworkStories({ onGo }: { onGo: (page: "en") => void })
         <h1 className="text-xl font-bold">ሚዛን ኔትወርክ · <span className="text-base font-normal text-muted-foreground">Mizan Network</span></h1>
         <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => load(true)} disabled={busy} data-testid="button-network-refresh">{busy ? "…" : "↻ አድስ"}</Button></div>
       </div>
-      <p className="mb-5 text-sm text-muted-foreground">በሚዛን ኔትወርክ የተረጋገጡና የታተሙ ዘገባዎች። አንዱን ይምረጡ — በአንድ ንክኪ ጽሑፉና ማስረጃዎቹ በገጹ ውስጥ በየቦታቸው ይገባሉ። ሚስጥራዊ ዘገባዎችና የአቅራቢዎች ማንነት እዚህ አይመጡም። የአማርኛ ቪዲዮ የሚሠራው በሚዛን ኔትወርክ ውስጥ ነው (ዘገባው → 🎬 ቪዲዮ ሥራ)።</p>
+      <p className="mb-5 text-sm text-muted-foreground">በሚዛን ኔትወርክ የተረጋገጡና የታተሙ ዘገባዎች። አንዱን ይምረጡ — በአንድ ንክኪ ጽሑፉና ማስረጃዎቹ በገጹ ውስጥ በየቦታቸው ይገባሉ። ሚስጥራዊ ዘገባዎችና የአቅራቢዎች ማንነት እዚህ አይመጡም። «🎬 ቪዲዮ ሥራ» ሲጫኑ ዘገባው በሚዛን ኔትወርክ ይከፈታል፤ ዜና አቅራቢው ሙሉውን ዜና ያነባል።</p>
       {!data ? <p className="text-sm text-muted-foreground">Loading…</p>
         : data.setup ? (
           <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 text-sm">
@@ -106,6 +106,7 @@ export default function NetworkStories({ onGo }: { onGo: (page: "en") => void })
                 )}
                 <div className="mt-3 flex flex-wrap gap-2">
                   
+                  <a href={`https://network.mmizanmedia.com/desk/submissions/${s.id}#video`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground" data-testid={`link-network-video-${s.ref_no}`}>🎬 ቪዲዮ ሥራ (ዜና አቅራቢ ያንብብ)</a>
                   <Button size="sm" variant="outline" disabled={!!going} onClick={() => hand(s, "en")} data-testid={`button-network-en-${s.ref_no}`}>{going === `${s.id}:en` ? "⏳ …" : "🌍 For English Page"}</Button>
                 </div>
               </li>
