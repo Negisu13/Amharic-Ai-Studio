@@ -6,7 +6,7 @@ import type { Project } from "@shared/schema";
 import { isNetworkProject } from "@/lib/projectScope";
 import {
   presenterId, type ProjectData, type Script, type Check, emptyProject, postCached, buildSegments, scoreHook, scriptText, postJSON, VOICES, EDGE_VOICES, edgeVoiceId, media,
-  sanitizeProject, scriptParts, segmentsFromTimings, fullScript, readSecs, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
+  sanitizeProject, scriptParts, segmentsFromTimings, fullScript, readSecs, cleanNewsText, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
   PRESENTERS, anchorViewOf, anchorName, lowerThirdFor, anchorFull, ctaWithSignOff, ctaSpeaker, DEFAULT_A, DEFAULT_B, type AnchorView, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
   catOf, type AmRead,
@@ -373,7 +373,7 @@ export default function Home() {
       setStep(2);
       return;
     }
-    const s0 = await postJSON<Script>("/api/script-from-text", { text: longText, brand: data.brand, seconds: data.seconds, studio: data.studio, language: data.language || "am" });
+    const s0 = await postJSON<Script>("/api/script-from-text", { text: cleanNewsText(longText).join("\n") || longText, brand: data.brand, seconds: data.seconds, studio: data.studio, language: data.language || "am" });
     const s1 = signScript(data, normalizeSpeakers(s0, data.studio));
     setData((x) => ({ ...x, topic: s1.title, script: s1, segments: buildSegments(s1, 0), audioUrl: "", duration: 0, ownVoice: false, ...invalidateApproval(x) }));
     setStep(2);

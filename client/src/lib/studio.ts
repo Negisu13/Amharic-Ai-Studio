@@ -469,6 +469,27 @@ export function keyPhrase(text: string): string {
   return out;
 }
 
+const MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec";
+/** Smart auto-clean for Full Mode: drops reference / byline / date / source lines and the sources block, never story text. */
+export function cleanNewsText(text: string): string[] {
+  const out: string[] = [];
+  for (let raw of String(text || "").replace(/\r/g, "").split(/\n/)) {
+    let x = raw.trim();
+    if (/^[-—_=~·•*]{3,}$/.test(x)) break;                                               // "————" starts the sources block
+    if (/^(ምንጮች|ምንጭ|Sources?|Source)\s*[:፡፦]/i.test(x) && x.length < 40) break;
+    x = x.replace(/^\[(ዜና|NEWS|ሰበር ዜና|BREAKING)\]\s*/i, "");                              // handoff tag
+    if (!x) continue;
+    if (/\bMZN-\d{4}-\d+/.test(x) && x.length < 120) continue;                            // Mizan Network reference line
+    if (/^(✓\s*)?MZ[0-9A-Z]{4,7}$/.test(x)) continue;                                      // bare MZ ID
+    if (new RegExp(`^(?:(?:${MONTHS})\\.? \\d{1,2},? \\d{4}|\\d{1,2} (?:${MONTHS}) \\d{4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}/\\d{2,4})$`, "i").test(x)) continue; // bare English dates
+    if (/^(Source|Sources|Photo|Credit|By|Via|Read more|Reported|Primary|Verified by)\s*[:፡፦-]/i.test(x) && x.length < 120) continue;
+    if (/^(ፎቶ|ምስል|ምንጭ|ዘጋቢ|ያረጋገጠው|የተዘገበበት|ዋና ምንጭ|ቦታ)\s*[:፡፦-]+/.test(x) && x.length < 90) continue;   // photo credit / byline lines
+    if (/^(https?:\/\/|www\.)\S+$/.test(x) || /^#\S+(\s+#\S+)*$/.test(x)) continue;     // bare links / hashtag lines
+    out.push(x);
+  }
+  return out;
+}
+
 /** "Full / No-Cut" mode: the pasted text becomes the script word for word — first sentence is the hook, every other
  *  sentence its own line (long ones split at ፣ / ፤), nothing summarised or dropped. */
 export function fullScript(text: string, cta: string): Script {
@@ -480,10 +501,14 @@ export function fullScript(text: string, cta: string): Script {
     if (best < 25 || best > x.length - 25) { const sp = x.lastIndexOf(" ", mid); best = sp > 25 ? sp + 1 : Math.floor(mid); }
     cut(x.slice(0, best).trim()); cut(x.slice(best).trim());
   };
-  const paras = String(text || "").replace(/\r/g, "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
-  const title = (paras[0] || "").replace(/[።.!?]+$/, "").slice(0, 120);
+  const paras = cleanNewsText(text);
+  // the real headline: the first short line without a full stop (else the first sentence)
+  const head = paras.find((x) => x.length <= 140 && !/[።?!]\s*$/.test(x) && x.split(/\s+/).length >= 2);
+  const title = (head || paras[0] || "").replace(/[።.!?]+$/, "").slice(0, 120);
   // every line break ends a sentence too (a headline line has no ።), then each paragraph is split into its sentences
   paras.forEach((pa) => pa.replace(/\s+/g, " ").split(/(?<=[።?!፧])\s*|(?<=\.)\s+(?=\S)/).map((x) => x.trim()).filter((x) => x.length > 1).forEach(cut));
+  // a bare attribution like "(ኢትዮጵያ ኢንሳይደር)" stays with the sentence before it
+  for (let i = out.length - 1; i > 0; i--) if (/^\([^)]{1,60}\)[።.]?$/.test(out[i])) { out[i - 1] = `${out[i - 1]} ${out[i]}`; out.splice(i, 1); }
   const [hook, ...body] = out.length ? out : [title];
   return { title: title || hook.slice(0, 80), hook, body: body.length ? body : [hook], cta, ctaCustom: true };
 }

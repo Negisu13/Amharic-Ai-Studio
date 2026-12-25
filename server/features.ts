@@ -333,12 +333,29 @@ Return ONLY JSON: {"text":"full transcript","lines":[{"start":0.0,"end":2.5,"tex
     try {
       const { text = "", brand = {}, seconds = 45, studio = "solo", language = "am" } = req.body || {};
       if (String(text).trim().length < 20) return res.status(400).json({ message: "ጽሑፉ በጣም አጭር ነው" });
-      const data = await scriptJSON(llmJSON, SYS, `Turn the following long text into a ${seconds}-second vertical short-video script written in ${LANGS[language] || LANGS.am}.
+      // length budget: the chosen duration must be honoured (Amharic news ≈ 1.9 words/s, others ≈ 2.4)
+      const secs = Math.max(15, Math.min(600, Number(seconds) || 45));
+      const srcWords = String(text).split(/\s+/).filter(Boolean).length;
+      const wps = language === "am" || language === "ti" ? 1.9 : 2.4;
+      const target = Math.min(Math.round(secs * wps), Math.round(srcWords * 1.05));
+      const lines = Math.max(3, Math.round(target / 22));
+      const budget = target >= 120
+        ? `LENGTH: the script must be about ${target} words in total (hook + body + cta) — about ${lines} body lines of 15-28 words each — so it fills ${secs} seconds when read at a calm news pace. Do NOT compress it into a short summary. Cover the text in order and keep every key detail: names, places, numbers, dates, quotes, causes and reactions. Only drop repetition and filler. If the text itself is shorter than that, use all of it and do not invent anything.`
+        : `LENGTH: about ${target} words in total.`;
+      const prompt = `Turn the following long text into a ${secs}-second vertical short-video script written in ${LANGS[language] || LANGS.am}.
 Keep only facts present in the text. Studio: ${studio}. Brand: ${JSON.stringify(brand)}.
+${budget}
 ${studio === "panel" ? 'Make it a lively conversation between two hosts A and B; "speakers" gives the speaker for hook, each body line, and cta in order.' : ""}
 Text:
 """${String(text).slice(0, 12000)}"""
-Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B",...]' : ""}}`, language, String(text));
+Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":["...","..."]${studio === "panel" ? ',"speakers":["A","B",...]' : ""}}`;
+      let data = await scriptJSON(llmJSON, SYS, prompt, language, String(text));
+      const wordsOf = (d0: any) => { const d = d0?.script ?? d0; return [d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta].join(" ").split(/\s+/).filter(Boolean).length; };
+      if (target >= 120 && wordsOf(data) < target * 0.65) {
+        // too short for the chosen length: ask once more, firmly
+        const again = await scriptJSON(llmJSON, SYS, prompt + `\n\nIMPORTANT: your previous answer had only ${wordsOf(data)} words — far too short for ${secs} seconds. Rewrite it at about ${target} words (${lines} body lines), keeping all the key details of the text.`, language, String(text)).catch(() => null);
+        if (again && wordsOf(again) > wordsOf(data)) data = again;
+      }
       res.json(data);
     } catch (e) { fail(res, e); }
   });
