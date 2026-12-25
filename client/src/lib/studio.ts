@@ -48,6 +48,7 @@ export type ProjectData = {
   desk?: string;                              // studio desk: news | podcast | cultural | office | none
   lighting?: string;                          // studio lighting preset (see LIGHTING)
   camera?: boolean;                           // multi-camera cuts (wide / close-up)
+  fieldReport?: boolean;                      // Mizan Network: the contributor's own video fills the frame the whole time (no studio intro/outro, no picture cuts over it)
   tickerLabel?: string;                       // news ticker label, default "ሰበር ዜና"
   // TikTok Mizan
   category?: string;                          // news | sport | economic | political | tech | social

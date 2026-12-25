@@ -362,9 +362,10 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     ctx.clearRect(0, 0, W, H);
     // full, uncropped studio for the first and the last STUDIO_HOLD seconds (cameras, lights, overhead logo, desk)
     const tot = duration();
-    const hold = tot > STUDIO_HOLD * 3 && (t < STUDIO_HOLD || t > tot - STUDIO_HOLD);
+    const field = (!!d.fieldReport || (d as any).scope === "network") && !!d.bgVideoUrl && d.camera !== true; // Mizan Network field report: own video stays on screen
+    const hold = !field && tot > STUDIO_HOLD * 3 && (t < STUDIO_HOLD || t > tot - STUDIO_HOLD);
     // camera plan for the main part (wide -> anchor + news screen -> full-frame picture -> anchor, 5-7 s each)
-    const cyc = !hold && d.camera !== false ? shotCycle(t - STUDIO_HOLD) : null;
+    const cyc = !hold && !field && d.camera !== false ? shotCycle(t - STUDIO_HOLD) : null;
     if (inset.current) {
       const iv = inset.current.v;
       ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);

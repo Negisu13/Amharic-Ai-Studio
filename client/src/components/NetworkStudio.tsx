@@ -439,7 +439,7 @@ export default function NetworkStudio({ onBack }: { onBack?: () => void }) {
         if (av) {
           const r = await uploadFile(av);
           const dur = Number(r.duration) || 0;
-          d = { ...d, ...(r.isVideo ? { bgVideoUrl: r.url, presenterMode: "none" as const } : { presenterMode: "wave" as const }),
+          d = { ...d, ...(r.isVideo ? { bgVideoUrl: r.url, presenterMode: "none" as const, fieldReport: true, camera: false } : { presenterMode: "wave" as const }),
             ...(r.audioUrl ? { audioUrl: r.audioUrl, duration: dur, ownVoice: true } : {}) };
           done.push(r.isVideo ? `ቪዲዮ (ከራሱ ድምጽ ጋር · ${dur.toFixed(0)} ሰከንድ)` : "ድምጽ");
           if (r.audioUrl) {
