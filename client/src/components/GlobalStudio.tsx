@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { takeHandoff } from "@/lib/networkHandoff";
 import { postJSON, media } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { shareGlobalVideo, PLATFORMS } from "@/lib/globalShare";
@@ -435,34 +434,20 @@ export default function GlobalStudio() {
     for (const id of Array.from(m.keys())) if (!p.evidence.some((e) => e.id === id)) { const el = m.get(id); if (el instanceof HTMLVideoElement) el.pause(); m.delete(id); }
   }, [p.evidence]);
   const fileIn = useRef<HTMLInputElement>(null);
-  async function addEvidence(files: FileList | File[] | null, note = "") {
+  async function addEvidence(files: FileList | null) {
     if (!files?.length) return;
     setBusy("upload");
     try {
       for (const f of Array.from(files).slice(0, 10)) {
         const r = await fetch(`${API_BASE}/api/global/upload`, { method: "POST", headers: { "Content-Type": f.type || "application/octet-stream" }, body: f });
         const j = await r.json(); if (!r.ok) throw new Error(j.message || "Upload failed");
-        const item: GlobalEvidence = { id: Math.random().toString(36).slice(2, 10), url: j.url, kind: j.kind, desc: f.name.replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").slice(0, 80), note };
+        const item: GlobalEvidence = { id: Math.random().toString(36).slice(2, 10), url: j.url, kind: j.kind, desc: f.name.replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").slice(0, 80), note: "" };
         setP((x) => ({ ...x, evidence: [...x.evidence, item].slice(0, 12) }));
       }
       toast({ title: "Media added", description: "Describe each item and its source — it's shown during the report and mentioned in the script next time you tap Write." });
     } catch (e: any) { toast({ title: "Upload failed", description: e.message, variant: "destructive" }); }
     finally { setBusy(""); if (fileIn.current) fileIn.current.value = ""; }
   }
-  // ሚዛን ኔትወርክ tab → this page in one tap: script into the text box, photos/videos into the evidence list
-  // (credited "Mizan Network"); files arrive with their metadata already removed.
-  useEffect(() => {
-    const h = takeHandoff("en");
-    if (!h) return;
-    up({ myScript: h.text });
-    void (async () => {
-      await new Promise((r) => setTimeout(r, 400));
-      document.querySelector('[data-testid="input-global-myscript"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
-      if (h.files.length) await addEvidence(h.files, `Mizan Network · ${h.ref}`);
-      toast({ title: `Mizan Network · ${h.ref} ✅`, description: "Script placed in the box" + (h.files.length ? ` · ${h.files.length} evidence item(s) added` : "") + ". Edit it into English, then tap “Make video from my script”." });
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const editEv = (id: string, patch: Partial<GlobalEvidence>) => setP((x) => ({ ...x, evidence: x.evidence.map((e) => (e.id === id ? { ...e, ...patch } : e)) }));
   const moveEv = (id: string, d: number) => setP((x) => { const ev = [...x.evidence], i = ev.findIndex((e) => e.id === id), j = i + d; if (i < 0 || j < 0 || j >= ev.length) return x; [ev[i], ev[j]] = [ev[j], ev[i]]; return { ...x, evidence: ev }; });
 

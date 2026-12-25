@@ -28,7 +28,7 @@ function script(s: Story, l: "am" | "en") {
   return [`${L.tag} ${s.title}`, "", s.summary, ...(facts.length ? ["", ...facts] : []), "", "————————", `${L.h}:`, ...src].join("\n").trim();
 }
 
-export default function NetworkStories({ onGo }: { onGo: (page: "am" | "en") => void }) {
+export default function NetworkStories({ onGo }: { onGo: (page: "net" | "en") => void }) {
   const { toast } = useToast();
   const [data, setData] = useState<{ stories?: Story[]; message?: string; setup?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,15 +60,16 @@ export default function NetworkStories({ onGo }: { onGo: (page: "am" | "en") => 
       return;
     }
     setGoing("");
-    setHandoff({ page: l, text: script(s, l), files, ref: s.ref_no });
-    onGo(l);
+    const target = l === "am" ? "net" : "en";
+    setHandoff({ page: target, text: script(s, l), files, ref: s.ref_no });
+    onGo(target);
   }
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-6">
       <div className="mb-1 flex items-center justify-between gap-3">
         <h1 className="text-xl font-bold">ሚዛን ኔትወርክ · <span className="text-base font-normal text-muted-foreground">Mizan Network</span></h1>
-        <Button variant="outline" size="sm" onClick={() => load(true)} disabled={busy} data-testid="button-network-refresh">{busy ? "…" : "↻ አድስ"}</Button>
+        <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => onGo("net")} data-testid="button-network-studio">🎬 ቪዲዮዎቼ</Button><Button variant="outline" size="sm" onClick={() => load(true)} disabled={busy} data-testid="button-network-refresh">{busy ? "…" : "↻ አድስ"}</Button></div>
       </div>
       <p className="mb-5 text-sm text-muted-foreground">በሚዛን ኔትወርክ የተረጋገጡና የታተሙ ዘገባዎች። አንዱን ይምረጡ — በአንድ ንክኪ ጽሑፉና ማስረጃዎቹ በገጹ ውስጥ በየቦታቸው ይገባሉ። ሚስጥራዊ ዘገባዎችና የአቅራቢዎች ማንነት እዚህ አይመጡም።</p>
       {!data ? <p className="text-sm text-muted-foreground">Loading…</p>
@@ -104,7 +105,7 @@ export default function NetworkStories({ onGo }: { onGo: (page: "am" | "en") => 
                   </div>
                 )}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button size="sm" disabled={!!going} onClick={() => hand(s, "am")} data-testid={`button-network-am-${s.ref_no}`}>{going === `${s.id}:am` ? "⏳ ፋይሎች እየመጡ ነው…" : "🇪🇹 ለአማርኛ ገጽ"}</Button>
+                  <Button size="sm" disabled={!!going} onClick={() => hand(s, "am")} data-testid={`button-network-am-${s.ref_no}`}>{going === `${s.id}:am` ? "⏳ ፋይሎች እየመጡ ነው…" : "🎬 በሚዛን ኔትወርክ ስቱዲዮ ሥራ"}</Button>
                   <Button size="sm" variant="outline" disabled={!!going} onClick={() => hand(s, "en")} data-testid={`button-network-en-${s.ref_no}`}>{going === `${s.id}:en` ? "⏳ …" : "🌍 For English Page"}</Button>
                 </div>
               </li>

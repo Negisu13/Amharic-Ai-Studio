@@ -15,10 +15,13 @@ const MizanDesk = lazy(() => import("@/components/MizanDesk"));
 const HealPatrol = lazy(() => import("@/components/HealPatrol"));
 // Mizan Network: verified stories from network.mmizanmedia.com — its own module, loaded only when chosen
 const NetworkStories = lazy(() => import("@/components/NetworkStories"));
+// Mizan Network studio: same structure as the Amharic page, its own projects
+const NetworkStudio = lazy(() => import("@/components/NetworkStudio"));
 
 /** "አማርኛ ገጽ | English Page | ሚዛን ዴስክ | Heal Patrol" switch above the separate pages. */
 function PageSwitch() {
   const [page, setPage] = useState<"am" | "en" | "desk" | "heal" | "net">(() => { try { const v = localStorage.getItem("mizanPage"); return v === "en" || v === "desk" || v === "heal" || v === "net" ? v : "am"; } catch { return "am"; } });
+  const [netStudio, setNetStudio] = useState(false);
   const pick = (v: "am" | "en" | "desk" | "heal" | "net") => { setPage(v); try { localStorage.setItem("mizanPage", v); } catch { /* ignore */ } window.scrollTo(0, 0); };
   return (
     <>
@@ -33,7 +36,7 @@ function PageSwitch() {
       </div>
       {page === "am" ? <Home /> : page === "en" ? <Suspense fallback={<div className="p-8 text-center text-sm">Loading Mizan Media Global…</div>}><GlobalStudio /></Suspense>
         : page === "desk" ? <Suspense fallback={<div className="p-8 text-center text-sm">Loading ሚዛን ዴስክ…</div>}><MizanDesk /></Suspense>
-        : page === "net" ? <Suspense fallback={<div className="p-8 text-center text-sm">Loading ሚዛን ኔትወርክ…</div>}><NetworkStories onGo={pick} /></Suspense>
+        : page === "net" ? <Suspense fallback={<div className="p-8 text-center text-sm">Loading ሚዛን ኔትወርክ…</div>}>{netStudio ? <NetworkStudio onBack={() => setNetStudio(false)} /> : <NetworkStories onGo={(v) => { if (v === "net") { setNetStudio(true); window.scrollTo(0, 0); } else pick(v); }} />}</Suspense>
         : <Suspense fallback={<div className="p-8 text-center text-sm">Loading Heal Patrol…</div>}><HealPatrol /></Suspense>}
     </>
   );

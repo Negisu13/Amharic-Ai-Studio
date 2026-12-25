@@ -3,6 +3,7 @@ import { ComplianceGate, type GatePayload } from "@/components/ComplianceGate";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, apiRequest, API_BASE, authHeaders } from "@/lib/queryClient";
 import type { Project } from "@shared/schema";
+import { isNetworkProject } from "@/lib/projectScope";
 import {
   presenterId, type ProjectData, type Script, type Check, emptyProject, postCached, buildSegments, scoreHook, scriptText, postJSON, VOICES, EDGE_VOICES, edgeVoiceId, media,
   sanitizeProject, scriptParts, segmentsFromTimings, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
@@ -30,7 +31,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { takeHandoff } from "@/lib/networkHandoff";
 import { MusicPanel } from "@/components/MusicPanel";
 import { MusicStudio } from "@/components/MusicStudio";
 import { PrankStudio } from "@/components/PrankStudio";
@@ -210,7 +210,8 @@ export default function Home() {
   const [guard, setGuard] = useState<Guard>(null);
   const pendingGen = useRef(false);
 
-  const { data: projects = [] } = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  const { data: allProjects = [] } = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  const projects = useMemo(() => allProjects.filter((p) => !isNetworkProject(p)), [allProjects]); // Mizan Network videos stay in their own studio
   const trends = useQuery<any>({ queryKey: ["/api/trends"], staleTime: 10 * 60 * 1000 });
   const authStatus = useQuery<{ hasUsers: boolean }>({ queryKey: ["/api/auth/status"] });
   const consents = useQuery<any[]>({ queryKey: ["/api/consents"] });
@@ -408,68 +409,6 @@ export default function Home() {
     toast({ title: "ጸጥታዎች ተቆርጠዋል", description: `${r.before.toFixed(1)} → ${r.duration.toFixed(1)} ሰከንድ` });
   });
   const uploadImageBg = (file: File) => run("img-upload", async () => { const r = await uploadFile(file); up({ bgUrl: r.url, kenBurns: true }); });
-  // ሚዛን ኔትወርክ tab → this page in one tap. It opens a NEW project (your current one is kept in the folder), so nothing
-  // from an earlier video mixes in. Files arrive with their metadata already removed.
-  //  • video → field report: the video full screen with its OWN voice at full length (no AI presenters talking over it),
-  //    subtitles written from its speech; photos go to the Evidence Photo slot
-  //  • voice only → its own voice with a sound-wave presenter; photos to Evidence
-  //  • text only → "ረጅም ጽሑፍ", ready for "ወደ ስክሪፕት ቀይር"; photos to Evidence
-  useEffect(() => {
-    const h = takeHandoff("am");
-    if (!h) return;
-    loaded.current = true; // don't let the "open last project" step land on top of this
-    const vid = h.files.find((f) => f.type.startsWith("video/"));
-    const av = vid || h.files.find((f) => f.type.startsWith("audio/"));
-    const imgs = h.files.filter((f) => f.type.startsWith("image/")).slice(0, 4);
-    const title = h.text.split("\n")[0].replace(/^\[[^\]]*\]\s*/, "").slice(0, 120);
-    void (async () => {
-      const done: string[] = [];
-      let d: ProjectData = { ...emptyProject(), topic: title };
-      try { const sp = JSON.parse(localStorage.getItem("sponsorDefault") || "null"); if (sp) d = { ...d, sponsor: sp }; } catch {}
-      setBusy("media-upload");
-      try {
-        if (imgs.length) {
-          const ev: { url: string; note?: string }[] = [];
-          for (const f of imgs) { const r = await uploadFile(f); ev.push({ url: r.url, note: `ሚዛን ኔትወርክ · ${h.ref}` }); }
-          d = { ...d, evidence: ev };
-          done.push(`${ev.length} ፎቶ → የማስረጃ ፎቶ`);
-        }
-        if (av) {
-          const r = await uploadFile(av);
-          const dur = Number(r.duration) || 0;
-          d = { ...d, ...(r.isVideo ? { bgVideoUrl: r.url, presenterMode: "none" as const } : { presenterMode: "wave" as const }),
-            ...(r.audioUrl ? { audioUrl: r.audioUrl, duration: dur, ownVoice: true } : {}) };
-          done.push(r.isVideo ? `ቪዲዮ (ከራሱ ድምጽ ጋር · ${dur.toFixed(0)} ሰከንድ)` : "ድምጽ");
-          if (r.audioUrl) {
-            setBusy("stt");
-            try {
-              const t = await postJSON<{ text: string; lines: { start: number; end: number; text: string }[] }>("/api/transcribe", { audioUrl: r.audioUrl, language: "am" });
-              const lines = t.lines?.length ? t.lines : (t.text || "").split(/(?<=[።?!፧])\s*/).filter(Boolean).map((x) => ({ text: x } as any));
-              if (lines.length) {
-                const sc = scriptFromLines(lines, title);
-                const timed = t.lines?.length && t.lines.every((l) => Number.isFinite(Number(l.start)) && Number.isFinite(Number(l.end)));
-                const segs = timed ? t.lines.map((l, i) => ({ text: l.text, start: Number(l.start), end: Number(l.end), kind: (i === 0 ? "hook" : i === t.lines.length - 1 ? "cta" : "body") as any })) : buildSegments(sc, dur);
-                d = { ...d, script: sc, segments: segs };
-                done.push("ንዑስ-ርዕስ ከንግግሩ ተሠርቷል");
-              }
-            } catch { done.push("ንዑስ-ርዕሱን «ጽሑፉን አውጣ» በመጫን ይሥሩ"); }
-          }
-        }
-        const res = await apiRequest("POST", "/api/projects", { title: `ሚዛን ኔትወርክ · ${title}`.slice(0, 120), status: "draft", data: JSON.stringify(d) });
-        const proj: Project = await res.json();
-        await queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
-        openProject(proj);
-        if (av) { const up0 = { isVideo: !!vid, duration: d.duration, url: d.bgVideoUrl || d.audioUrl } as any; setUploaded(up0); setLongText(""); }
-        else { setLongText(h.text); done.push("ጽሑፉ «ረጅም ጽሑፍ» ውስጥ ገብቷል — «ወደ ስክሪፕት ቀይር» ይጫኑ"); }
-      } catch (e: any) {
-        toast({ title: "ፋይሉን መጫን አልተቻለም", description: String(e?.message || e).slice(0, 200), variant: "destructive" });
-        return;
-      } finally { setBusy(null); }
-      setTimeout(() => document.querySelector(av ? '[data-testid="panel-inputs"]' : '[data-testid="input-long-text"]')?.scrollIntoView({ behavior: "smooth", block: "center" }), 300);
-      toast({ title: `ሚዛን ኔትወርክ · ${h.ref} ✅ (አዲስ ፕሮጀክት)`, description: done.join(" · ") + (av ? "። የሰውዬው ድምጽ ይቀራል — «ወደ ስክሪፕት ቀይር» ወይም «ድምጽ ፍጠር» አይጫኑ (በAI ድምጽ ይተካል)።" : "") });
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const animateImage = () => run("clip", async () => {
     const r = await postJSON<{ url: string }>("/api/video-clip", { prompt: clipPrompt || `Gentle cinematic camera motion bringing this scene to life. Theme: ${data.script?.title || data.topic}`, imageUrl: data.bgUrl });
     up({ bgVideoUrl: r.url });
