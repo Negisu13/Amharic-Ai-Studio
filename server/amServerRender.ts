@@ -8,7 +8,11 @@ import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { createCanvas, loadImage, GlobalFonts, type SKRSContext2D, type Image, type Canvas } from "@napi-rs/canvas";
+import type { SKRSContext2D, Image, Canvas } from "@napi-rs/canvas";
+// loaded lazily: if the native canvas package is missing, only this server render is off (the phone export takes over)
+let NC: typeof import("@napi-rs/canvas") | null = null;
+const createCanvas = (w: number, h: number) => NC!.createCanvas(w, h);
+const loadImage = (f: string) => NC!.loadImage(f);
 import { bumperFile } from "./bumpers";
 
 const W = 720, H = 1280, FPS = 24;
@@ -83,9 +87,13 @@ function track(on: string, off: string, states: boolean[]): string {
 }
 
 export function registerAmServerRender(app: Express, MEDIA: string, PUB: string, gate: RequestHandler) {
-  const fontFile = path.join(PUB, "fonts", "NotoSansEthiopic-Bold.ttf");
-  if (fs.existsSync(fontFile)) GlobalFonts.registerFromPath(fontFile, "MizanEthiopic");
-  const latin = path.join(PUB, "fonts", "NotoSans-Bold.ttf"); if (fs.existsSync(latin)) GlobalFonts.registerFromPath(latin, "MizanLatin");
+  const fontFile = path.join(PUB, "fonts", "NotoSansEthiopic-Bold.ttf"), latin = path.join(PUB, "fonts", "NotoSans-Bold.ttf");
+  let fontsOk = false;
+  import("@napi-rs/canvas").then((m) => {
+    NC = m;
+    if (fs.existsSync(fontFile)) fontsOk = !!m.GlobalFonts.registerFromPath(fontFile, "MizanEthiopic");
+    if (fs.existsSync(latin)) m.GlobalFonts.registerFromPath(latin, "MizanLatin");
+  }).catch((e) => console.error("[render-server] canvas unavailable — server render off:", (e as Error).message));
   const jobs = new Map<string, Job>();
   let running = 0;
   const local = (u?: string) => { const s = String(u || ""); if (!s) return "";
@@ -105,7 +113,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
   app.post("/api/render-server", gate, express.json({ limit: "1mb" }), (req, res) => {
     const b = (req.body || {}) as Req;
     if (!Array.isArray(b.segments) || !b.segments.length) return res.status(400).json({ message: "ስክሪፕቱ ባዶ ነው።" });
-    if (!GlobalFonts.has("MizanEthiopic")) return res.status(500).json({ message: "የአማርኛ ፊደል ፋይሉ አልተገኘም።" });
+    if (!NC || !fontsOk) return res.status(503).json({ message: "የሰርቨሩ መሣያ ዝግጁ አይደለም።" });
     if (running >= 2) return res.status(429).json({ message: "ሌሎች ቪዲዮዎች እየተሠሩ ነው — ትንሽ ቆይተው ይሞክሩ።" });
     const id = crypto.randomBytes(6).toString("hex"), job: Job = { state: "running", pct: 1, stage: "ዝግጅት…", at: Date.now() };
     jobs.set(id, job); running++;
