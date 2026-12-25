@@ -6,7 +6,7 @@ import type { Project } from "@shared/schema";
 import { isNetworkProject } from "@/lib/projectScope";
 import {
   presenterId, type ProjectData, type Script, type Check, emptyProject, postCached, buildSegments, scoreHook, scriptText, postJSON, VOICES, EDGE_VOICES, edgeVoiceId, media,
-  sanitizeProject, scriptParts, segmentsFromTimings, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
+  sanitizeProject, scriptParts, segmentsFromTimings, fullScript, readSecs, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
   PRESENTERS, anchorViewOf, anchorName, lowerThirdFor, anchorFull, ctaWithSignOff, ctaSpeaker, DEFAULT_A, DEFAULT_B, type AnchorView, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
   catOf, type AmRead,
@@ -324,19 +324,19 @@ export default function Home() {
     if (d.studio === "panel") {
       const sp = normalizeSpeakers(s, "panel");
       const lines = scriptParts(sp).map((p) => ({ speaker: p.speaker || "A", text: p.text }));
-      const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] | null }>("/api/dialogue", { lines, voices: { A: d.voice, B: d.voiceB || "charon" }, engine: d.ttsEngine || "edge" });
+      const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] | null }>("/api/dialogue", { lines, voices: { A: d.voice, B: d.voiceB || "charon" }, engine: d.ttsEngine || "edge", polish: true });
       const dur = Number(r.duration) || 0;
       setData((x) => ({ ...x, script: sp, audioUrl: r.url, duration: dur, ownVoice: false, segments: r.timings ? segmentsFromTimings(sp, r.timings) : buildSegments(sp, dur), ...invalidateApproval(x) }));
       return r.url;
     }
     if (d.seconds > 60 || scriptText(s).length > 2400) {
       const parts = scriptParts(s);
-      const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] }>("/api/tts-long", { lines: parts.map((p) => p.text), voice: d.voice, engine: d.ttsEngine || "edge" });
+      const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] }>("/api/tts-long", { lines: parts.map((p) => p.text), voice: d.voice, engine: d.ttsEngine || "edge", polish: true });
       const dur = Number(r.duration) || 0;
       setData((x) => ({ ...x, script: s, audioUrl: r.url, duration: dur, ownVoice: false, segments: r.timings?.length === parts.length ? segmentsFromTimings(s, r.timings) : buildSegments(s, dur), ...invalidateApproval(x) }));
       return r.url;
     }
-    const r = await postJSON<{ url: string; duration?: number }>("/api/tts", { text: scriptText(s), voice: d.voice, engine: d.ttsEngine || "edge" });
+    const r = await postJSON<{ url: string; duration?: number }>("/api/tts", { text: scriptText(s), voice: d.voice, engine: d.ttsEngine || "edge", polish: true });
     const measured = await new Promise<number>((res) => {
       const a = new Audio(); a.crossOrigin = "anonymous"; a.preload = "metadata";
       const t = setTimeout(() => res(0), 8000);
@@ -363,6 +363,16 @@ export default function Home() {
 
   // ----- proposal feature actions
   const longTextToScript = () => run("longtext", async () => {
+    if (data.fullMode) {
+      // Full / No-Cut: every sentence of the text is read — no AI shortening; the video length follows the text
+      const s0 = fullScript(longText, (data.language || "am") === "am" ? "ለተጨማሪ ዜናዎች ሚዛን ሚዲያን ይከታተሉ።" : "Follow Mizan Media for more news.");
+      const s1 = signScript(data, normalizeSpeakers(s0, data.studio));
+      const secs = Math.max(30, readSecs(s1));
+      setData((x) => ({ ...x, topic: s1.title, script: s1, seconds: Math.max(x.seconds, secs), segments: buildSegments(s1, 0), audioUrl: "", duration: 0, ownVoice: false, ...invalidateApproval(x) }));
+      toast({ title: "ሙሉ ጽሑፉ ገብቷል (Full Mode)", description: `${s1.body.length + 2} መስመሮች · ≈ ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} — ምንም አልተቆረጠም። አሁን «ድምፅ ፍጠር»።` });
+      setStep(2);
+      return;
+    }
     const s0 = await postJSON<Script>("/api/script-from-text", { text: longText, brand: data.brand, seconds: data.seconds, studio: data.studio, language: data.language || "am" });
     const s1 = signScript(data, normalizeSpeakers(s0, data.studio));
     setData((x) => ({ ...x, topic: s1.title, script: s1, segments: buildSegments(s1, 0), audioUrl: "", duration: 0, ownVoice: false, ...invalidateApproval(x) }));
@@ -933,7 +943,11 @@ export default function Home() {
           <TabsContent value="text" className="space-y-2">
             <p className="text-sm text-muted-foreground">ጽሑፍ፣ ዜና ወይም ብሎግ ለጥፍ፤ AI ወደ አጭር የቪዲዮ ስክሪፕት ይቀይረዋል (Text-to-Video)።</p>
             <Textarea rows={5} placeholder="ረጅም ጽሑፍ እዚህ ለጥፍ..." value={longText} onChange={(e) => setLongText(e.target.value)} data-testid="input-long-text" />
-            <Button onClick={longTextToScript} disabled={!!busy || longText.trim().length < 20} data-testid="button-long-text">{spinner("longtext") || <Wand2 className="h-4 w-4" />} ወደ ስክሪፕት ቀይር</Button>
+            <label className="flex items-start gap-2 rounded-lg border border-border p-2 text-sm" data-testid="label-full-mode">
+              <Switch checked={!!data.fullMode} onCheckedChange={(v) => up({ fullMode: v })} data-testid="switch-full-mode" />
+              <span><b>ሙሉውን ጽሑፍ ሳይቆረጥ አንብብ (Full Mode)</b><br /><span className="text-xs text-muted-foreground">AI አያሳጥረውም — እያንዳንዱ ዓረፍተ ነገር ይነበባል፤ የቪዲዮው ርዝመት እንደ ጽሑፉ ይሆናል።</span></span>
+            </label>
+            <Button onClick={longTextToScript} disabled={!!busy || longText.trim().length < 20} data-testid="button-long-text">{spinner("longtext") || <Wand2 className="h-4 w-4" />} {data.fullMode ? "ሙሉውን ወደ ስክሪፕት አስገባ" : "ወደ ስክሪፕት ቀይር"}</Button>
           </TabsContent>
           <TabsContent value="media" className="space-y-2">
             <p className="text-sm text-muted-foreground">የራስህን ድምጽ ወይም ቪዲዮ ጫን። ድምጹ የቪዲዮው ድምጽ ይሆናል፤ ቪዲዮው ዳራ ይሆናል። ከዚያ AI ጽሑፉን አውጥቶ ንዑስ-ርዕስ ይሰራል (Video-to-Text)።</p>

@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import { sqlite } from "./storage";
 import { geminiEnabled, geminiTTS, geminiImage, geminiDialogue, geminiTranscribe, geminiImageEdit, geminiVideo } from "./gemini";
 import { edgeTTS } from "./edgeTts";
+import { polishAm, masterVoice } from "./amPolish";
 import { speakableAmharic } from "./amNumbers";
 
 type Deps = {
@@ -345,8 +346,8 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
   // Panel / debate: per-line TTS with two voices, concatenated => exact timings
   app.post("/api/dialogue", async (req, res) => {
     try {
-      const { lines = [], voices = { A: "kore", B: "charon" }, engine } = req.body || {};
-      const L = (lines as any[]).filter((l) => l?.text?.trim()).slice(0, 140);
+      const { lines = [], voices = { A: "kore", B: "charon" }, engine, polish } = req.body || {};
+      const L = (lines as any[]).filter((l) => l?.text?.trim()).slice(0, 140).map((l) => (polish ? { ...l, text: polishAm(String(l.text)) } : l));
       if (!L.length) return res.status(400).json({ message: "lines required" });
       const files = await pool(L, 4, (l) => tts(String(l.text).slice(0, 600), voices[l.speaker] || voices.A, engine));
       const out = `dialogue-${rid()}.mp3`;
@@ -366,6 +367,10 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
       const durs = await Promise.all(norm.map((n) => audioDuration(mp(n))));
       let t = 0;
       const timings = durs.map((x) => { const seg = { start: +t.toFixed(2), end: +(t + x).toFixed(2) }; t += x; return seg; });
+      if (polish) {
+        const m = await masterVoice(mp(out)), k = m.ratio;
+        return res.json({ url: `/api/media/${path.basename(m.file)}`, duration: (await audioDuration(m.file)) || t * k, timings: timings.map((x) => ({ start: +(x.start * k).toFixed(2), end: +(x.end * k).toFixed(2) })) });
+      }
       res.json({ url: `/api/media/${out}`, duration: await audioDuration(mp(out)) || t, timings });
     } catch (e) { fail(res, e); }
   });
@@ -373,8 +378,8 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
   // Long-form solo narration (up to 6 minutes): chunk lines, TTS in parallel, concat, per-line timings
   app.post("/api/tts-long", async (req, res) => {
     try {
-      const { lines = [], voice = "kore", engine } = req.body || {};
-      const L: string[] = (lines as any[]).map((l) => String(typeof l === "string" ? l : l?.text || "").trim()).filter(Boolean).slice(0, 160);
+      const { lines = [], voice = "kore", engine, polish } = req.body || {};
+      const L: string[] = (lines as any[]).map((l) => String(typeof l === "string" ? l : l?.text || "").trim()).filter(Boolean).slice(0, 160).map((t) => (polish ? polishAm(t) : t));
       if (!L.length) return res.status(400).json({ message: "lines required" });
       const chunks: number[][] = []; let cur: number[] = [], len = 0;
       L.forEach((t, i) => { if (cur.length && len + t.length > 1100) { chunks.push(cur); cur = []; len = 0; } cur.push(i); len += t.length + 1; });
@@ -392,6 +397,10 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
         const tot = c.reduce((a, i) => a + L[i].length, 0) || 1;
         c.forEach((i) => { const d = (L[i].length / tot) * durs[ci]; timings.push({ start: +t.toFixed(2), end: +(t + d).toFixed(2) }); t += d; });
       });
+      if (polish) {
+        const m = await masterVoice(mp(out)), k = m.ratio, mo = path.basename(m.file);
+        return res.json({ url: `/api/media/${mo}`, duration: (await audioDuration(m.file)) || t * k, timings: timings.map((x) => ({ start: +(x.start * k).toFixed(2), end: +(x.end * k).toFixed(2) })) });
+      }
       res.json({ url: `/api/media/${out}`, duration: (await audioDuration(mp(out))) || t, timings });
     } catch (e) { fail(res, e); }
   });

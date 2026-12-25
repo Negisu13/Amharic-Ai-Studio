@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Avatar, ProjectData, Clip } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose, type Shot } from "./studioScene";
-import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, type ShotKind } from "@/lib/studio";
+import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, keyPhrase, type ShotKind } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { useBumper } from "./BumperPlayer";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
@@ -690,6 +690,42 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         const g = ctx.createLinearGradient(0, H * 0.55, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.6)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
         ctx.restore();
         fullOn = al > 0.05;
+      } else if (d.smartCuts !== false && si >= 0 && keyPhrase(d.segments[si]?.text || "")) {
+        // no picture for this cutaway: a full-screen key-fact card, like a TV graphic
+        const u = t - STUDIO_HOLD - cyc.start, len = cyc.end - cyc.start;
+        const al = Math.min(1, u / 0.45, (len - u) / 0.45), e = 1 - Math.pow(1 - Math.min(1, Math.max(0, u / 0.6)), 3);
+        ctx.save(); ctx.globalAlpha = Math.max(0, al);
+        const bg = ctx.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, "#0d2a21"); bg.addColorStop(1, "#04100c"); ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = "rgba(224,181,58,0.18)"; ctx.lineWidth = 2;
+        for (let k = 0; k < 9; k++) { ctx.beginPath(); ctx.arc(W / 2, H * 0.30, 120 + k * 70 + 30 * (u / len), 0, Math.PI * 2); ctx.stroke(); }
+        const accentC = d.style.accent || "#E0B53A";
+        ctx.font = `700 30px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        const lab = bi(d, "ቁልፍ መረጃ", "KEY FACT"), lw = ctx.measureText(lab).width + 50;
+        ctx.fillStyle = "#b3261e"; roundRect(ctx, W / 2 - lw / 2, H * 0.19 - 28 - 40 * (1 - e), lw, 56, 10); ctx.fill();
+        ctx.fillStyle = "#fff"; ctx.fillText(lab, W / 2, H * 0.19 - 40 * (1 - e));
+        ctx.font = `800 54px ${FONT}`;
+        const kl = wrap(ctx, keyPhrase(d.segments[si].text), W - 120).slice(0, 3);  // kept above the subtitles
+        kl.forEach((l, k) => { ctx.fillStyle = "#fff"; ctx.fillText(l, W / 2, H * 0.27 + k * 66 + 30 * (1 - e)); });
+        ctx.fillStyle = accentC; ctx.fillRect(W / 2 - 90, H * 0.27 + kl.length * 66 - 10, 180 * e, 6);
+        ctx.textAlign = "left"; ctx.restore();
+        fullOn = al > 0.05;
+      }
+    }
+    // keyword lower-third on the "over the shoulder" shot: the sentence's key phrase slides in for a few seconds
+    if (d.smartCuts !== false && cyc?.kind === "ots" && d.segments.length) {
+      const si2 = d.segments.findIndex((g) => t >= g.start && t < g.end), kp = si2 >= 0 ? keyPhrase(d.segments[si2].text) : "";
+      const u = t - STUDIO_HOLD - cyc.start;
+      if (kp && u > 0.8 && u < 4.4) {
+        const k = Math.min(1, (u - 0.8) / 0.4, (4.4 - u) / 0.4), e = 1 - Math.pow(1 - k, 3);
+        ctx.save(); ctx.globalAlpha = k;
+        ctx.font = `700 34px ${FONT}`;
+        const kl = wrap(ctx, kp, W - 170).slice(0, 2), bw = Math.min(W - 72, Math.max(...kl.map((l) => ctx.measureText(l).width)) + 70), bh = 30 + kl.length * 46, by = H * 0.55;
+        const bx = 36 - (1 - e) * (bw + 40);
+        ctx.fillStyle = "rgba(6,18,14,0.88)"; roundRect(ctx, bx, by, bw, bh, 10); ctx.fill();
+        ctx.fillStyle = d.style.accent || "#E0B53A"; ctx.fillRect(bx, by, 9, bh);
+        ctx.fillStyle = "#fff"; ctx.textBaseline = "middle";
+        kl.forEach((l, j) => ctx.fillText(l, bx + 34, by + 15 + 23 + j * 46));
+        ctx.restore();
       }
     }
 

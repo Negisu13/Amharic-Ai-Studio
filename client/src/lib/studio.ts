@@ -48,6 +48,8 @@ export type ProjectData = {
   desk?: string;                              // studio desk: news | podcast | cultural | office | none
   lighting?: string;                          // studio lighting preset (see LIGHTING)
   camera?: boolean;                           // multi-camera cuts (wide / close-up)
+  smartCuts?: boolean;                        // TV-style cutaways every few seconds: key-fact cards / keyword lower-thirds (default on)
+  fullMode?: boolean;                         // "Full / No-Cut": the long text is read in full, sentence by sentence (no AI shortening)
   fieldReport?: boolean;                      // Mizan Network: the contributor's own video fills the frame the whole time (no studio intro/outro, no picture cuts over it)
   tickerLabel?: string;                       // news ticker label, default "ሰበር ዜና"
   // TikTok Mizan
@@ -455,3 +457,38 @@ export function personalModel(metrics: Metric[], current: Record<string, number>
   return { ready: true as const, n: rows.length, r2: 1 - ssRes / ssTot, views: Math.round(Math.expm1(pred(cur))), effects };
 }
 export const FEATURE_LABELS: Record<string, string> = { hook: "የHook ጥንካሬ", len: "ርዝመት", news: "የዜና ስቱዲዮ", panel: "የውይይት ስቱዲዮ", broll: "B-roll ምስሎች", music: "የጀርባ ሙዚቃ", video: "የቪዲዮ ዳራ", ownVoice: "የራስ ድምጽ" };
+
+/** The key phrase of a sentence for a fact card: the words around the first number, else its opening words. */
+export function keyPhrase(text: string): string {
+  const w = String(text || "").replace(/[“”"«»()]/g, "").split(/\s+/).filter(Boolean);
+  if (!w.length) return "";
+  const n = w.findIndex((x) => /\d|[፩-፼]/.test(x));
+  const pick = n >= 0 ? w.slice(Math.max(0, n - 2), n + 5) : w.slice(0, 7);
+  let out = pick.join(" ").replace(/[።፣፤,;:.!?]+$/, "");
+  if (out.length > 60) out = out.slice(0, 58).replace(/\s+\S*$/, "") + "…";
+  return out;
+}
+
+/** "Full / No-Cut" mode: the pasted text becomes the script word for word — first sentence is the hook, every other
+ *  sentence its own line (long ones split at ፣ / ፤), nothing summarised or dropped. */
+export function fullScript(text: string, cta: string): Script {
+  const out: string[] = [];
+  const cut = (x: string) => {
+    if (x.length <= 190) { out.push(x); return; }
+    const mid = x.length / 2; let best = -1;
+    for (const m of Array.from(x.matchAll(/[፣፤,;]\s*/g))) if (best < 0 || Math.abs((m.index ?? 0) - mid) < Math.abs(best - mid)) best = (m.index ?? 0) + m[0].length;
+    if (best < 25 || best > x.length - 25) { const sp = x.lastIndexOf(" ", mid); best = sp > 25 ? sp + 1 : Math.floor(mid); }
+    cut(x.slice(0, best).trim()); cut(x.slice(best).trim());
+  };
+  const paras = String(text || "").replace(/\r/g, "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
+  const title = (paras[0] || "").replace(/[።.!?]+$/, "").slice(0, 120);
+  // every line break ends a sentence too (a headline line has no ።), then each paragraph is split into its sentences
+  paras.forEach((pa) => pa.replace(/\s+/g, " ").split(/(?<=[።?!፧])\s*|(?<=\.)\s+(?=\S)/).map((x) => x.trim()).filter((x) => x.length > 1).forEach(cut));
+  const [hook, ...body] = out.length ? out : [title];
+  return { title: title || hook.slice(0, 80), hook, body: body.length ? body : [hook], cta, ctaCustom: true };
+}
+/** Rough reading time of a script at a calm news pace (seconds). */
+export function readSecs(s: Script): number {
+  const words = [s.hook, ...s.body, s.cta].join(" ").split(/\s+/).filter(Boolean).length;
+  return Math.round(words / 1.9 + (s.body.length + 2) * 0.45);
+}

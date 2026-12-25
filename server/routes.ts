@@ -17,6 +17,7 @@ import { registerReward } from "./reward";
 import { registerNotary } from "./notary";
 import { registerNetworkFeed } from "./networkFeed";
 import { registerNetworkVideo } from "./networkVideo";
+import { polishAm, masterVoice } from "./amPolish";
 import { registerSite, setSiteAI } from "./site";
 import { registerNewsroom } from "./newsroom";
 import { registerAmNewsroom } from "./amNewsroom";
@@ -367,10 +368,12 @@ Return ONE JSON object: {"topic":"...","script":${sb.shape},"check":${cb.shape},
 
   app.post("/api/tts", async (req, res) => {
     try {
-      const { text, voice = "kore", engine } = req.body || {};
+      const { text, voice = "kore", engine, polish } = req.body || {};
       if (!text) return res.status(400).json({ message: "text required" });
       const id = crypto.randomBytes(6).toString("hex");
-      const r = await speak(String(text).slice(0, 3000), voice, engine, path.join(MEDIA, `tts-${id}`), runAI);
+      // polish = Amharic page only: clean text before the voice, broadcast mastering after it
+      const r = await speak((polish ? polishAm(String(text)) : String(text)).slice(0, 3000), voice, engine, path.join(MEDIA, `tts-${id}`), runAI);
+      if (polish) r.file = (await masterVoice(r.file)).file;
       const name = path.basename(r.file);
       const duration = await audioDuration(path.join(MEDIA, name));
       res.json({ url: `/api/media/${name}`, name, duration, engine: r.engine });
