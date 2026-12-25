@@ -520,6 +520,13 @@ export function fullScript(text: string, cta: string): Script {
   const title = (head || paras[0] || "").replace(/[።.!?]+$/, "").slice(0, 120);
   // every line break ends a sentence too (a headline line has no ።), then each paragraph is split into its sentences
   paras.forEach((pa) => pa.replace(/\s+/g, " ").split(/(?<=[።?!፧])\s*|(?<=\.)\s+(?=\S)/).map((x) => x.trim()).filter((x) => x.length > 1).forEach(cut));
+  // no repeated sentences (pasted text sometimes holds a paragraph twice) and a single ። at the end
+  const seenS = new Set<string>();
+  for (let i = 0; i < out.length; i++) {
+    out[i] = out[i].replace(/(?:\s*።){2,}/g, "።").replace(/\s{2,}/g, " ").trim();
+    const k = out[i].replace(/[\s።፣፤.,!?"“”«»]/g, "");
+    if (k && seenS.has(k)) { out.splice(i, 1); i--; } else seenS.add(k);
+  }
   // a bare attribution like "(ኢትዮጵያ ኢንሳይደር)" stays with the sentence before it
   for (let i = out.length - 1; i > 0; i--) if (/^\([^)]{1,60}\)[።.]?$/.test(out[i])) { out[i - 1] = `${out[i - 1]} ${out[i]}`; out.splice(i, 1); }
   const [hook, ...body] = out.length ? out : [title];

@@ -67,8 +67,58 @@ export function sysFor(SYS: string, language: string) {
 // words that announce a death / arrest: such claims must come from the source, never from the model
 const GRAVE = /ሞተ|ሞቱ|ሞተች|ሞቷል|ሞታለች|አረፉ|አረፈ|አረፈች|ዐረፉ|ሕይወታቸው (?:አለፈ|አልፏል)|ህይወታቸው (?:አለፈ|አልፏል)|ሕይወቱ አለፈ|ህይወቱ አለፈ|ተገደሉ|ተገደለ|ተገደለች|ታሰሩ|ታሰረ|ታሰረች|በቁጥጥር ስር ዋሉ|\b(?:died|dies|dead|passed away|killed|was killed|assassinated|arrested|detained)\b/i;
 const allText = (d0: any) => { const d = d0?.script ?? d0; return [d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta, ...(Array.isArray(d?.altHooks) ? d.altHooks : [])].join(" "); };
-export async function scriptJSON(llmJSON: (s: string, p: string) => Promise<any>, SYS: string, prompt: string, language: string, grounding = "") {
+// ---- script hygiene (Amharic studio): journalistic attribution, key figures kept, no repeats, no "።።"
+const NEWS_RULES = `
+NEWS WRITING RULES (always):
+- ATTRIBUTION: when a statement, plan, figure or claim comes from an official, an office or an organisation, never present it as our own words. End such sentences with neutral attribution, e.g. Amharic «…መሆኑን ከንቲባው አስታውቀዋል» / «…መሆኑን ሚኒስቴሩ ገልጿል» / «…ሲሉ ተናግረዋል»; English "…, the mayor said". Do not close with our own claim such as «…ዝግጁ ሆኗል».
+- KEY FACTS: keep every key number and key name from the source exactly — counts, amounts, percentages, dates, places, people, institutions and named events (for example «ከሁለት ሚሊየን በላይ እንግዶች», «የጥምቀት በዓል»). Never drop, round or change them.
+- NO REPEATS: never repeat a sentence or a paragraph; each body line says something new. End sentences with a single ። (never ።።).`;
+const NUM_WORDS = "አንድ|ሁለት|ሶስት|ሦስት|አራት|አምስት|ስድስት|ሰባት|ስምንት|ዘጠኝ|አስር|አሥር|ሃያ|ሀያ|ሰላሳ|ሠላሳ|አርባ|ሃምሳ|ሀምሳ|ስልሳ|ሰባ|ሰማንያ|ዘጠና|መቶ|ግማሽ";
+const SCALE = "ሚሊየን|ሚሊዮን|ቢሊየን|ቢሊዮን|ትሪሊየን|ሺህ|ሺ|መቶ|million|billion|thousand|%|በመቶ|ፐርሰንት";
+/** The key figures of a source text: digits ("2.5 ሚሊየን", "30%") and spelled amounts ("ሁለት ሚሊየን"). */
+export function keyFigures(text: string): string[] {
+  const t = String(text || ""), out = new Set<string>();
+  for (const m of Array.from(t.matchAll(new RegExp(`\\d[\\d,.]*\\s*(?:${SCALE})?`, "gi")))) { const v = m[0].trim(); if (v.replace(/\D/g, "").length >= 2 || /[^\d,.\s]/.test(v)) out.add(v); }
+  for (const m of Array.from(t.matchAll(new RegExp(`(?:${NUM_WORDS})\\s+(?:${SCALE})`, "g")))) out.add(m[0].trim());
+  return Array.from(out).slice(0, 25);
+}
+const digitsOf = (x: string) => x.replace(/[^\d]/g, "");
+function figureKept(fig: string, script: string): boolean {
+  const d = digitsOf(fig);
+  if (d) return script.replace(/[,.\s]/g, "").includes(d) || script.includes(fig);
+  const [num, scale] = fig.split(/\s+/); return script.includes(fig) || (script.includes(num) && script.includes(scale || ""));
+}
+/** Remove repeated lines / doubled paragraphs and "።።" from a script. */
+export function tidyScript(d0: any): any {
+  const d = d0?.script ?? d0; if (!d || typeof d !== "object") return d0;
+  const fix = (x: any) => typeof x !== "string" ? x : x
+    .replace(/(?:\s*።){2,}/g, "።").replace(/።\s*\.+/g, "።").replace(/\.{2,}(?!\.)/g, ".").replace(/(?:\s*!){2,}/g, "!").replace(/(?:\s*\?){2,}/g, "?")
+    .replace(/[ \t]{2,}/g, " ").trim();
+  const half = (x: string) => { // "A B A B" → "A B" (a whole paragraph written twice inside one line)
+    const t = x.trim(), n = t.length; if (n < 40) return t;
+    for (let cut = Math.floor(n / 2) - 3; cut <= Math.ceil(n / 2) + 3; cut++) { const a = t.slice(0, cut).trim(), b = t.slice(cut).trim(); if (a && a === b) return a; }
+    return t;
+  };
+  const norm = (x: string) => x.replace(/[\s።፣፤.,!?"“”«»]/g, "");
+  for (const k of ["title", "hook", "cta"]) if (typeof d[k] === "string") d[k] = fix(half(d[k]));
+  if (Array.isArray(d.body)) {
+    const seen = new Set<string>([norm(d.hook || ""), norm(d.cta || "")].filter(Boolean)), body: string[] = [], speakers: any[] = [];
+    d.body.forEach((line: any, i: number) => {
+      const l = fix(half(String(line || ""))), k = norm(l);
+      if (!k || seen.has(k)) return; // exact repeat (also of the hook / closing line)
+      if (Array.from(seen).some((s) => s.length > 30 && (s.includes(k) || k.includes(s)) && Math.min(s.length, k.length) / Math.max(s.length, k.length) > 0.8)) return; // near-repeat
+      seen.add(k); body.push(l); if (Array.isArray(d.speakers)) speakers.push(d.speakers[i + 1]);
+    });
+    d.body = body.length ? body : d.body.map((x: any) => fix(String(x)));
+    if (Array.isArray(d.speakers) && speakers.length === body.length) d.speakers = [d.speakers[0], ...speakers, d.speakers[d.speakers.length - 1]];
+  }
+  if (Array.isArray(d.altHooks)) d.altHooks = d.altHooks.map(fix);
+  return d0;
+}
+
+export async function scriptJSON(llmJSON: (s: string, p: string) => Promise<any>, SYS: string, prompt0: string, language: string, grounding = "") {
   const sys = sysFor(SYS, language);
+  const prompt = prompt0 + NEWS_RULES;
   let data = await llmJSON(sys, prompt);
   // fact guard: a script may only report a death/arrest if the topic or source itself says so
   if (GRAVE.test(allText(data)) && !GRAVE.test(grounding)) {
@@ -78,7 +128,14 @@ export async function scriptJSON(llmJSON: (s: string, p: string) => Promise<any>
   const latin = language === "en" || language === "om";
   const wrong = (d0: any) => { const d = d0?.script ?? d0; return latin && ethShare([d?.title, d?.hook, ...(Array.isArray(d?.body) ? d.body : []), d?.cta].join(" ")) > 0.15; };
   if (wrong(data)) data = await llmJSON(sys, prompt + `\n\nIMPORTANT: your previous answer was in Amharic. Rewrite EVERYTHING (title, hook, body, cta, altHooks) in ${LANGS[language]} only, using Latin letters. No Ge'ez/Ethiopic script at all.`);
-  return data;
+  // key figures of the source must survive (same language only — a translation writes numbers differently)
+  const figs = !latin && grounding.length > 80 ? keyFigures(grounding) : [];
+  const missing = figs.filter((f) => !figureKept(f, allText(data)));
+  if (missing.length) {
+    const again = await llmJSON(sys, prompt + `\n\nIMPORTANT: your previous answer dropped these key figures from the source: ${missing.map((m) => `«${m}»`).join(", ")}. Rewrite the script so every one of them appears exactly as in the source, with its context and attribution. Keep everything else.`).catch(() => null);
+    if (again && !wrong(again) && !(GRAVE.test(allText(again)) && !GRAVE.test(grounding)) && figs.filter((f) => !figureKept(f, allText(again))).length < missing.length) data = again;
+  }
+  return tidyScript(data);
 }
 
 // ---------- auth helpers
