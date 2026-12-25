@@ -6,7 +6,7 @@ import type { Project } from "@shared/schema";
 import { isNetworkProject } from "@/lib/projectScope";
 import {
   presenterId, type ProjectData, type Script, type Check, emptyProject, postCached, buildSegments, scoreHook, scriptText, postJSON, VOICES, EDGE_VOICES, edgeVoiceId, media,
-  sanitizeProject, scriptParts, segmentsFromTimings, fullScript, readSecs, cleanNewsText, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
+  sanitizeProject, scriptParts, segmentsFromTimings, fullScript, readSecs, cleanNewsText, detectSource, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
   PRESENTERS, anchorViewOf, anchorName, lowerThirdFor, anchorFull, ctaWithSignOff, ctaSpeaker, DEFAULT_A, DEFAULT_B, type AnchorView, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
   catOf, type AmRead,
@@ -368,7 +368,9 @@ export default function Home() {
       const s0 = fullScript(longText, (data.language || "am") === "am" ? "ለተጨማሪ ዜናዎች ሚዛን ሚዲያን ይከታተሉ።" : "Follow Mizan Media for more news.");
       const s1 = signScript(data, normalizeSpeakers(s0, data.studio));
       const secs = Math.max(30, readSecs(s1));
-      setData((x) => ({ ...x, topic: s1.title, script: s1, seconds: Math.max(x.seconds, secs), segments: buildSegments(s1, 0), audioUrl: "", duration: 0, ownVoice: false, ...invalidateApproval(x) }));
+      const src = detectSource(longText); // the story's own source → Heal Patrol rule 14 (one tap "ምንጩን በራስ-ሰር ጨምር")
+      setData((x) => ({ ...x, topic: s1.title, script: s1, seconds: Math.max(x.seconds, secs), segments: buildSegments(s1, 0), audioUrl: "", duration: 0, ownVoice: false,
+        ...(src && !x.newsSource?.source ? { newsSource: { title: s1.title, source: src, link: "", at: new Date().toISOString() } } : {}), ...invalidateApproval(x) }));
       toast({ title: "ሙሉ ጽሑፉ ገብቷል (Full Mode)", description: `${s1.body.length + 2} መስመሮች · ≈ ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} — ምንም አልተቆረጠም። አሁን «ድምፅ ፍጠር»።` });
       setStep(2);
       return;
@@ -743,11 +745,18 @@ export default function Home() {
   } : null), [s, pid, data.language, data.topic, data.check?.caption, data.check?.hashtags, data.check?.thumbnailText, data.thumbUrl, data.newsSource]);
   /** rule 14 fix: the outlet's name at the start of the title and the caption (the hook already carries it from the writer) */
   const cgAutoFix = () => {
-    const src = (data.newsSource?.source || "").trim(); if (!src || !s) return;
+    if (!s) return;
+    // no source on file yet: take it from the text, else ask once (the rule needs a real, named primary source)
+    let src = (data.newsSource?.source || "").trim() || detectSource([longText, s.title, s.hook, ...s.body].join("\n"));
+    if (!src) src = (window.prompt("የዜናው ዋና ምንጭ ማን ነው? (ለምሳሌ፦ ኢትዮጵያ ኢንሳይደር፣ ኢቢሲ፣ ሚዛን ኔትወርክ)") || "").trim();
+    if (!src) return;
     const core = src.split(/\s+/)[0];
     const title = (s.title || "").includes(core) ? s.title : `${core}፦ ${s.title || data.topic || ""}`;
+    const hook = (s.hook || "").includes(core) ? s.hook : `${src} እንደዘገበው፣ ${s.hook || ""}`;   // named in the first seconds too
     const cap = data.check?.caption || "";
-    up({ script: { ...s, title }, ...(data.check ? { check: { ...data.check, caption: cap.includes(core) ? cap : `${src} እንደዘገበው፦ ${cap}` } } : {}) } as any);
+    up({ script: { ...s, title, hook }, newsSource: data.newsSource?.source ? data.newsSource : { title: s.title, source: src, link: "", at: new Date().toISOString() },
+      ...(data.check ? { check: { ...data.check, caption: cap.includes(core) ? cap : `${src} እንደዘገበው፦ ${cap}` } } : {}) } as any);
+    toast({ title: `ምንጩ ገብቷል፦ ${src}`, description: "ርዕሱ፣ Hook እና መግለጫው ላይ ተጠቅሷል። Hook ስለተቀየረ «ድምፅ ፍጠር»ን እንደገና ይጫኑ፤ ከዚያ «እንደገና ፈትሽ»።" });
   };
   const gate = [
     { ok: !!s, t: "ስክሪፕት ተዘጋጅቷል" },

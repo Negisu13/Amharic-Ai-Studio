@@ -490,6 +490,19 @@ export function cleanNewsText(text: string): string[] {
   return out;
 }
 
+/** The story's primary source for the Heal Patrol rule 14: a trailing "(Outlet)" attribution, a "Source:/ምንጭ:" line,
+ *  "X እንደዘገበው", or — for a Mizan Network story — Mizan Network itself. Empty when none is named. */
+export function detectSource(text: string): string {
+  const t = String(text || "");
+  const paren = Array.from(t.matchAll(/\(([^()]{2,40})\)\s*[።.]?\s*$/gm)).pop();
+  if (paren && !/\d{3,}|ፎቶ|ምስል|photo/i.test(paren[1])) return paren[1].trim();
+  const line = /^(?:ዋና ምንጭ|ምንጭ|Primary|Source)\s*[:፡፦]\s*([^—\-\n]{2,60})/im.exec(t);
+  if (line) return line[1].trim();
+  const rep = /([ሀ-᎟A-Za-z][^\s።፣]{1,20}(?:\s[^\s።፣]{1,20}){0,2})\s+እንደዘገበው/.exec(t);
+  if (rep) return rep[1].trim();
+  return /\bMZN-\d{4}-\d+/.test(t) ? "ሚዛን ኔትወርክ" : "";
+}
+
 /** "Full / No-Cut" mode: the pasted text becomes the script word for word — first sentence is the hook, every other
  *  sentence its own line (long ones split at ፣ / ፤), nothing summarised or dropped. */
 export function fullScript(text: string, cta: string): Script {

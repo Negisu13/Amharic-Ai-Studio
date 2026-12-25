@@ -701,12 +701,13 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         const accentC = d.style.accent || "#E0B53A";
         ctx.font = `700 30px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
         const lab = bi(d, "ቁልፍ መረጃ", "KEY FACT"), lw = ctx.measureText(lab).width + 50;
-        ctx.fillStyle = "#b3261e"; roundRect(ctx, W / 2 - lw / 2, H * 0.19 - 28 - 40 * (1 - e), lw, 56, 10); ctx.fill();
-        ctx.fillStyle = "#fff"; ctx.fillText(lab, W / 2, H * 0.19 - 40 * (1 - e));
-        ctx.font = `800 54px ${FONT}`;
-        const kl = wrap(ctx, keyPhrase(d.segments[si].text), W - 120).slice(0, 3);  // kept above the subtitles
-        kl.forEach((l, k) => { ctx.fillStyle = "#fff"; ctx.fillText(l, W / 2, H * 0.27 + k * 66 + 30 * (1 - e)); });
-        ctx.fillStyle = accentC; ctx.fillRect(W / 2 - 90, H * 0.27 + kl.length * 66 - 10, 180 * e, 6);
+        ctx.fillStyle = "#b3261e"; roundRect(ctx, W / 2 - lw / 2, H * 0.175 - 28 - 40 * (1 - e), lw, 56, 10); ctx.fill();
+        ctx.fillStyle = "#fff"; ctx.fillText(lab, W / 2, H * 0.175 - 40 * (1 - e));
+        ctx.font = `800 50px ${FONT}`;
+        let kl = wrap(ctx, keyPhrase(d.segments[si].text), W - 130);  // two lines at most, kept above the subtitles
+        if (kl.length > 2) kl = [kl[0], kl[1].replace(/\s*\S*$/, "") + "…"];
+        kl.forEach((l, k) => { ctx.fillStyle = "#fff"; ctx.fillText(l, W / 2, H * 0.245 + k * 62 + 30 * (1 - e)); });
+        ctx.fillStyle = accentC; ctx.fillRect(W / 2 - 90, H * 0.245 + kl.length * 62 - 14, 180 * e, 6);
         ctx.textAlign = "left"; ctx.restore();
         fullOn = al > 0.05;
       }
