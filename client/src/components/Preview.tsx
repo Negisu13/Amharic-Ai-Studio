@@ -3,11 +3,15 @@ import type { Avatar, ProjectData, Clip } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose, type Shot } from "./studioScene";
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, keyPhrase, type ShotKind } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
+import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import { useBumper } from "./BumperPlayer";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
 import { presenterId, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, LIVE_SEATS, PHOTO_DESKS, photoDeskName } from "@/lib/studio";
 
-export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }> };
+export type FastRender = { video: Blob; audioUrl: string; music: { url?: string; wav?: Blob; gain: number } | null; ad: { at: number; len: number; url?: string } | null };
+export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }>;
+  /** frames drawn and H.264-encoded as fast as the device can (no real-time recording); null = not supported here → use record() */
+  renderFast: (onProgress: (p: number, stage?: string) => void, cancelled: () => boolean) => Promise<FastRender | null> };
 
 const W = 720, H = 1280;
 const fontOf = (f?: string) => `"${f || "Noto Sans Ethiopic"}", "Noto Sans Ethiopic", "Inter", sans-serif`;
@@ -224,6 +228,36 @@ function startMusic(ac: AudioContext, out: AudioNode[], style: string, volume: n
   return { gain, scale: 0.25, stop: () => { clearInterval(chord); if (beat) clearInterval(beat); oscs.forEach((o) => { try { o.stop(); } catch {} }); gain.disconnect(); } };
 }
 
+/** The built-in music styles rendered off-line (same chords and beat as startMusic) → mono 22 kHz WAV for the fast export. */
+async function musicWav(style: string, volume: number, secs: number): Promise<Blob> {
+  const sr = 22050, ac = new OfflineAudioContext(1, Math.ceil(sr * secs), sr);
+  const gain = ac.createGain(); gain.gain.value = volume * 0.25; gain.connect(ac.destination);
+  const prog = [[220, 261.63, 329.63], [174.61, 220, 261.63], [196, 246.94, 293.66], [164.81, 207.65, 246.94]];
+  const step = style === "calm" ? 4 : 2;
+  prog[0].forEach((f0, i) => {
+    const o = ac.createOscillator(); o.type = style === "news" ? "triangle" : "sine"; o.frequency.value = f0;
+    for (let k = 1, t = step; t < secs; k++, t += step) o.frequency.setTargetAtTime(prog[k % prog.length][i], t, 0.3);
+    const g = ac.createGain(); g.gain.value = 0.22; o.connect(g); g.connect(gain); o.start(0);
+  });
+  if (style !== "calm") {
+    const period = style === "news" ? 0.25 : 0.5;
+    for (let k = 1, t0 = period; t0 < secs; k++, t0 += period) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      if (style === "upbeat") { o.frequency.setValueAtTime(120, t0); o.frequency.exponentialRampToValueAtTime(45, t0 + 0.15); g.gain.setValueAtTime(0.9, t0); }
+      else { o.type = "square"; o.frequency.value = k % 4 === 0 ? 880 : 660; g.gain.setValueAtTime(0.08, t0); }
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.18);
+      o.connect(g); g.connect(gain); o.start(t0); o.stop(t0 + 0.2);
+    }
+  }
+  const buf = (await ac.startRendering()).getChannelData(0);
+  const out = new DataView(new ArrayBuffer(44 + buf.length * 2));
+  const w = (o: number, s: string) => { for (let i = 0; i < s.length; i++) out.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); out.setUint32(4, 36 + buf.length * 2, true); w(8, "WAVE"); w(12, "fmt "); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
+  out.setUint32(24, sr, true); out.setUint32(28, sr * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true); w(36, "data"); out.setUint32(40, buf.length * 2, true);
+  for (let i = 0; i < buf.length; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, buf[i])) * 0x7fff, true);
+  return new Blob([out.buffer], { type: "audio/wav" });
+}
+
 /** Own / AI-generated track (looped), routed like the synthesized music so it is also recorded. */
 function startCustomMusic(ac: AudioContext, out: AudioNode[], url: string, volume: number): MusicNodes {
   const gain = ac.createGain(); gain.gain.value = volume * 0.8;
@@ -242,6 +276,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const video = useRef<HTMLVideoElement>(null);
   const actx = useRef<AudioContext | null>(null);
   const analyser = useRef<AnalyserNode | null>(null);
+  const offVoice = useRef<{ voice: number; level: number } | null>(null);
   const voiceAn = useRef<AnalyserNode | null>(null);
   const env = useRef({ peak: 0.08, v: 0 });
   const [weather, setWeather] = useState<Weather | null>(null);
@@ -353,8 +388,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     }
   }
 
-  function draw(t: number) {
-    const c = canvas.current; if (!c) return;
+  function draw(t: number, target?: HTMLCanvasElement) {
+    const c = target || canvas.current; if (!c) return;
     const ctx = c.getContext("2d")!;
     const d = dataRef.current;
     const FONT = fontOf(d.style.font);
@@ -389,11 +424,13 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     let level = 0;
     const an = analyser.current;
     const bins = new Uint8Array(32);
-    if (an) { an.getByteFrequencyData(bins); level = bins.reduce((a, b) => a + b, 0) / (bins.length * 255); }
+    if (an && !offVoice.current) { an.getByteFrequencyData(bins); level = bins.reduce((a, b) => a + b, 0) / (bins.length * 255); }
+    if (offVoice.current) level = offVoice.current.level;
     // adaptive voice envelope (RMS of the waveform, normalised by a slowly decaying peak) drives the lips
     let voice = -1;
     const va = voiceAn.current;
-    if (va && audio.current && !audio.current.paused) {
+    if (offVoice.current) voice = offVoice.current.voice;   // fast export: loudness precomputed from the voice file
+    else if (va && audio.current && !audio.current.paused) {
       const buf = new Float32Array(va.fftSize); va.getFloatTimeDomainData(buf);
       let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
       const rms = Math.sqrt(sum / buf.length);
@@ -1189,6 +1226,89 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     raf.current = requestAnimationFrame(loop);
   }
 
+  // ---------- fast export: draw every frame off-screen at full speed and encode with the device's H.264 encoder ----------
+  async function renderFast(onProgress: (p: number, stage?: string) => void, cancelled: () => boolean): Promise<FastRender | null> {
+    const VE = (window as any).VideoEncoder, VF = (window as any).VideoFrame;
+    const d = dataRef.current;
+    if (!VE || !VF || (d.clips || []).some((c) => c.url)) return null;      // cut-in clips need real-time playback
+    let cfg: any = null;
+    for (const codec of ["avc1.4d0028", "avc1.42001f", "avc1.640028", "avc1.42002a"]) {
+      const c = { codec, width: W, height: H, bitrate: 3_500_000, framerate: 30, avc: { format: "avc" as const } };
+      try { if ((await VE.isConfigSupported(c)).supported) { cfg = c; break; } } catch { /* next */ }
+    }
+    if (!cfg) return null;
+    stopInternal();
+    const fps = 30;
+    onProgress(0, "ድምጹ እየተለካ ነው…");
+    // voice loudness per frame (drives the lips / sound wave like the live preview)
+    let env: number[] = [];
+    if (d.audioUrl) {
+      try {
+        const buf = await (await fetch(media(d.audioUrl))).arrayBuffer();
+        const ac = new OfflineAudioContext(1, 1, 22050);
+        const au = await ac.decodeAudioData(buf);
+        const ch = au.getChannelData(0), per = Math.max(1, Math.round(au.sampleRate / fps));
+        let peak = 0.02;
+        for (let f = 0; f * per < ch.length; f++) {
+          let sum = 0; const a0 = f * per, a1 = Math.min(ch.length, a0 + per);
+          for (let i = a0; i < a1; i++) sum += ch[i] * ch[i];
+          const rms = Math.sqrt(sum / Math.max(1, a1 - a0)); peak = Math.max(rms, peak * 0.99, 0.02);
+          env.push(rms < 0.004 ? 0 : Math.min(1, rms / peak));
+        }
+      } catch { env = []; }
+    }
+    const total = duration();
+    const aT = adAt(), sp = sponsorOf(d), adLen = aT >= 0 ? Math.max(3, Math.min(8, Number(sp?.secs) || 4)) : 0;
+    const adV = aT >= 0 && sp?.isVideo && sp.url ? clipEl(sp.url) : null;
+    const story = Math.ceil(total * fps), adFrames = Math.round(adLen * fps), frames = story + adFrames;
+    const off = document.createElement("canvas"); off.width = W; off.height = H;
+    const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: fps }, fastStart: "in-memory" });
+    let err: any = null;
+    const enc = new VE({ output: (chunk: any, meta: any) => muxer.addVideoChunk(chunk, meta), error: (e: any) => { err = e; } });
+    enc.configure(cfg);
+    const seek = (v: HTMLVideoElement | null | undefined, to: number) => new Promise<void>((ok) => {
+      if (!v || !(v.duration > 0)) return ok();
+      const tt = Math.max(0, to % v.duration); if (Math.abs(v.currentTime - tt) < 0.02) return ok();
+      const done = () => ok(); v.addEventListener("seeked", done, { once: true }); setTimeout(done, 1500); v.pause(); v.currentTime = tt;
+    });
+    const bg = d.bgVideoUrl ? video.current : null;
+    try {
+      let f = 0;
+      for (let i = 0; i < frames; i++) {
+        if (cancelled()) throw new Error("cancelled");
+        if (err) throw err;
+        const inAd = aT >= 0 && i >= Math.round(aT * fps) && i < Math.round(aT * fps) + adFrames;
+        if (inAd) {
+          const el = (i - Math.round(aT * fps)) / fps;
+          adBreak.current = { startedAt: performance.now() - el * 1000, len: adLen, t: aT, v: adV };
+          await seek(adV, el);
+          offVoice.current = { voice: 0, level: 0 };
+          draw(aT, off);
+        } else {
+          adBreak.current = null;
+          const t = f / fps; f++;
+          await Promise.all([seek(bg, t), seek(imgs.current.vidA, t), seek(imgs.current.vidB, t)]);
+          const v = env[Math.min(env.length - 1, Math.round(t * fps))] ?? 0;
+          offVoice.current = { voice: env.length ? v : -1, level: v * 0.6 };
+          draw(t, off);
+        }
+        const fr = new VF(off, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+        enc.encode(fr, { keyFrame: i % 60 === 0 }); fr.close();
+        while (enc.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 4));
+        if (i % 15 === 0) { onProgress((i / frames) * 0.8, ""); await new Promise((r) => setTimeout(r, 0)); }
+      }
+      await enc.flush(); enc.close(); muxer.finalize();
+    } finally { offVoice.current = null; adBreak.current = null; draw(0); }
+    // background music: own track by url; the built-in styles are rendered off-line here
+    const m = d.music;
+    let music: FastRender["music"] = null;
+    if (m && m.style !== "none") {
+      if (m.style === "custom") { if (m.url) music = { url: m.url, gain: (m.volume ?? 0.3) * 0.8 }; }
+      else { onProgress(0.8, "ሙዚቃው እየተዘጋጀ ነው…"); music = { wav: await musicWav(m.style, m.volume ?? 0.3, total + adLen), gain: 1 }; }
+    }
+    return { video: new Blob([muxer.target.buffer], { type: "video/mp4" }), audioUrl: d.audioUrl || "", music, ad: aT >= 0 ? { at: aT, len: adLen, url: sp?.isVideo ? sp.url : undefined } : null };
+  }
+
   // preview button: Mizan intro → news → Mizan outro (export adds the same clip on the server)
   const bumper = useBumper();
   const session = useRef(false), userStop = useRef(false), wasPlaying = useRef(false);
@@ -1208,6 +1328,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
   useImperativeHandle(ref, () => ({
     play,
+    renderFast,
     stop: () => { stopInternal(); draw(0); },
     record: async (onProgress) => {
       const c = canvas.current!;

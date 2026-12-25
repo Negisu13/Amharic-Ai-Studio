@@ -184,6 +184,8 @@ export default function Home() {
   const [brandOpen, setBrandOpen] = useState(false);
   const [oneClick, setOneClick] = useState<{ step: string; done: string[] } | null>(null);
   const [renderP, setRenderP] = useState<number | null>(null);
+  const [renderStage, setRenderStage] = useState("");
+  const cancelRender = useRef(false);
   const [download, setDownload] = useState<string>("");
   const preview = useRef<PreviewHandle>(null);
   const loaded = useRef(false);
@@ -691,23 +693,62 @@ export default function Home() {
     setStatus("approved");
     toast({ title: "ቪዲዮው ጸድቋል", description: "አሁን ቪዲዮውን ማዘጋጀትና ማውረድ ትችላለህ።" });
   }
+  /** fast export: phone encodes the frames at full speed, the server adds sound + Mizan intro/outro by stream copy */
+  async function fastExport(): Promise<{ name: string; download: string } | null> {
+    if (!preview.current) return null;
+    cancelRender.current = false;
+    const fr = await preview.current.renderFast((p, st) => { setRenderP(p); if (st !== undefined) setRenderStage(st); }, () => cancelRender.current);
+    if (!fr) return null;
+    let musicUrl = fr.music?.url || "";
+    if (fr.music?.wav) {
+      setRenderStage("ሙዚቃው እየተላከ ነው…");
+      const up = await fetch(`${API_BASE}/api/upload?ext=wav`, { method: "POST", headers: { "Content-Type": "audio/wav", ...authHeaders() }, body: fr.music.wav });
+      if (up.ok) musicUrl = (await up.json()).url || "";
+    }
+    const q = new URLSearchParams({ bumpers: "1", audio: fr.audioUrl, music: musicUrl, mgain: String(fr.music?.gain ?? 1),
+      ...(fr.ad ? { adAt: String(fr.ad.at), adLen: String(fr.ad.len), ad: fr.ad.url || "" } : {}) });
+    const j = await new Promise<any>((ok, fail) => {
+      const x = new XMLHttpRequest(); x.open("POST", `${API_BASE}/api/export-fast?${q}`);
+      x.setRequestHeader("Content-Type", "video/mp4");
+      Object.entries({ ...authHeaders(), ...cgH() } as Record<string, string>).forEach(([k, v]) => v && x.setRequestHeader(k, v));
+      x.upload.onprogress = (e) => { if (e.lengthComputable) { setRenderP(0.82 + 0.12 * (e.loaded / e.total)); setRenderStage(`ወደ ሰርቨር እየተላከ ነው ${Math.round((100 * e.loaded) / e.total)}%`); } };
+      x.upload.onload = () => { setRenderP(0.95); setRenderStage("ሰርቨሩ ድምጹንና መግቢያ/መውጫውን እየጨመረ ነው…"); };
+      x.onload = () => { let b: any = {}; try { b = JSON.parse(x.responseText); } catch { /* ignore */ }
+        if (x.status === 403) fail(new Error("በTikTok የሕግ ፍተሻ ታግዷል — በ«ማጽደቅ» ደረጃ 22ቱን ሕጎች አስፈትሽ።")); else if (x.status >= 400) fail(new Error(b.message || `HTTP ${x.status}`)); else ok(b); };
+      x.onerror = () => fail(new Error("መላክ አልተቻለም — ግንኙነቱን ይመልከቱ"));
+      x.send(fr.video);
+    });
+    return j?.name ? j : null;
+  }
   async function renderVideo() {
     if (!preview.current) return;
-    setDownload(""); setRenderP(0);
+    setDownload(""); setRenderP(0); setRenderStage("");
     try {
-      const { blob, ext } = await preview.current.record((p) => setRenderP(p));
-      if (!blob || !blob.size) throw new Error("ቪዲዮው ባዶ ሆኖ ወጣ — እንደገና ሞክር (ገጹን ሳትቀይር ጠብቅ)።");
-      const r = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1&bumpers=1`, { method: "POST", headers: { "Content-Type": blob.type || "video/webm", ...authHeaders(), ...cgH() }, body: blob });
-      if (r.status === 403) throw new Error("በTikTok የሕግ ፍተሻ ታግዷል — በ«ማጽደቅ» ደረጃ 22ቱን ሕጎች አስፈትሽ።");
-      if (!r.ok) throw new Error(`ቪዲዮው አልተቀመጠም (${r.status})`);
-      const j = await r.json();
+      let j: any = null;
+      try { j = await fastExport(); }
+      catch (e: any) {
+        if (String(e?.message) === "cancelled") throw new Error("ተሰርዟል");
+        if (/ታግዷል/.test(String(e?.message))) throw e;
+        toast({ title: "ፈጣኑ መንገድ አልተሳካም — በቀጥታ እየተቀረጸ ነው", description: String(e?.message || e).slice(0, 140) });
+      }
+      if (!j) {
+        // fallback: the old real-time recording (devices without a video encoder, or projects with cut-in clips)
+        setRenderStage("ቪዲዮው በእውነተኛ ጊዜ እየተቀረጸ ነው — ገጹን አትዝጋ።");
+        const { blob, ext } = await preview.current.record((p) => setRenderP(p));
+        if (!blob || !blob.size) throw new Error("ቪዲዮው ባዶ ሆኖ ወጣ — እንደገና ሞክር (ገጹን ሳትቀይር ጠብቅ)።");
+        const r = await fetch(`${API_BASE}/api/export?ext=${ext}&video=1&bumpers=1`, { method: "POST", headers: { "Content-Type": blob.type || "video/webm", ...authHeaders(), ...cgH() }, body: blob });
+        if (r.status === 403) throw new Error("በTikTok የሕግ ፍተሻ ታግዷል — በ«ማጽደቅ» ደረጃ 22ቱን ሕጎች አስፈትሽ።");
+        if (!r.ok) throw new Error(`ቪዲዮው አልተቀመጠም (${r.status})`);
+        j = await r.json();
+      }
       if (!j?.name) throw new Error("ቪዲዮው አልተቀመጠም");
+      setRenderP(1); toast({ title: "ቪዲዮው ዝግጁ ነው ✅", description: "ከታች «አውርድ»ን ይጫኑ።" });
       setDownload(`${API_BASE}${j.download}`); setDownloadName(j.name); setStatus("exported");
       const meta = await ensureMeta(true); // this project's own caption, never a previous prank/music video's
       setPostMeta({ name: j.name, title: s?.title || data.topic || "", ...meta }); setPostAsk(true);
       api("POST", "/api/audit", { action: "video.export", projectId: pid, detail: `${j.name} variant ${data.activeVariant || "A"}`, by: data.approval.by }).catch(() => {});
     } catch (e: any) { toast({ title: "ቪዲዮ ማዘጋጀት አልተሳካም", description: String(e.message || e), variant: "destructive" }); }
-    finally { setRenderP(null); }
+    finally { setRenderP(null); setRenderStage(""); }
   }
   function copy(text: string) {
     const fallback = () => { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch {} ta.remove(); };
@@ -1651,7 +1692,11 @@ export default function Home() {
               {s && <PublishToSite make={siteDraft} />}
             </div>
             <AmProofBar data={data} exported={!!download} />
-            {renderP !== null && <div className="space-y-1"><Progress value={renderP * 100} /><p className="text-xs text-muted-foreground">ቪዲዮው በእውነተኛ ጊዜ እየተቀረጸ ነው — ገጹን አትዝጋ።</p></div>}
+            {renderP !== null && <div className="space-y-1" data-testid="render-progress">
+              <div className="flex items-center justify-between text-sm"><b>ቪዲዮው እየተዘጋጀ ነው… {Math.round(renderP * 100)}%</b>
+                <button type="button" className="text-xs underline" onClick={() => { cancelRender.current = true; }} data-testid="button-render-cancel">ሰርዝ</button></div>
+              <Progress value={renderP * 100} />
+              <p className="text-xs text-muted-foreground">{renderStage || "ፍሬሞቹ በፍጥነት እየተሠሩ ነው (በእውነተኛ ጊዜ አይደለም)።"}</p></div>}
             <p className="text-xs text-muted-foreground">በቀጥታ ወደ TikTok መለጠፍ የTikTok Content Posting API ምዝገባና ኦዲት ይጠይቃል። እስከዚያው፦ አውርድ → TikTok ክፈት → ጫን → መግለጫውን ለጥፍ → የAI መለያውን አብራ።</p>
             <div className="space-y-2 rounded-lg border border-border p-3" data-testid="panel-multi-publish">
               <div className="flex flex-wrap items-center justify-between gap-2">
