@@ -1,0 +1,363 @@
+// Amharic page — SERVER render. The browser sends a small JSON description (script lines with timings, the voice file
+// already on the server, presenter, backdrop, pictures, settings); everything is drawn and encoded here with FFmpeg
+// (720×1280, 24 fps, ultrafast) and the cached Mizan intro/outro is joined by stream copy. No video upload from the phone.
+// Own module: the other pages, the preview and the old phone export are untouched.
+import express, { type Express, type RequestHandler } from "express";
+import { spawn, execFile } from "child_process";
+import crypto from "crypto";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { createCanvas, loadImage, GlobalFonts, type SKRSContext2D, type Image, type Canvas } from "@napi-rs/canvas";
+import { bumperFile } from "./bumpers";
+
+const W = 720, H = 1280, FPS = 24;
+const PAD = 1.08, BW = Math.round(W * PAD / 2) * 2, BH = Math.round(H * PAD / 2) * 2;   // base stills are a bit larger: slow camera drift by cropping
+const F = "MizanEthiopic, MizanLatin";   // Ge'ez letters + a Latin/digits companion (the Ethiopic font has no 0-9)
+const ENC = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "25", "-pix_fmt", "yuv420p", "-r", String(FPS), "-g", String(FPS * 2), "-threads", "0"];
+const SHOTS: { kind: "wide" | "ots" | "full" | "anchor"; len: number }[] = [{ kind: "wide", len: 6 }, { kind: "ots", len: 5 }, { kind: "full", len: 7 }, { kind: "anchor", len: 6 }];
+
+type Seg = { text: string; start: number; end: number; speaker?: "A" | "B" };
+type Req = {
+  segments: Seg[]; duration: number; audioUrl: string;
+  headline: string; tag?: string; live?: string; tickerLabel?: string; ticker?: string[]; brand?: string;
+  backdrop?: string; seated?: boolean; presenterA?: string; presenterB?: string; nameA?: string; nameB?: string; panel?: boolean;
+  pictures?: string[]; bgVideoUrl?: string; accent?: string; logo?: boolean; smartCuts?: boolean; camera?: boolean;
+  music?: { url?: string; style?: string; volume?: number } | null; bumpers?: boolean; keyFact?: string;
+};
+type Job = { state: "running" | "done" | "error"; pct: number; stage: string; name?: string; err?: string; at: number };
+
+function ff(args: string[], timeoutMs = 10 * 60_000): Promise<void> {
+  return new Promise((ok, bad) => {
+    const p = spawn("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", ...args]); let e = "";
+    p.stderr.on("data", (d) => (e += d));
+    const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch { /* ignore */ } }, timeoutMs);
+    p.on("close", (c) => { clearTimeout(t); c === 0 ? ok() : bad(new Error(e.split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 300) || `ffmpeg ${c}`)); });
+    p.on("error", (er) => { clearTimeout(t); bad(er); });
+  });
+}
+function probe(f: string): Promise<{ dur: number; video: boolean; audio: boolean; profile: string }> {
+  return new Promise((ok) => {
+    execFile("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,profile", "-of", "json", f], (_e, o) => {
+      try { const j = JSON.parse(String(o)), st = j.streams || [];
+        ok({ dur: Number(j.format?.duration) || 0, video: st.some((s: any) => s.codec_type === "video"), audio: st.some((s: any) => s.codec_type === "audio"), profile: String(st.find((s: any) => s.codec_type === "video")?.profile || "") }); }
+      catch { ok({ dur: 0, video: false, audio: false, profile: "" }); }
+    });
+  });
+}
+function wrap(ctx: SKRSContext2D, text: string, max: number): string[] {
+  const out: string[] = []; let cur = "";
+  for (const w of String(text || "").trim().split(/\s+/).filter(Boolean)) { const nx = cur ? `${cur} ${w}` : w; if (ctx.measureText(nx).width > max && cur) { out.push(cur); cur = w; } else cur = nx; }
+  if (cur) out.push(cur); return out;
+}
+function clip(lines: string[], n: number) { return lines.length > n ? [...lines.slice(0, n - 1), lines[n - 1].replace(/\s*\S*$/, "") + "…"] : lines; }
+function rr(ctx: SKRSContext2D, x: number, y: number, w: number, h: number, r: number) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+const save = (c: Canvas, f: string) => fs.writeFileSync(f, c.toBuffer("image/png"));
+function cover(ctx: SKRSContext2D, img: Image, w: number, h: number, focusX = 0.5) {
+  const s = Math.max(w / img.width, h / img.height), dw = img.width * s, dh = img.height * s;
+  ctx.drawImage(img, (w - dw) * focusX, (h - dh) / 2, dw, dh);
+}
+/** the key phrase of a sentence (words around the first number, else its opening words) — same idea as the preview */
+function keyPhrase(text: string) {
+  const w = String(text || "").replace(/[“”"«»()]/g, "").split(/\s+/).filter(Boolean);
+  const n = w.findIndex((x) => /\d|[፩-፼]/.test(x));
+  return (n >= 0 ? w.slice(Math.max(0, n - 2), n + 5) : w.slice(0, 7)).join(" ").replace(/[።፣፤,;:.!?]+$/, "");
+}
+/** voice loudness → mouth open per frame */
+async function mouthTrack(audio: string, t0: number, frames: number): Promise<boolean[]> {
+  if (!audio) return Array(frames).fill(false);
+  const pcm: Buffer = await new Promise((ok) => execFile("ffmpeg", ["-v", "error", "-ss", t0.toFixed(3), "-t", (frames / FPS + 0.1).toFixed(3), "-i", audio, "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+    { encoding: "buffer", maxBuffer: 64 << 20 }, (_e, o) => ok((o as Buffer) || Buffer.alloc(0))));
+  const per = Math.round(16000 / FPS), rms: number[] = [];
+  for (let f = 0; f < frames; f++) { let s = 0, c = 0; for (let i = f * per; i < Math.min((f + 1) * per, pcm.length / 2); i++) { const v = pcm.readInt16LE(i * 2) / 32768; s += v * v; c++; } rms.push(c ? Math.sqrt(s / c) : 0); }
+  const p90 = [...rms].sort((a, b) => a - b)[Math.floor(rms.length * 0.9)] || 0.05;
+  const open = rms.map((v) => v > Math.max(0.012, p90 * 0.33));
+  for (let i = 1; i < open.length - 1; i++) if (open[i - 1] === open[i + 1]) open[i] = open[i - 1];
+  return open;
+}
+function track(on: string, off: string, states: boolean[]): string {
+  const out: string[] = []; let i = 0;
+  while (i < states.length) { let j = i; while (j < states.length && states[j] === states[i]) j++; out.push(`file '${states[i] ? on : off}'`, `duration ${((j - i) / FPS).toFixed(4)}`); i = j; }
+  out.push(`file '${states.length && states[states.length - 1] ? on : off}'`);
+  return out.join("\n");
+}
+
+export function registerAmServerRender(app: Express, MEDIA: string, PUB: string, gate: RequestHandler) {
+  const fontFile = path.join(PUB, "fonts", "NotoSansEthiopic-Bold.ttf");
+  if (fs.existsSync(fontFile)) GlobalFonts.registerFromPath(fontFile, "MizanEthiopic");
+  const latin = path.join(PUB, "fonts", "NotoSans-Bold.ttf"); if (fs.existsSync(latin)) GlobalFonts.registerFromPath(latin, "MizanLatin");
+  const jobs = new Map<string, Job>();
+  let running = 0;
+  const local = (u?: string) => { const s = String(u || ""); if (!s) return "";
+    const n = path.basename(s.split("?")[0]);
+    if (/\/api\/(media|download)\//.test(s)) { const f = path.join(MEDIA, n); return fs.existsSync(f) ? f : ""; }
+    const rel = s.replace(/^\.?\//, ""); const f = path.join(PUB, rel); return !rel.includes("..") && fs.existsSync(f) ? f : ""; };
+  const cacheTs = new Map<string, Promise<string>>();
+  function bumperTs(profile: string): Promise<string> {
+    const prof = /baseline/i.test(profile) ? "baseline" : /high/i.test(profile) ? "high" : "main";
+    const f = path.join(MEDIA, `am-srv-bumper-${prof}-${W}x${H}-${FPS}.ts`);
+    if (fs.existsSync(f) && fs.statSync(f).size > 10000) return Promise.resolve(f);
+    if (!cacheTs.has(f)) cacheTs.set(f, ff(["-i", bumperFile(PUB), "-an", "-c:v", "libx264", "-profile:v", prof, "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", String(FPS), "-g", String(FPS * 2),
+      "-vf", `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`, "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", f]).then(() => f).finally(() => cacheTs.delete(f)));
+    return cacheTs.get(f)!;
+  }
+
+  app.post("/api/render-server", gate, express.json({ limit: "1mb" }), (req, res) => {
+    const b = (req.body || {}) as Req;
+    if (!Array.isArray(b.segments) || !b.segments.length) return res.status(400).json({ message: "ስክሪፕቱ ባዶ ነው።" });
+    if (!GlobalFonts.has("MizanEthiopic")) return res.status(500).json({ message: "የአማርኛ ፊደል ፋይሉ አልተገኘም።" });
+    if (running >= 2) return res.status(429).json({ message: "ሌሎች ቪዲዮዎች እየተሠሩ ነው — ትንሽ ቆይተው ይሞክሩ።" });
+    const id = crypto.randomBytes(6).toString("hex"), job: Job = { state: "running", pct: 1, stage: "ዝግጅት…", at: Date.now() };
+    jobs.set(id, job); running++;
+    for (const [k, j] of Array.from(jobs)) if (Date.now() - j.at > 6 * 3600_000) jobs.delete(k);
+    res.json({ job: id });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "amsr-"));
+    render(b, dir, job).then((name) => { job.name = name; job.pct = 100; job.state = "done"; job.stage = "ተጠናቋል"; })
+      .catch((e) => { job.state = "error"; job.err = String(e?.message || e).slice(0, 300); console.error("[render-server]", job.err); })
+      .finally(() => { running--; fs.rmSync(dir, { recursive: true, force: true }); });
+  });
+  app.get("/api/render-server/:job", (req, res) => {
+    const j = jobs.get(String(req.params.job));
+    if (!j) return res.status(404).json({ message: "አልተገኘም።" });
+    res.json({ state: j.state, pct: j.pct, stage: j.stage, name: j.name, download: j.name ? `/api/download/${j.name}` : undefined, error: j.err });
+  });
+
+  async function render(b: Req, dir: string, job: Job): Promise<string> {
+    const voice = local(b.audioUrl);
+    const vInfo = voice ? await probe(voice) : null;
+    const lastEnd = Math.max(...b.segments.map((s) => Number(s.end) || 0));
+    const total = Math.min(900, Math.max(3, vInfo?.dur || Number(b.duration) || lastEnd || 10) + 0.4);
+    const accent = /^#[0-9a-f]{6}$/i.test(b.accent || "") ? b.accent! : "#E0B53A";
+    const meta = JSON.parse(fs.readFileSync(path.join(PUB, "studio", "meta.json"), "utf8"));
+    const spriteOf = (id?: string) => (id && meta[id] && fs.existsSync(path.join(PUB, "studio", `${id}-base.webp`)) ? id : "");
+    const A = b.seated ? "" : spriteOf(b.presenterA) || spriteOf("selam");
+    const B = b.panel && !b.seated ? spriteOf(b.presenterB) || spriteOf("dawit") : "";
+    const bgVid = local(b.bgVideoUrl);
+    job.stage = "ምስሎቹ እየተዘጋጁ ነው…"; job.pct = 3;
+
+    // ---------- stills: studio base for each framing, sprites, chrome, subtitles, cards ----------
+    const backdrop = local(b.backdrop) || path.join(PUB, "backdrops", "mizan-desk.jpg");
+    const bdImg = fs.existsSync(backdrop) ? await loadImage(backdrop) : null;
+    type Frame = { base: string; mouth: Record<string, { on: string; off: string; x: number; y: number }>; blink: Record<string, { on: string; off: string; x: number; y: number }> };
+    const frames: Record<"wide" | "close", Frame> = {} as any;
+    for (const fr of ["wide", "close"] as const) {
+      const c = createCanvas(BW, BH), x = c.getContext("2d");
+      if (bdImg) {
+        if (fr === "wide") { x.filter = "blur(18px)"; cover(x, bdImg, BW, BH); x.filter = "none"; const s = BW / bdImg.width, h = bdImg.height * s; x.drawImage(bdImg, 0, (BH - h) / 2 - 40, BW, h); if (h < BH * 0.7) { x.fillStyle = "rgba(0,0,0,0.25)"; x.fillRect(0, 0, BW, BH); } }
+        else cover(x, bdImg, BW, BH, b.seated ? 0.5 : 0.5);
+      } else { const g = x.createLinearGradient(0, 0, 0, BH); g.addColorStop(0, "#10261f"); g.addColorStop(1, "#050d0a"); x.fillStyle = g; x.fillRect(0, 0, BW, BH); }
+      const fx: Frame = { base: path.join(dir, `base-${fr}.png`), mouth: {}, blink: {} };
+      const people = [A, B].filter(Boolean);
+      for (let k = 0; k < people.length; k++) {
+        const pid = people[k], m = meta[pid];
+        const sc = (fr === "close" ? 1.05 : 0.78) * (people.length > 1 ? 0.8 : 1) * (BW / 720);
+        const sw = m.w * sc, sh = m.h * sc;
+        const cx = people.length > 1 ? (k === 0 ? BW * 0.3 : BW * 0.7) : BW / 2;
+        // the face sits in the upper third, clear of the subtitles and the headline box
+        const ax = Math.round(cx - sw / 2), ay = Math.round((fr === "close" ? BH * 0.285 : BH * 0.30) - m.mouthC[1] * sc);
+        const img = await loadImage(path.join(PUB, "studio", `${pid}-base.webp`));
+        // fade the waist into the studio
+        const tmp = createCanvas(Math.round(sw), Math.round(sh)), tx = tmp.getContext("2d");
+        tx.drawImage(img, 0, 0, sw, sh); tx.globalCompositeOperation = "destination-in";
+        const g = tx.createLinearGradient(0, sh * 0.62, 0, sh); g.addColorStop(0, "rgba(0,0,0,1)"); g.addColorStop(1, "rgba(0,0,0,0)"); tx.fillStyle = g; tx.fillRect(0, 0, sw, sh);
+        x.drawImage(tmp, ax, ay);
+        const key = k === 0 ? "A" : "B";
+        for (const part of ["mouth", "blink"] as const) {
+          const src = path.join(PUB, "studio", `${pid}-${part === "mouth" ? "base-mouth" : "blink"}.webp`); if (!fs.existsSync(src)) continue;
+          const im = await loadImage(src), w2 = Math.round(im.width * sc), h2 = Math.round(im.height * sc);
+          const on = createCanvas(w2, h2); on.getContext("2d").drawImage(im, 0, 0, w2, h2);
+          const off = createCanvas(w2, h2);
+          const fOn = path.join(dir, `${fr}-${key}-${part}.png`), fOff = path.join(dir, `${fr}-${key}-${part}-off.png`); save(on, fOn); save(off, fOff);
+          const pos = part === "mouth" ? m.poses.base.mouth : m.poses.base.eyes;
+          fx[part][key] = { on: fOn, off: fOff, x: Math.round(ax + pos[0] * sc), y: Math.round(ay + pos[1] * sc) };
+        }
+      }
+      save(c, fx.base); frames[fr] = fx;
+    }
+    // chrome: tags, logo, headline lower-third, brand bar, ticker label
+    const chrome = path.join(dir, "chrome.png");
+    {
+      const c = createCanvas(W, H), x = c.getContext("2d");
+      x.font = `700 26px ${F}`; x.textBaseline = "middle";
+      const tag = b.tag || "ዜና", live = b.live || "ቀጥታ ዘገባ", tw = x.measureText(tag).width + 36;
+      x.fillStyle = "#c8102e"; rr(x, 22, 34, tw, 46, 8); x.fill(); x.fillStyle = "#fff"; x.fillText(tag, 40, 58);
+      x.font = `700 22px ${F}`; const lw = x.measureText(live).width + 30; x.fillStyle = "rgba(0,0,0,0.85)"; rr(x, 22 + tw + 8, 34, lw, 46, 8); x.fill(); x.fillStyle = "#fff"; x.fillText(live, 22 + tw + 23, 58);
+      if (b.logo !== false) { const lp = path.join(PUB, "brand", "mizan-media-logo.png"); if (fs.existsSync(lp)) { const li = await loadImage(lp); x.shadowColor = "rgba(0,0,0,.5)"; x.shadowBlur = 16; x.drawImage(li, W - 150, 24, 128, 128); x.shadowBlur = 0; } }
+      // headline
+      x.font = `800 40px ${F}`; x.textBaseline = "alphabetic";
+      const hl = clip(wrap(x, b.headline || "", 560), 3), lh = 50, boxH = 26 + hl.length * lh, by = 862 - boxH;
+      x.font = `700 20px ${F}`; const t2 = `• ${b.tag || "ዜና"}`, t2w = x.measureText(t2).width + 30;
+      x.fillStyle = "#c8102e"; x.beginPath(); x.moveTo(36, by - 34); x.lineTo(36 + t2w + 16, by - 34); x.lineTo(36 + t2w, by); x.lineTo(36, by); x.fill();
+      x.fillStyle = "#fff"; x.textBaseline = "middle"; x.fillText(t2, 48, by - 16);
+      x.shadowColor = "rgba(0,0,0,.4)"; x.shadowBlur = 20; x.fillStyle = "#fff"; x.fillRect(36, by, 600, boxH); x.shadowBlur = 0;
+      x.fillStyle = accent; x.fillRect(36, by, 9, boxH);
+      x.fillStyle = "#111"; x.font = `800 40px ${F}`; x.textBaseline = "alphabetic"; hl.forEach((l, i) => x.fillText(l, 66, by + 12 + (i + 1) * lh - 10));
+      // brand bar + ticker label
+      x.fillStyle = "rgba(6,14,24,0.92)"; x.fillRect(0, 872, W, 36); x.fillStyle = "#1d4ed8"; x.fillRect(0, 872, 120, 36);
+      x.fillStyle = "#fff"; x.font = `700 18px ${F}`; x.textBaseline = "middle"; x.fillText(b.brand || "ሚዛን ሚዲያ", 14, 890);
+      x.fillStyle = "#e5e7eb"; x.font = `600 17px ${F}`; x.fillText("MIZAN MEDIA · mmizanmedia.com", 136, 890);
+      x.fillStyle = accent; x.fillRect(0, 908, W, 52);
+      x.font = `700 20px ${F}`; const tl = `• ${b.tickerLabel || "ሰበር ዜና"}`, tlw = x.measureText(tl).width + 34;
+      x.fillStyle = "#c8102e"; x.beginPath(); x.moveTo(0, 908); x.lineTo(tlw + 14, 908); x.lineTo(tlw, 960); x.lineTo(0, 960); x.fill(); x.fillStyle = "#fff"; x.fillText(tl, 12, 934);
+      save(c, chrome);
+      (job as any).tickerX = tlw + 16;
+    }
+    const tickerX: number = (job as any).tickerX;
+    // ticker text strip (scrolls)
+    const tickerTxt = [...(b.ticker || []), b.headline].filter(Boolean).map((s) => String(s).trim()).join("   •   ") + "   •   ";
+    const tickerPng = path.join(dir, "ticker.png"); let tickerW = 0;
+    { const m = createCanvas(10, 10).getContext("2d"); m.font = `700 24px ${F}`; tickerW = Math.min(16000, Math.ceil(m.measureText(tickerTxt).width) + 10);
+      const c = createCanvas(tickerW, 52), x = c.getContext("2d"); x.font = `700 24px ${F}`; x.fillStyle = "#111"; x.textBaseline = "middle"; x.fillText(tickerTxt, 0, 27); save(c, tickerPng); }
+    // subtitles, one strip per line
+    const segs = b.segments.map((s) => ({ ...s, start: Math.max(0, Number(s.start) || 0), end: Math.max(0, Number(s.end) || 0) })).filter((s) => s.end > s.start && s.text);
+    const subs: string[] = segs.map((s, i) => {
+      const c = createCanvas(W, 200), x = c.getContext("2d");
+      let size = 36, lines: string[] = [];
+      for (; size >= 26; size -= 2) { x.font = `800 ${size}px ${F}`; lines = wrap(x, s.text, 640); if (lines.length <= 3) break; }
+      lines = clip(lines, 3);
+      const lh = size * 1.3, h = lines.length * lh + 22, y = (200 - h) / 2;
+      x.fillStyle = "rgba(0,0,0,0.6)"; rr(x, 30, y, 660, h, 16); x.fill();
+      x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; lines.forEach((l, k) => x.fillText(l, W / 2, y + 11 + lh * (k + 0.5)));
+      const f = path.join(dir, `sub${i}.png`); save(c, f); return f;
+    });
+    const segAt = (t: number) => segs.findIndex((s) => t >= s.start && t < s.end);
+    // pictures, fitted on a blurred fill
+    const pics: string[] = [];
+    for (const u of (b.pictures || []).slice(0, 12)) {
+      const f = local(u); if (!f) continue;
+      try { const im = await loadImage(f); const c = createCanvas(W, H), x = c.getContext("2d");
+        x.filter = "blur(22px)"; cover(x, im, W, H); x.filter = "none"; x.fillStyle = "rgba(0,0,0,0.25)"; x.fillRect(0, 0, W, H);
+        const s = Math.min(W / im.width, (H * 0.62) / im.height), dw = im.width * s, dh = im.height * s; x.drawImage(im, (W - dw) / 2, H * 0.36 - dh / 2, dw, dh);
+        const p = path.join(dir, `pic${pics.length}.png`); save(c, p); pics.push(p); } catch { /* unreadable picture */ }
+    }
+    const factCard = (text: string, n: number) => {
+      const c = createCanvas(W, H), x = c.getContext("2d");
+      const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "#0d2a21"); g.addColorStop(1, "#04100c"); x.fillStyle = g; x.fillRect(0, 0, W, H);
+      x.strokeStyle = "rgba(224,181,58,0.18)"; x.lineWidth = 2; for (let k = 0; k < 9; k++) { x.beginPath(); x.arc(W / 2, H * 0.30, 80 + k * 46, 0, Math.PI * 2); x.stroke(); }
+      x.font = `700 22px ${F}`; x.textAlign = "center"; x.textBaseline = "middle"; const lab = "ቁልፍ መረጃ", lw = x.measureText(lab).width + 40;
+      x.fillStyle = "#b3261e"; rr(x, W / 2 - lw / 2, H * 0.175 - 22, lw, 44, 8); x.fill(); x.fillStyle = "#fff"; x.fillText(lab, W / 2, H * 0.175);
+      x.font = `800 38px ${F}`; const kl = clip(wrap(x, text, W - 100), 2); kl.forEach((l, k) => x.fillText(l, W / 2, H * 0.245 + k * 48));
+      x.fillStyle = accent; x.fillRect(W / 2 - 60, H * 0.245 + kl.length * 48 - 12, 120, 5);
+      const f = path.join(dir, `card${n}.png`); save(c, f); return f;
+    };
+    const kwStrip = (text: string, n: number) => {
+      const c = createCanvas(W, 120), x = c.getContext("2d"); x.font = `700 26px ${F}`;
+      const kl = clip(wrap(x, text, W - 150), 2), bw = Math.min(W - 50, Math.max(...kl.map((l) => x.measureText(l).width)) + 56), bh = 20 + kl.length * 36;
+      x.fillStyle = "rgba(6,18,14,0.9)"; rr(x, 24, 10, bw, bh, 8); x.fill(); x.fillStyle = accent; x.fillRect(24, 10, 7, bh);
+      x.fillStyle = "#fff"; x.textBaseline = "middle"; kl.forEach((l, j) => x.fillText(l, 50, 10 + 10 + 18 + j * 36));
+      const f = path.join(dir, `kw${n}.png`); save(c, f); return f;
+    };
+
+    // ---------- timeline of camera shots ----------
+    type Shot = { t0: number; len: number; kind: "wide" | "ots" | "full" | "anchor" };
+    const shots: Shot[] = [];
+    { let t = 0, k = 0; const cams = b.camera !== false && !bgVid;
+      while (t < total - 0.05) { const s = cams ? SHOTS[k % SHOTS.length] : { kind: "wide" as const, len: 8 }; const len = Math.min(s.len, total - t); shots.push({ t0: t, len, kind: s.kind }); t += len; k++; }
+      if (shots.length > 1 && shots[shots.length - 1].len < 1.2) { const l = shots.pop()!; shots[shots.length - 1].len += l.len; } }
+    job.pct = 8; job.stage = "ቪዲዮው እየተሠራ ነው…";
+
+    let picI = 0;
+    const chunk = async (s: Shot, i: number): Promise<string> => {
+      const out = path.join(dir, `c${String(i).padStart(4, "0")}.mp4`), n = Math.max(1, Math.round(s.len * FPS)), d = (n / FPS).toFixed(4);
+      const si = segAt(s.t0 + Math.min(1, s.len / 2));
+      const kp = si >= 0 ? keyPhrase(segs[si].text) : "";
+      const full = s.kind === "full" && (pics.length > 0 || (b.smartCuts !== false && !!kp));
+      const ins: string[] = [], fl: string[] = []; let v = "";
+      const inp = (args: string[]) => { ins.push(...args); return ins.filter((a) => a === "-i").length - 1; };
+      let still = 0;
+      const img = (file: string) => { const k = inp(["-i", file]); const lab = `st${still++}`; fl.push(`[${k}:v]loop=loop=-1:size=1:start=0,setpts=N/(${FPS}*TB),trim=end_frame=${n},format=rgba[${lab}]`); return lab; };
+      if (full) {
+        const pf = pics.length ? pics[picI++ % pics.length] : factCard(kp, i);
+        v = img(pf);
+      } else if (bgVid) {
+        const k = inp(["-stream_loop", "-1", "-ss", s.t0.toFixed(3), "-t", d, "-i", bgVid]);
+        fl.push(`[${k}:v]fps=${FPS},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1[v0]`); v = "v0";
+      } else {
+        const fr = s.kind === "wide" ? frames.wide : frames.close;
+        let cur = img(fr.base);
+        for (const key of ["A", "B"]) {
+          const mo = fr.mouth[key], bl = fr.blink[key];
+          if (mo) {
+            // panel: only the speaking anchor moves the lips
+            let open = await mouthTrack(voice, s.t0, n);
+            if (b.panel) open = open.map((o, f) => o && (segs[segAt(s.t0 + f / FPS)]?.speaker || "A") === key);
+            const tf = path.join(dir, `m${i}${key}.txt`); fs.writeFileSync(tf, track(mo.on, mo.off, open));
+            const mk = inp(["-f", "concat", "-safe", "0", "-i", tf]); fl.push(`[${mk}:v]fps=${FPS},format=rgba[mo${key}]`, `[${cur}][mo${key}]overlay=${mo.x}:${mo.y}:eof_action=pass[x${key}1]`); cur = `x${key}1`;
+          }
+          if (bl) {
+            const blink = Array.from({ length: n }, (_, f) => ((s.t0 + f / FPS + (key === "B" ? 1.7 : 0)) % 3.9) < 0.13);
+            const tf = path.join(dir, `b${i}${key}.txt`); fs.writeFileSync(tf, track(bl.on, bl.off, blink));
+            const bk = inp(["-f", "concat", "-safe", "0", "-i", tf]); fl.push(`[${bk}:v]fps=${FPS},format=rgba[bl${key}]`, `[${cur}][bl${key}]overlay=${bl.x}:${bl.y}:eof_action=pass[x${key}2]`); cur = `x${key}2`;
+          }
+        }
+        // slow camera drift (cheap crop instead of a zoom)
+        const dx = BW - W, dy = BH - H, dir2 = i % 2 ? 1 : -1;
+        fl.push(`[${cur}]crop=${W}:${H}:x='${dx / 2}+${dir2}*${dx / 2}*(t/${d}-0.5)':y='${dy * 0.35}'[v0]`); v = "v0";
+      }
+      // subtitles overlapping this shot
+      let sIdx = 0;
+      segs.forEach((g, gi) => {
+        const a = Math.max(g.start, s.t0) - s.t0, z = Math.min(g.end, s.t0 + s.len) - s.t0;
+        if (z - a < 0.05) return;
+        const sl = img(subs[gi]);
+        fl.push(`[${v}][${sl}]overlay=0:470:enable='gte(t,${a.toFixed(3)})*lt(t,${z.toFixed(3)})'[s${sIdx}]`); v = `s${sIdx++}`;
+      });
+      // keyword lower-third on the over-the-shoulder shot
+      if (s.kind === "ots" && b.smartCuts !== false && kp && s.len > 3) {
+        const kl = img(kwStrip(kp, i));
+        fl.push(`[${v}][${kl}]overlay=x='-W+min(W,(t-0.8)*2400)':y=168:enable='between(t,0.8,${Math.min(4.4, s.len - 0.3).toFixed(2)})'[kw]`); v = "kw";
+      }
+      const kc = img(chrome), kt = img(tickerPng);
+      const speed = 70, span = tickerW + (W - tickerX);
+      fl.push(`[${v}][${kc}]overlay=0:0[ch]`, `[ch][${kt}]overlay=x='${W}-mod((t+${s.t0.toFixed(3)})*${speed},${span})':y=908,format=yuv420p[v]`);
+      await ff([...ins, "-filter_complex", fl.join(";"), "-map", "[v]", "-frames:v", String(n), "-an", ...ENC, "-profile:v", "main", out]);
+      return out;
+    };
+    const outs: string[] = new Array(shots.length);
+    let done = 0;
+    const lanes = Math.max(1, Math.min(3, Math.floor(os.cpus().length / 2)));
+    let next = 0;
+    await Promise.all(Array.from({ length: lanes }, async () => {
+      while (next < shots.length) { const i = next++; outs[i] = await chunk(shots[i], i); done++; job.pct = Math.round(8 + (80 * done) / shots.length); }
+    }));
+
+    // ---------- join picture, build soundtrack, add intro/outro ----------
+    job.stage = "ድምጽና መግቢያ/መውጫ እየተጨመሩ ነው…"; job.pct = 90;
+    const list = path.join(dir, "list.txt"); fs.writeFileSync(list, outs.map((o) => `file '${o}'`).join("\n"));
+    const pic = path.join(dir, "picture.mp4"); await ff(["-f", "concat", "-safe", "0", "-i", list, "-c", "copy", pic]);
+    const A2 = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo";
+    const ains: string[] = [], af: string[] = [];
+    if (voice) ains.push("-i", voice); else ains.push("-f", "lavfi", "-t", total.toFixed(2), "-i", "anullsrc=r=44100:cl=stereo");
+    af.push(`[0:a]${A2},apad,atrim=0:${total.toFixed(3)}[vo]`);
+    const mv = Math.max(0, Math.min(1, b.music?.volume ?? 0.3));
+    const mfile = local(b.music?.url);
+    if (b.music && b.music.style !== "none" && (mfile || b.music.style)) {
+      if (mfile) { ains.push("-stream_loop", "-1", "-i", mfile); af.push(`[1:a]${A2},volume=${(mv * 0.8).toFixed(3)},atrim=0:${total.toFixed(3)}[mu]`); }
+      else {
+        // the built-in bed: the same four chords the preview plays
+        const prog = [[220, 261.63, 329.63], [174.61, 220, 261.63], [196, 246.94, 293.66], [164.81, 207.65, 246.94]], step = b.music.style === "calm" ? 4 : 2;
+        const parts = prog.map((ch, k) => `${ch.map((f) => `sin(2*PI*${f}*t)`).join("+")}`);
+        const expr = `(${parts.map((p, k) => `eq(mod(floor(t/${step}),4),${k})*(${p})`).join("+")})*0.07*${mv.toFixed(3)}*min(1,mod(t,${step})*8)*min(1,(${step}-mod(t,${step}))*8)`;
+        ains.push("-f", "lavfi", "-t", total.toFixed(2), "-i", `aevalsrc='${expr}':s=44100`);
+        af.push(`[1:a]${A2}[mu]`);
+      }
+      af.push(`[vo][mu]amix=inputs=2:duration=first:normalize=0[a]`);
+    } else af.push(`[vo]anull[a]`);
+    const mix = path.join(dir, "mix.m4a");
+    await ff([...ains, "-filter_complex", af.join(";"), "-map", "[a]", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", mix]);
+    const name = `amharic-studio-${crypto.randomBytes(5).toString("hex")}-srv.mp4`, out = path.join(MEDIA, name);
+    let joined = false;
+    if (b.bumpers !== false && fs.existsSync(bumperFile(PUB))) {
+      try {
+        const bts = await bumperTs((await probe(pic)).profile), mts = path.join(dir, "main.ts");
+        await ff(["-i", pic, "-c:v", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", mts]);
+        await ff(["-i", `concat:${bts}|${mts}|${bts}`, "-i", bumperFile(PUB), "-i", mix, "-i", bumperFile(PUB),
+          "-filter_complex", `[1:a]${A2}[ia];[2:a]${A2}[ma];[3:a]${A2}[oa];[ia][ma][oa]concat=n=3:v=0:a=1[a]`,
+          "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out]);
+        joined = true;
+      } catch (e) { console.error("[render-server] intro/outro", (e as Error).message); }
+    }
+    if (!joined) await ff(["-i", pic, "-i", mix, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-shortest", "-movflags", "+faststart", out]);
+    return name;
+  }
+}

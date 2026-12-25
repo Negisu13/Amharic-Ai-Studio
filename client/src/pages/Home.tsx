@@ -9,7 +9,7 @@ import {
   sanitizeProject, scriptParts, segmentsFromTimings, fullScript, readSecs, cleanNewsText, detectSource, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
   PRESENTERS, anchorViewOf, anchorName, lowerThirdFor, anchorFull, ctaWithSignOff, ctaSpeaker, DEFAULT_A, DEFAULT_B, type AnchorView, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
-  catOf, type AmRead,
+  catOf, type AmRead, sponsorOf, overlayOf, backdropUrl, LIVE_STUDIO_URL,
 } from "@/lib/studio";
 import { LIGHTING } from "@/components/studioScene";
 import { Preview, type PreviewHandle, renderThumbnail } from "@/components/Preview";
@@ -36,7 +36,7 @@ import { MusicStudio } from "@/components/MusicStudio";
 import { PrankStudio } from "@/components/PrankStudio";
 import { ViralKit } from "@/components/ViralKit";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { shareVideoFile } from "@/lib/share";
+import { shareVideoFile, shareReadyFile, prefetchVideoFile } from "@/lib/share";
 import { ClipsPanel } from "@/components/ClipsPanel";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
 import { CameraTeleprompter } from "@/components/CameraTeleprompter";
@@ -185,6 +185,10 @@ export default function Home() {
   const [oneClick, setOneClick] = useState<{ step: string; done: string[] } | null>(null);
   const [renderP, setRenderP] = useState<number | null>(null);
   const [renderStage, setRenderStage] = useState("");
+  // finished video kept in memory, so the share tap can call navigator.share immediately (Android "Permission denied" fix)
+  const readyFile = useRef<{ name: string; file: File | null } | null>(null);
+  const prefetchShare = (name: string) => { if (!name || readyFile.current?.name === name) return; readyFile.current = { name, file: null };
+    void prefetchVideoFile(name).then((f) => { if (readyFile.current?.name === name) readyFile.current = { name, file: f }; }); };
   const cancelRender = useRef(false);
   const [download, setDownload] = useState<string>("");
   const preview = useRef<PreviewHandle>(null);
@@ -205,6 +209,7 @@ export default function Home() {
   const [newTpl, setNewTpl] = useState({ name: "", text: "" });
   const [reviewComment, setReviewComment] = useState("");
   const [downloadName, setDownloadName] = useState("");
+  useEffect(() => { if (downloadName) prefetchShare(downloadName); }, [downloadName]); // eslint-disable-line react-hooks/exhaustive-deps
   // title / caption / hashtags that belong to the finished video (news, prank or lyrics video), so the Post screen is never empty
   type PostMeta = { name: string; title: string; caption: string; hashtags: string[]; external?: boolean; cg?: string };
   const [postMeta, setPostMeta] = useState<PostMeta | null>(null);
@@ -693,6 +698,41 @@ export default function Home() {
     setStatus("approved");
     toast({ title: "ቪዲዮው ጸድቋል", description: "አሁን ቪዲዮውን ማዘጋጀትና ማውረድ ትችላለህ።" });
   }
+  /** server render: only a small JSON goes up (the voice is already on the server); Railway draws + encodes the video.
+   *  Returns null when the project uses something only the phone can draw (own camera/photo presenter, cut-in clips,
+   *  sponsor break, avatar videos) — then the phone export below is used. */
+  async function serverExport(): Promise<{ name: string; download: string } | null> {
+    const d = data, s0 = d.script;
+    const sp = sponsorOf(d);
+    if (!s0 || !d.segments.length || (d.clips || []).some((c) => c.url) || (sp && sp.midroll !== false) || d.presenterUrl || d.presenterBUrl || d.presenterVideoUrl
+      || d.avatarVideos?.A || d.presenterMode === "avatar" || d.presenterMode === "wave" || d.presenterMode === "photo" || d.presenterMode === "real") return null;
+    const bdId = d.backdrop ?? defaultBackdrop(d.studio);
+    const seated = bdId === "mizan-live" && anchorViewOf(d) === "scene";
+    const ov = overlayOf(d);
+    const body = {
+      segments: d.segments.map((g) => ({ text: g.text, start: g.start, end: g.end, speaker: g.speaker })), duration: d.duration, audioUrl: d.audioUrl,
+      headline: (s0.title || d.topic || "").trim(), tag: "ዜና", live: "ቀጥታ ዘገባ", tickerLabel: d.tickerLabel || "ሰበር ዜና", ticker: ov.ticker ? (d.tickerItems || []).slice(0, 8) : [], brand: "ሚዛን ሚዲያ",
+      backdrop: seated ? LIVE_STUDIO_URL : backdropUrl(d), seated: seated || d.presenterMode === "none",
+      presenterA: presenterId(d.stockA) || DEFAULT_A, presenterB: presenterId(d.stockB) || DEFAULT_B, panel: d.studio === "panel",
+      pictures: [...(d.evidence || []).map((e) => e.url), ...(d.showBroll !== false ? d.broll || [] : [])].filter(Boolean).slice(0, 12),
+      bgVideoUrl: d.bgVideoUrl || "", accent: d.style?.accent, logo: ov.logo, smartCuts: d.smartCuts !== false, camera: d.camera !== false,
+      music: d.music && d.music.style !== "none" ? { url: d.music.style === "custom" ? d.music.url : "", style: d.music.style, volume: d.music.volume ?? 0.3 } : null, bumpers: true,
+    };
+    setRenderStage("ወደ ሰርቨሩ እየተላከ ነው (ትንሽ መረጃ ብቻ)…"); setRenderP(0.01);
+    const r = await fetch(`${API_BASE}/api/render-server`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders(), ...cgH() }, body: JSON.stringify(body) });
+    if (r.status === 403) throw new Error("በTikTok የሕግ ፍተሻ ታግዷል — በ«ማጽደቅ» ደረጃ 22ቱን ሕጎች አስፈትሽ።");
+    const j0 = await r.json().catch(() => ({}));
+    if (!r.ok || !j0.job) throw new Error(j0.message || `HTTP ${r.status}`);
+    for (;;) {
+      if (cancelRender.current) throw new Error("cancelled");
+      await new Promise((ok) => setTimeout(ok, 1500));
+      const st = await fetch(`${API_BASE}/api/render-server/${j0.job}`, { headers: authHeaders() }).then((x) => x.json()).catch(() => null);
+      if (!st) continue;
+      setRenderP(Math.max(0.01, (st.pct || 0) / 100)); if (st.stage) setRenderStage(st.stage);
+      if (st.state === "error") throw new Error(st.error || "ሰርቨሩ ቪዲዮውን መሥራት አልቻለም");
+      if (st.state === "done" && st.name) return { name: st.name, download: st.download };
+    }
+  }
   /** fast export: phone encodes the frames at full speed, the server adds sound + Mizan intro/outro by stream copy */
   async function fastExport(): Promise<{ name: string; download: string } | null> {
     if (!preview.current) return null;
@@ -725,7 +765,14 @@ export default function Home() {
     setDownload(""); setRenderP(0); setRenderStage("");
     try {
       let j: any = null;
-      try { j = await fastExport(); }
+      cancelRender.current = false;
+      try { j = await serverExport(); }
+      catch (e: any) {
+        if (String(e?.message) === "cancelled") throw new Error("ተሰርዟል");
+        if (/ታግዷል/.test(String(e?.message))) throw e;
+        toast({ title: "የሰርቨሩ መንገድ አልተሳካም — በስልኩ እየተሠራ ነው", description: String(e?.message || e).slice(0, 140) });
+      }
+      if (!j) try { j = await fastExport(); }
       catch (e: any) {
         if (String(e?.message) === "cancelled") throw new Error("ተሰርዟል");
         if (/ታግዷል/.test(String(e?.message))) throw e;
@@ -1686,7 +1733,7 @@ export default function Home() {
             <div className="flex flex-wrap gap-2">
               <Button onClick={renderVideo} disabled={renderP !== null || !cgToken} title={cgToken ? "" : "TikTok የሕግ ፍተሻ አልፏል? — በላይ ያለውን ፍተሻ አስኪድ"} data-testid="button-render">{renderP !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Film className="h-4 w-4" />} ቪዲዮውን አዘጋጅ</Button>
               {download && <a href={download} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground" data-testid="link-download"><Download className="h-4 w-4" /> ቪዲዮውን አውርድ</a>}
-              {downloadName && <Button onClick={async () => { const pc = externalReady && postMeta ? postMeta : c; const r = await shareVideoFile(downloadName, `${pc?.caption || ""}\n\n${(pc?.hashtags || []).join(" ")}`.trim()); toast({ title: r.ok ? "ማጋራት" : "ማጋራት አልተቻለም", description: r.message, variant: r.ok ? undefined : "destructive" }); }} data-testid="button-share-video"><Send className="h-4 w-4" /> ወደ TikTok አጋራ</Button>}
+              {downloadName && <Button onClick={async () => { const pc = externalReady && postMeta ? postMeta : c; const r = await shareReadyFile(readyFile.current?.name === downloadName ? readyFile.current.file : null, downloadName, `${pc?.caption || ""}\n\n${(pc?.hashtags || []).join(" ")}`.trim()); toast({ title: r.ok ? "ማጋራት" : r.fallback ? "ቪዲዮው ወርዷል ✅" : "ማጋራት", description: r.message }); }} data-testid="button-share-video"><Send className="h-4 w-4" /> ወደ TikTok አጋራ</Button>}
               {(c || externalReady) && <Button variant="secondary" onClick={() => { const pc = (externalReady && postMeta ? postMeta : c)!; copy(`${pc.caption}\n\n${pc.hashtags.join(" ")}`); }} data-testid="button-copy-caption"><Copy className="h-4 w-4" /> መግለጫ ቅዳ</Button>}
               <a href="https://www.tiktok.com/upload" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-secondary" data-testid="link-tiktok"><ExternalLink className="h-4 w-4" /> TikTok ላይ ክፈት</a>
               {s && <PublishToSite make={siteDraft} />}
@@ -1910,8 +1957,8 @@ export default function Home() {
                   <Button key={p} variant="secondary" onClick={async () => {
                     // YouTube shows a title field: put the title first; the others take caption + hashtags
                     const txt = `${p === "YouTube Shorts" && postMeta.title ? `${postMeta.title}\n\n` : ""}${postMeta.caption}\n\n${postMeta.hashtags.join(" ")}${p === "YouTube Shorts" ? " #Shorts" : ""}`.trim();
-                    const r = await shareVideoFile(postMeta.name, txt);
-                    toast({ title: r.ok ? `${p} ምረጥ` : "ማጋራት አልተቻለም", description: r.ok ? `በማጋሪያው ዝርዝር ውስጥ ${p}ን ምረጥ፤ መግለጫው ተቀድቷል — ለጥፈው።` : r.message, variant: r.ok ? undefined : "destructive" });
+                    const r = await shareReadyFile(readyFile.current?.name === postMeta.name ? readyFile.current.file : null, postMeta.name, txt);
+                    if (r.ok || r.fallback || r.message) toast({ title: r.ok ? `${p} ምረጥ` : r.fallback ? "ቪዲዮው ወርዷል ✅" : "ማጋራት", description: r.ok ? `በማጋሪያው ዝርዝር ውስጥ ${p}ን ምረጥ፤ መግለጫው ተቀድቷል — ለጥፈው።` : r.message });
                     if (r.ok) markManual(p);
                   }} data-testid={`button-post-${p.split(" ")[0].toLowerCase()}`}><Send className="h-4 w-4" /> {p}</Button>
                 ))}
