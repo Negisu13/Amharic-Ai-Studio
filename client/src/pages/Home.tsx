@@ -408,33 +408,38 @@ export default function Home() {
     toast({ title: "ጸጥታዎች ተቆርጠዋል", description: `${r.before.toFixed(1)} → ${r.duration.toFixed(1)} ሰከንድ` });
   });
   const uploadImageBg = (file: File) => run("img-upload", async () => { const r = await uploadFile(file); up({ bgUrl: r.url, kenBurns: true }); });
-  // ሚዛን ኔትወርክ tab → this page in one tap (files arrive with their metadata already removed):
-  //  • photos → the Evidence Photo slot (shown on the studio monitor) — the studio background is not replaced
-  //  • a video / voice file → keeps its OWN sound at full length; its words become the subtitles automatically
-  //  • text only → "ረጅም ጽሑፍ", ready for "ወደ ስክሪፕት ቀይር"
+  // ሚዛን ኔትወርክ tab → this page in one tap. It opens a NEW project (your current one is kept in the folder), so nothing
+  // from an earlier video mixes in. Files arrive with their metadata already removed.
+  //  • video → field report: the video full screen with its OWN voice at full length (no AI presenters talking over it),
+  //    subtitles written from its speech; photos go to the Evidence Photo slot
+  //  • voice only → its own voice with a sound-wave presenter; photos to Evidence
+  //  • text only → "ረጅም ጽሑፍ", ready for "ወደ ስክሪፕት ቀይር"; photos to Evidence
   useEffect(() => {
     const h = takeHandoff("am");
     if (!h) return;
-    const av = h.files.find((f) => f.type.startsWith("video/")) || h.files.find((f) => f.type.startsWith("audio/"));
+    loaded.current = true; // don't let the "open last project" step land on top of this
+    const vid = h.files.find((f) => f.type.startsWith("video/"));
+    const av = vid || h.files.find((f) => f.type.startsWith("audio/"));
     const imgs = h.files.filter((f) => f.type.startsWith("image/")).slice(0, 4);
     const title = h.text.split("\n")[0].replace(/^\[[^\]]*\]\s*/, "").slice(0, 120);
     void (async () => {
-      await new Promise((r) => setTimeout(r, 400));
       const done: string[] = [];
+      let d: ProjectData = { ...emptyProject(), topic: title };
+      try { const sp = JSON.parse(localStorage.getItem("sponsorDefault") || "null"); if (sp) d = { ...d, sponsor: sp }; } catch {}
       setBusy("media-upload");
       try {
         if (imgs.length) {
           const ev: { url: string; note?: string }[] = [];
           for (const f of imgs) { const r = await uploadFile(f); ev.push({ url: r.url, note: `ሚዛን ኔትወርክ · ${h.ref}` }); }
-          setData((x) => ({ ...x, evidence: [...(x.evidence || []), ...ev].slice(0, 4), ...invalidateApproval(x) }));
+          d = { ...d, evidence: ev };
           done.push(`${ev.length} ፎቶ → የማስረጃ ፎቶ`);
         }
         if (av) {
           const r = await uploadFile(av);
-          setUploaded(r);
           const dur = Number(r.duration) || 0;
-          setData((x) => ({ ...x, topic: title, ...(r.isVideo ? { bgVideoUrl: r.url } : {}), ...(r.audioUrl ? { audioUrl: r.audioUrl, duration: dur, ownVoice: true } : {}), ...invalidateApproval(x) }));
-          done.push(r.isVideo ? "ቪዲዮ (ከራሱ ድምጽ ጋር)" : "ድምጽ");
+          d = { ...d, ...(r.isVideo ? { bgVideoUrl: r.url, presenterMode: "none" as const } : { presenterMode: "wave" as const }),
+            ...(r.audioUrl ? { audioUrl: r.audioUrl, duration: dur, ownVoice: true } : {}) };
+          done.push(r.isVideo ? `ቪዲዮ (ከራሱ ድምጽ ጋር · ${dur.toFixed(0)} ሰከንድ)` : "ድምጽ");
           if (r.audioUrl) {
             setBusy("stt");
             try {
@@ -444,21 +449,24 @@ export default function Home() {
                 const sc = scriptFromLines(lines, title);
                 const timed = t.lines?.length && t.lines.every((l) => Number.isFinite(Number(l.start)) && Number.isFinite(Number(l.end)));
                 const segs = timed ? t.lines.map((l, i) => ({ text: l.text, start: Number(l.start), end: Number(l.end), kind: (i === 0 ? "hook" : i === t.lines.length - 1 ? "cta" : "body") as any })) : buildSegments(sc, dur);
-                setData((x) => ({ ...x, script: sc, segments: segs, ...invalidateApproval(x) }));
-                done.push("ንዑስ-ርዕስ ከቪዲዮው ንግግር ተሠርቷል");
+                d = { ...d, script: sc, segments: segs };
+                done.push("ንዑስ-ርዕስ ከንግግሩ ተሠርቷል");
               }
             } catch { done.push("ንዑስ-ርዕሱን «ጽሑፉን አውጣ» በመጫን ይሥሩ"); }
           }
-        } else {
-          setLongText(h.text);
-          done.push("ጽሑፉ «ረጅም ጽሑፍ» ውስጥ ገብቷል — «ወደ ስክሪፕት ቀይር» ይጫኑ");
         }
+        const res = await apiRequest("POST", "/api/projects", { title: `ሚዛን ኔትወርክ · ${title}`.slice(0, 120), status: "draft", data: JSON.stringify(d) });
+        const proj: Project = await res.json();
+        await queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+        openProject(proj);
+        if (av) { const up0 = { isVideo: !!vid, duration: d.duration, url: d.bgVideoUrl || d.audioUrl } as any; setUploaded(up0); setLongText(""); }
+        else { setLongText(h.text); done.push("ጽሑፉ «ረጅም ጽሑፍ» ውስጥ ገብቷል — «ወደ ስክሪፕት ቀይር» ይጫኑ"); }
       } catch (e: any) {
         toast({ title: "ፋይሉን መጫን አልተቻለም", description: String(e?.message || e).slice(0, 200), variant: "destructive" });
+        return;
       } finally { setBusy(null); }
-      if (av) setLongText("");
-      document.querySelector(av ? '[data-testid="panel-inputs"]' : '[data-testid="input-long-text"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
-      toast({ title: `ሚዛን ኔትወርክ · ${h.ref} ✅`, description: done.join(" · ") + (av ? "። የቪዲዮው ድምጽ ይቀራል — «ወደ ስክሪፕት ቀይር» ወይም «ድምጽ ፍጠር» አይጫኑ (በAI ድምጽ ይተካል)።" : "") });
+      setTimeout(() => document.querySelector(av ? '[data-testid="panel-inputs"]' : '[data-testid="input-long-text"]')?.scrollIntoView({ behavior: "smooth", block: "center" }), 300);
+      toast({ title: `ሚዛን ኔትወርክ · ${h.ref} ✅ (አዲስ ፕሮጀክት)`, description: done.join(" · ") + (av ? "። የሰውዬው ድምጽ ይቀራል — «ወደ ስክሪፕት ቀይር» ወይም «ድምጽ ፍጠር» አይጫኑ (በAI ድምጽ ይተካል)።" : "") });
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
