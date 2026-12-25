@@ -30,6 +30,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { takeHandoff } from "@/lib/networkHandoff";
 import { MusicPanel } from "@/components/MusicPanel";
 import { MusicStudio } from "@/components/MusicStudio";
 import { PrankStudio } from "@/components/PrankStudio";
@@ -407,6 +408,23 @@ export default function Home() {
     toast({ title: "ጸጥታዎች ተቆርጠዋል", description: `${r.before.toFixed(1)} → ${r.duration.toFixed(1)} ሰከንድ` });
   });
   const uploadImageBg = (file: File) => run("img-upload", async () => { const r = await uploadFile(file); up({ bgUrl: r.url, kenBurns: true }); });
+  // ሚዛን ኔትወርክ tab → this page in one tap: the story goes into "ረጅም ጽሑፍ", a video/voice file into "ድምጽ/ቪዲዮ",
+  // a photo into "ምስል" (files arrive with their metadata already removed). Nothing else on this page changes.
+  useEffect(() => {
+    const h = takeHandoff("am");
+    if (!h) return;
+    setLongText(h.text);
+    const av = h.files.find((f) => f.type.startsWith("video/")) || h.files.find((f) => f.type.startsWith("audio/"));
+    const img = h.files.find((f) => f.type.startsWith("image/"));
+    void (async () => {
+      await new Promise((r) => setTimeout(r, 400));
+      document.querySelector('[data-testid="panel-inputs"]')?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (img) await uploadImageBg(img);
+      if (av) await uploadMedia(av);
+      toast({ title: `ሚዛን ኔትወርክ · ${h.ref} ✅`, description: `ጽሑፉ «ረጅም ጽሑፍ» ውስጥ ገብቷል${av ? ` · ${av.type.startsWith("video/") ? "ቪዲዮ" : "ድምጽ"} ተጭኗል` : ""}${img ? " · ፎቶ ተጭኗል" : ""}። አሁን «ወደ ስክሪፕት ቀይር» ይጫኑ።` });
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const animateImage = () => run("clip", async () => {
     const r = await postJSON<{ url: string }>("/api/video-clip", { prompt: clipPrompt || `Gentle cinematic camera motion bringing this scene to life. Theme: ${data.script?.title || data.topic}`, imageUrl: data.bgUrl });
     up({ bgVideoUrl: r.url });

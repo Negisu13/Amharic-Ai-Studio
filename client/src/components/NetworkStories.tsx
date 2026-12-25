@@ -3,13 +3,17 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
+import { setHandoff } from "@/lib/networkHandoff";
 
 type Fact = { label: string; value: string };
 type Story = {
   id: string; ref_no: string; sector: string; title: string; summary: string; language: string;
   region: { am: string; en: string } | null; occurred_at: string | null; submitted_at: string; published_at: string | null;
   verified_by: string | null; facts: { am: Fact[]; en: Fact[] };
+  evidence?: { id: string; type: "image" | "video" | "audio"; mime: string; size: number; n: number }[];
 };
+const ICON = { image: "🖼️", video: "🎬", audio: "🎙️" } as const;
+const TYPE_AM = { image: "ፎቶ", video: "ቪዲዮ", audio: "ድምጽ" } as const;
 const day = (d: string | null, l: "am" | "en") =>
   d ? new Date(d).toLocaleDateString(l === "am" ? "am-ET" : "en-US", { dateStyle: "medium", timeZone: "Africa/Addis_Ababa" }) : "";
 
@@ -28,6 +32,8 @@ export default function NetworkStories({ onGo }: { onGo: (page: "am" | "en") => 
   const { toast } = useToast();
   const [data, setData] = useState<{ stories?: Story[]; message?: string; setup?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [off, setOff] = useState<Record<string, boolean>>({});   // evidence the editor unticked
+  const [going, setGoing] = useState("");
   const load = async (fresh = false) => {
     setBusy(true);
     try { const r = await fetch(`/api/network/stories${fresh ? "?fresh=1" : ""}`); setData(await r.json()); }
@@ -36,11 +42,25 @@ export default function NetworkStories({ onGo }: { onGo: (page: "am" | "en") => 
   };
   useEffect(() => { void load(); }, []);
 
+  // One tap: text + chosen evidence go straight into the page (no copy/paste). Audio has no slot on the English page.
   async function hand(s: Story, l: "am" | "en") {
-    const txt = script(s, l);
-    try { await navigator.clipboard.writeText(txt); } catch { window.prompt("Copy:", txt); return; }
-    toast({ title: l === "am" ? "ኮፒ ተደርጓል ✅" : "Copied ✅",
-      description: l === "am" ? "የአማርኛ ገጽ ተከፍቷል — ስክሪፕቱን በሳጥኑ ውስጥ ለጥፈው (paste)።" : "English Page opened — paste it into the script box (edit it into English first)." });
+    const picks = (s.evidence || []).filter((e) => !off[e.id] && (l === "am" || e.type !== "audio"));
+    setGoing(`${s.id}:${l}`);
+    const files: File[] = [];
+    try {
+      for (const e of picks) {
+        const r = await fetch(`/api/network/evidence/${e.id}`);
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || "ፋይሉን ማምጣት አልተቻለም።");
+        const blob = await r.blob(), ext = (blob.type.split("/")[1] || "bin").replace("mpeg", "mp3");
+        files.push(new File([blob], `${s.ref_no}-${e.n}.${ext}`, { type: blob.type }));
+      }
+    } catch (err: any) {
+      setGoing("");
+      toast({ title: "ፋይሎቹን ማምጣት አልተቻለም", description: err.message, variant: "destructive" });
+      return;
+    }
+    setGoing("");
+    setHandoff({ page: l, text: script(s, l), files, ref: s.ref_no });
     onGo(l);
   }
 
@@ -50,7 +70,7 @@ export default function NetworkStories({ onGo }: { onGo: (page: "am" | "en") => 
         <h1 className="text-xl font-bold">ሚዛን ኔትወርክ · <span className="text-base font-normal text-muted-foreground">Mizan Network</span></h1>
         <Button variant="outline" size="sm" onClick={() => load(true)} disabled={busy} data-testid="button-network-refresh">{busy ? "…" : "↻ አድስ"}</Button>
       </div>
-      <p className="mb-5 text-sm text-muted-foreground">በሚዛን ኔትወርክ የተረጋገጡና የታተሙ ዘገባዎች። አንዱን ይምረጡ — ጽሑፉ ይገለበጣል፣ ገጹም ይከፈታል፤ ከዚያ ለጥፈው ቪዲዮ ይሥሩ። ሚስጥራዊ ዘገባዎችና የአቅራቢዎች ማንነት እዚህ አይመጡም።</p>
+      <p className="mb-5 text-sm text-muted-foreground">በሚዛን ኔትወርክ የተረጋገጡና የታተሙ ዘገባዎች። አንዱን ይምረጡ — በአንድ ንክኪ ጽሑፉና ማስረጃዎቹ በገጹ ውስጥ በየቦታቸው ይገባሉ። ሚስጥራዊ ዘገባዎችና የአቅራቢዎች ማንነት እዚህ አይመጡም።</p>
       {!data ? <p className="text-sm text-muted-foreground">Loading…</p>
         : data.setup ? (
           <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 text-sm">
@@ -70,9 +90,22 @@ export default function NetworkStories({ onGo }: { onGo: (page: "am" | "en") => 
                 <h2 className="mt-1 font-semibold">{s.title}</h2>
                 <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{s.summary}</p>
                 {s.facts.am.length > 0 && <p className="mt-1 text-xs text-muted-foreground">{s.facts.am.map((f) => `${f.label}: ${f.value}`).join(" · ")}</p>}
+                {!!s.evidence?.length && (
+                  <div className="mt-2 rounded-lg bg-secondary/50 p-2">
+                    <div className="flex flex-wrap gap-2">
+                      {s.evidence.map((e) => (
+                        <label key={e.id} className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-xs">
+                          <input type="checkbox" checked={!off[e.id]} onChange={() => setOff({ ...off, [e.id]: !off[e.id] })} data-testid={`check-network-ev-${e.n}`} />
+                          {ICON[e.type]} {TYPE_AM[e.type]} {e.n} · {e.size >= 1048576 ? `${(e.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(e.size / 1024))} KB`}
+                        </label>
+                      ))}
+                    </div>
+                    <p className="mt-1 text-[11px] text-muted-foreground">⚠ ምልክት ያደረጉባቸው ፋይሎች በቪዲዮው ውስጥ በይፋ ይታያሉ — ምንጩን (ፊት፣ ስም፣ ቦታ) እንደማያጋልጡ ያረጋግጡ። የውስጥ መረጃቸው (GPS፣ መሣሪያ፣ ቀን) ራሱ ይወገዳል።</p>
+                  </div>
+                )}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button size="sm" onClick={() => hand(s, "am")} data-testid={`button-network-am-${s.ref_no}`}>🇪🇹 ለአማርኛ ገጽ</Button>
-                  <Button size="sm" variant="outline" onClick={() => hand(s, "en")} data-testid={`button-network-en-${s.ref_no}`}>🌍 For English Page</Button>
+                  <Button size="sm" disabled={!!going} onClick={() => hand(s, "am")} data-testid={`button-network-am-${s.ref_no}`}>{going === `${s.id}:am` ? "⏳ ፋይሎች እየመጡ ነው…" : "🇪🇹 ለአማርኛ ገጽ"}</Button>
+                  <Button size="sm" variant="outline" disabled={!!going} onClick={() => hand(s, "en")} data-testid={`button-network-en-${s.ref_no}`}>{going === `${s.id}:en` ? "⏳ …" : "🌍 For English Page"}</Button>
                 </div>
               </li>
             ))}
