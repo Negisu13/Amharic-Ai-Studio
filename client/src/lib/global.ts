@@ -52,7 +52,7 @@ export const GLOBAL_CATEGORIES = [
 export type GlobalEvidence = { id: string; url: string; kind: "image" | "video"; desc: string; note: string };
 
 export type GlobalPack = { title: string; hook: string; body: string[]; cta: string; banner: string; caption: string; hashtags: string[]; ticker: string[]; grounded?: boolean; summaryOnly?: boolean; sources?: { name: string; url: string; at?: string }[]; proof?: import("./globalProof").PackProof | null; scriptWords?: number; estSeconds?: number; read?: { primaryWords: number; corroboratingWords: number; full: boolean } | null };
-export type GlobalSeg = { text: string; start: number; end: number; kind: "hook" | "body" | "cta" | "signoff" };
+export type GlobalSeg = { text: string; start: number; end: number; kind: "hook" | "body" | "cta" | "signoff"; words?: [number, number, string][] };
 export type GlobalProject = {
   anchorId: string;
   topic: string;
@@ -70,6 +70,7 @@ export type GlobalProject = {
   pack: GlobalPack | null;
   audioUrl: string; duration: number; voiceKey: string;
   marks?: number[] | null; // real start time of each spoken line in the voice (last = end)
+  words?: [number, number, string][][] | null; // per line: [start, end, word] in seconds — exact caption timing from the voice
 };
 export const emptyGlobal = (): GlobalProject => ({ anchorId: "bereket", topic: "", source: null, seconds: 45, studio: "newsroom", category: "breaking", motion: "live", avatar: null, evidence: [], myScript: "", goldStudio: true, backdrop: "mizan-desk", framing: "medium", pack: null, audioUrl: "", duration: 0, voiceKey: "" });
 
@@ -99,9 +100,9 @@ export function spokenLines(p: GlobalPack, a: GlobalAnchor): { text: string; kin
 export const spokenText = (p: GlobalPack, a: GlobalAnchor) => spokenLines(p, a).map((l) => l.text).join(" ");
 
 /** Caption timing: each line gets a share of the voice length by its length (with a small lead-in). */
-export function timeLines(lines: { text: string; kind: GlobalSeg["kind"] }[], duration: number, marks?: number[] | null): GlobalSeg[] {
-  // exact: the voice was read line by line, so we know when each sentence starts
-  if (marks && marks.length === lines.length + 1) return lines.map((l, i) => ({ ...l, start: marks[i], end: marks[i + 1] }));
+export function timeLines(lines: { text: string; kind: GlobalSeg["kind"] }[], duration: number, marks?: number[] | null, words?: [number, number, string][][] | null): GlobalSeg[] {
+  // exact: the voice was read line by line, so we know when each sentence starts (and, with word timings, each word)
+  if (marks && marks.length === lines.length + 1) return lines.map((l, i) => ({ ...l, start: marks[i], end: marks[i + 1], ...(words && words.length === lines.length && words[i]?.length ? { words: words[i] } : {}) }));
   const total = lines.reduce((s, l) => s + l.text.length + 8, 0) || 1;
   let t = 0;
   return lines.map((l) => { const d = ((l.text.length + 8) / total) * duration; const seg = { ...l, start: t, end: t + d }; t += d; return seg; });

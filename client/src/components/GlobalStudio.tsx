@@ -210,26 +210,38 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
     const ls = Math.min(logoW - 14, hh + nameH - 14); ctx.drawImage(logo, px + (logoW - ls) / 2, y0 + (hh + nameH - ls) / 2, ls, ls);
   }
 
-  // ---- live captions above the package: 2 lines, the word being read lights up
+  // ---- live captions above the package: short chunks (4–6 words), big and bold on a dark box, the word being said in gold.
+  //      Timing comes from the voice's own word marks when available (exact), else from the sentence's length.
   if (seg && !endCard && t >= hookEnd - 0.05 && !(kc && kc.alpha > 0.5)) {
-    ctx.font = `800 34px ${FONT}`;
     const words = seg.text.split(/\s+/).filter(Boolean);
-    const speak = Math.max(0.3, (seg.end - seg.start) - 0.35);
-    const f = Math.max(0, Math.min(0.999, (t - seg.start) / speak));
-    const total = words.reduce((n2, w) => n2 + w.length + 1, 0); let acc = 0, cur = words.length - 1;
-    for (let i = 0; i < words.length; i++) { acc += words[i].length + 1; if (acc / total > f) { cur = i; break; } }
-    const maxW = W - 60, sp = ctx.measureText(" ").width, rows: number[][] = [[]]; let rw = 0;
-    words.forEach((w, i) => { const ww = ctx.measureText(w).width; if (rows[rows.length - 1].length && rw + sp + ww > maxW) { rows.push([]); rw = 0; } rows[rows.length - 1].push(i); rw += (rw ? sp : 0) + ww; });
-    const ri = Math.max(0, rows.findIndex((r) => r.includes(cur))), pg = Math.floor(ri / 2), show = rows.slice(pg * 2, pg * 2 + 2);
-    const lh = 44, yb = hlY - 58, y1 = yb - show.length * lh;
-    ctx.lineJoin = "round"; ctx.textBaseline = "middle";
-    show.forEach((r, ri2) => {
+    let times: [number, number][];
+    const vw = seg.words && seg.words.length ? seg.words : null;
+    if (vw && Math.abs(vw.length - words.length) <= Math.max(2, words.length * 0.25)) {
+      // map the voice's words onto the written words (they can differ slightly: numbers, symbols)
+      times = words.map((_, i) => { const j = Math.min(vw.length - 1, Math.round((i * (vw.length - 1)) / Math.max(1, words.length - 1))); return [vw[j][0], vw[j][1]]; });
+    } else {
+      const speak = Math.max(0.3, (seg.end - seg.start) - 0.35), total = words.reduce((n2, w) => n2 + w.length + 1, 0) || 1; let acc = 0;
+      times = words.map((w) => { const a0 = seg.start + (acc / total) * speak; acc += w.length + 1; return [a0, seg.start + (acc / total) * speak]; });
+    }
+    let cur = times.findIndex(([a0, b0], i) => t >= a0 && (t < b0 || t < (times[i + 1]?.[0] ?? Infinity)));
+    if (cur < 0) cur = t < (times[0]?.[0] ?? 0) ? 0 : words.length - 1;
+    // chunks of up to 5 words, breaking after punctuation so a chunk never runs across a sentence pause
+    const chunks: number[][] = [[]];
+    words.forEach((w, i) => { const c = chunks[chunks.length - 1]; c.push(i); if (i < words.length - 1 && (c.length >= 5 || (c.length >= 3 && /[,;:.!?]$/.test(w)))) chunks.push([]); });
+    const ck = chunks.find((c) => c.includes(cur)) || chunks[0];
+    ctx.font = `900 47px ${FONT}`;   // +38% over the old 34 px
+    const maxW = W - 90, sp = ctx.measureText(" ").width, rows: number[][] = [[]]; let rw = 0;
+    ck.forEach((i) => { const ww = ctx.measureText(words[i]).width; if (rows[rows.length - 1].length && rw + sp + ww > maxW) { rows.push([]); rw = 0; } rows[rows.length - 1].push(i); rw += (rw ? sp : 0) + ww; });
+    const lh = 60, padX = 26, padY = 16, yb = hlY - 50, boxH = rows.length * lh + padY * 2, y1 = yb - boxH;
+    const widest = Math.max(...rows.map((r) => r.reduce((n2, wi) => n2 + ctx.measureText(words[wi]).width, 0) + sp * (r.length - 1)));
+    ctx.fillStyle = "rgba(0, 0, 0, 0.78)"; ctx.beginPath(); ctx.roundRect((W - widest) / 2 - padX, y1, widest + padX * 2, boxH, 18); ctx.fill();
+    ctx.textBaseline = "middle";
+    rows.forEach((r, ri2) => {
       const rowW = r.reduce((n2, wi) => n2 + ctx.measureText(words[wi]).width, 0) + sp * (r.length - 1);
       let x = (W - rowW) / 2;
       r.forEach((wi) => {
-        const w = words[wi], ww = ctx.measureText(w).width, y = y1 + ri2 * lh + lh / 2;
-        ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 7; ctx.strokeText(w, x, y);
-        ctx.fillStyle = !o.playing || wi < cur ? "#fff" : wi === cur ? GOLD : "rgba(255,255,255,0.78)"; ctx.fillText(w, x, y);
+        const w = words[wi], ww = ctx.measureText(w).width, y = y1 + padY + ri2 * lh + lh / 2;
+        ctx.fillStyle = o.playing && wi === cur ? "#FFD700" : "#FFFFFF"; ctx.fillText(w, x, y);
         x += ww + sp;
       });
     });
@@ -320,7 +332,7 @@ export default function GlobalStudio() {
 
   const voiceKey = p.pack ? `${a.id}|${spokenText(p.pack, a)}` : "";
   const voiceFresh = !!p.audioUrl && p.voiceKey === voiceKey;
-  const segs = useMemo(() => (p.pack ? timeLines(spokenLines(p.pack, a), voiceFresh ? p.duration : Math.max(20, spokenText(p.pack, a).split(/\s+/).length / 2.4), voiceFresh ? p.marks : null) : []), [p.pack, a, voiceFresh, p.duration, p.marks]);
+  const segs = useMemo(() => (p.pack ? timeLines(spokenLines(p.pack, a), voiceFresh ? p.duration : Math.max(20, spokenText(p.pack, a).split(/\s+/).length / 2.4), voiceFresh ? p.marks : null, voiceFresh ? p.words : null) : []), [p.pack, a, voiceFresh, p.duration, p.marks, p.words]);
   const dur = segs.length ? segs[segs.length - 1].end : 0;
   const checks = viralChecks(p.pack, a, voiceFresh ? p.duration : 0, p.seconds);
   const evidenceBrief = () => p.evidence.map((e) => ({ kind: e.kind, desc: e.desc, note: e.note }));
@@ -334,7 +346,7 @@ export default function GlobalStudio() {
       const pack = await postJSON<GlobalPack>("/api/global/pack", { topic, source, anchor: `${a.name}, ${a.title}`, seconds: p.seconds, category: cat, evidence: evidenceBrief() });
       // a newsroom story sets its own length (follows the article's depth); the chosen length is only a starting point
       const fit = pack.grounded && pack.estSeconds ? (GLOBAL_LENGTHS.find((s) => s >= pack.estSeconds!) || GLOBAL_LENGTHS[GLOBAL_LENGTHS.length - 1]) : 0;
-      setP((x) => ({ ...x, topic, source: source || null, pack, audioUrl: "", duration: 0, voiceKey: "", marks: null, ...(fit ? { seconds: fit } : {}) }));
+      setP((x) => ({ ...x, topic, source: source || null, pack, audioUrl: "", duration: 0, voiceKey: "", marks: null, words: null, ...(fit ? { seconds: fit } : {}) }));
       setBusy("");
       await makeVoice(pack); // voice straight away, so Preview and Export have sound
     } catch (e: any) { toast({ title: t("Could not write the script", "ስክሪፕቱን መጻፍ አልተቻለም"), description: e.message, variant: "destructive" }); }
@@ -346,7 +358,7 @@ export default function GlobalStudio() {
     setBusy("script");
     try {
       const pack = await postJSON<GlobalPack>("/api/global/script", { text: p.myScript, category: cat });
-      setP((x) => ({ ...x, topic: pack.title, source: null, pack, audioUrl: "", duration: 0, voiceKey: "", marks: null }));
+      setP((x) => ({ ...x, topic: pack.title, source: null, pack, audioUrl: "", duration: 0, voiceKey: "", marks: null, words: null }));
       setBusy("");
       await makeVoice(pack);
     } catch (e: any) { toast({ title: "Could not use the script", description: e.message, variant: "destructive" }); }
@@ -357,9 +369,9 @@ export default function GlobalStudio() {
     if (!pk) return null;
     setBusy("voice");
     try {
-      const r = await postJSON<{ url: string; duration: number; marks?: number[] | null }>("/api/global/voice", { lines: spokenLines(pk, anchor), voice: anchor.voice, gender: anchor.gender });
+      const r = await postJSON<{ url: string; duration: number; marks?: number[] | null; words?: [number, number, string][][] | null }>("/api/global/voice", { lines: spokenLines(pk, anchor), voice: anchor.voice, gender: anchor.gender });
       const v = { url: r.url, duration: Number(r.duration) || 0 };
-      setP((x) => ({ ...x, audioUrl: v.url, duration: v.duration, marks: r.marks || null, voiceKey: `${anchor.id}|${spokenText(pk, anchor)}` }));
+      setP((x) => ({ ...x, audioUrl: v.url, duration: v.duration, marks: r.marks || null, words: r.words || null, voiceKey: `${anchor.id}|${spokenText(pk, anchor)}` }));
       return v;
     } catch (e: any) { toast({ title: t("Voice failed", "ድምፅ መፍጠር አልተሳካም"), description: e.message, variant: "destructive" }); return null; }
     finally { setBusy(""); }

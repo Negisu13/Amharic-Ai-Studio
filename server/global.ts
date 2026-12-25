@@ -29,23 +29,36 @@ const phrased = (line: string) => xmlEsc(line)
 const MP3_BPS = 96000 / 8; // AUDIO_24KHZ_96KBITRATE_MONO_MP3 is constant bitrate → seconds = bytes / 12000
 
 /** One spoken line (sentence) → MP3. `after` = pause in ms after the line (sentence end / paragraph break). */
-async function sayLine(line: string, voice: string, after: number, timeoutMs = 40000): Promise<Buffer> {
+type Word = [number, number, string]; // [start s, end s, word] inside the line
+async function sayLineW(line: string, voice: string, after: number, withWords: boolean, timeoutMs = 40000): Promise<{ audio: Buffer; words: Word[] }> {
   const tts = new MsEdgeTTS();
   try {
-    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3, withWords ? { wordBoundaryEnabled: true } : undefined);
     // TV-anchor pace: a little slower than the default read, natural pitch
-    const { audioStream } = tts.toStream(`${phrased(line)}<break time="${after}ms"/>`, { rate: "-5%" });
-    return await new Promise<Buffer>((resolve, reject) => {
+    const { audioStream, metadataStream } = tts.toStream(`${phrased(line)}<break time="${after}ms"/>`, { rate: "-5%" }) as any;
+    const words: Word[] = [];
+    metadataStream?.on("data", (d: Buffer) => {
+      try { for (const m of JSON.parse(String(d)).Metadata || []) if (m.Type === "WordBoundary" && m.Data) {
+        const st = Number(m.Data.Offset) / 1e7, du = Number(m.Data.Duration) / 1e7, w = String(m.Data.text?.Text ?? m.Data.Text ?? "").trim();
+        if (w && Number.isFinite(st)) words.push([+st.toFixed(3), +(st + (du || 0.25)).toFixed(3), w]);
+      } } catch { /* ignore a bad metadata chunk */ }
+    });
+    const audio = await new Promise<Buffer>((resolve, reject) => {
       const bufs: Buffer[] = [];
       const timer = setTimeout(() => reject(new Error("voice timeout")), timeoutMs);
       audioStream.on("data", (b: Buffer) => bufs.push(b));
       audioStream.on("end", () => { clearTimeout(timer); const all = Buffer.concat(bufs); all.length > 512 ? resolve(all) : reject(new Error("no audio returned")); });
       audioStream.on("error", (e: any) => { clearTimeout(timer); reject(e); });
     });
+    return { audio, words };
   } finally { try { tts.close(); } catch { /* ignore */ } }
 }
+async function sayLine(line: string, voice: string, after: number, timeoutMs = 40000): Promise<{ audio: Buffer; words: Word[] }> {
+  try { return await sayLineW(line, voice, after, true, timeoutMs); }
+  catch { return await sayLineW(line, voice, after, false, timeoutMs); } // word timings are a bonus — never lose the voice over them
+}
 /** Reads every line separately (so captions start exactly when each sentence starts), 3 at a time. */
-async function sayLines(lines: string[], voice: string, pauses: number[]): Promise<{ audio: Buffer; marks: number[]; voice: string }> {
+async function sayLines(lines: string[], voice: string, pauses: number[]): Promise<{ audio: Buffer; marks: number[]; voice: string; words: Word[][] }> {
   let v = voice;
   const one = async (i: number) => {
     for (let k = 0; k < 3; k++) {
@@ -59,14 +72,14 @@ async function sayLines(lines: string[], voice: string, pauses: number[]): Promi
     }
     throw new Error("voice failed");
   };
-  const out: Buffer[] = new Array(lines.length);
+  const out: { audio: Buffer; words: Word[] }[] = new Array(lines.length);
   out[0] = await one(0); // first line alone: settles the voice (and the fallback) before the rest run in parallel
   let next = 1;
   await Promise.all(Array.from({ length: 3 }, async () => { while (next < lines.length) { const i = next++; out[i] = await one(i); } }));
   const marks: number[] = []; let t = 0;
-  for (const b of out) { marks.push(+t.toFixed(3)); t += b.length / MP3_BPS; }
+  for (const b of out) { marks.push(+t.toFixed(3)); t += b.audio.length / MP3_BPS; }
   marks.push(+t.toFixed(3));
-  return { audio: Buffer.concat(out), marks, voice: v };
+  return { audio: Buffer.concat(out.map((o) => o.audio)), marks, voice: v, words: out.map((o) => o.words) };
 }
 /** Sentence starts → the end of the nearest real silence (the pause before each sentence) within ±1.2 s. */
 async function snapToPauses(file: string, marks: number[]): Promise<number[]> {
@@ -178,7 +191,8 @@ Structure rules:
 1. "hook": the first 3 seconds. ONE punchy, curiosity-driven sentence of 6–12 words that states the most important or surprising fact. Never start with greetings or "welcome back", never ask the viewer to "watch till the end".
 2. "body": ${bodyCount(seconds)} short broadcast sentences (8–16 words each), one sentence per array item: what happened, key facts with attribution, context, why it matters, what comes next.${seconds > 75 ? `
    This is a longer segment: write it as one flowing TV report in the style of BBC World or Al Jazeera English — the news first, then context, what officials or each side said, the wider impact and what comes next — moving from one to the next through the story itself (time, place, people, cause and effect), not through announcement lines. Never use signposting sentences such as "Here's the background.", "Here is what officials have said.", "Here is the wider impact.", "So what happens now?" or "Let's take a closer look." Never pad; if the source is thin, keep it shorter.` : ""}
-   NO REPEATS: every fact, figure and name is stated once. Once a fact has been said (e.g. "seven new hotels opened"), do not say it again later in other words — each sentence must add something new.
+   CLEAN COPY: the script is read on air exactly as written — never include notes to yourself, corrections or comments about the source ("Wait,", "let me correct that", "based on the text", "Sorry,", "Note:", "as an AI"). Write years as four digits (2027, 2019, 1636) — never shorten a year to "twenty-seven" or "'27".
+   NO REPEATS: every fact, figure and name is stated once — including near the end: the closing lines must not restate a fact already given earlier. Once a fact has been said (e.g. "seven new hotels opened"), do not say it again later in other words — each sentence must add something new.
    Spoken style: write for the ear, as a real TV anchor speaks — contractions (it's, they're), active voice, one idea per sentence, no brackets, no abbreviations a voice would misread (write "percent", "million", "U.S."), numbers written the way they are said.
 3. "cta": ONE engaging, neutral question that invites comments (e.g. "What do you think should happen next?"). Must end with "?".
 4. "banner": BREAKING-style headline for the on-screen banner, max 8 words, Title Case, no clickbait.
@@ -228,11 +242,43 @@ const CLICKBAIT = /\b(shocking|you won'?t believe|insane|destroyed|epic fail|mus
 const SIGNPOST = /^(?:so,?\s+)?(?:here(?:'s| is| are) (?:the |what |how |where |why |a )?(?:background|context|wider impact|impact|bigger picture|latest|details|what (?:officials|we know|happens next|comes next)[^.!?]*|what [^.!?]{0,40}said)|so what happens now|what happens next\?|let'?s take a (?:closer )?look[^.!?]*|now,? (?:for|to) the (?:background|context|details))[.!?:]?$/i;
 const ATTR_A = /^(?:according to (?:the |a |an )?[^,]{2,70},\s*|(?:the )?(?:report|agency|article|statement|outlet|news agency|source)s? (?:states?|says?|said|notes?|noted|reports?|reported|adds?|added|indicates?|indicated|mentions?|mentioned) (?:that\s+)?)/i;
 const ATTR_B = /^(?:the )?(?:[A-Z][\w.&'-]*\s){0,4}(?:News(?: Agency)?|Agency|Reuters|BBC|AP|AFP|Press|Times|Post|Insider|Standard|Herald|Tribune|Journal|Network|Broadcasting(?: Corporation)?|Television|TV|Media|ENA|EBC|Fana(?: Broadcasting)?|Al Jazeera) (?:reports?|reported|says?|said|notes?|noted|adds?|added) (?:that\s+)?/; // outlets only — officials keep their "…said"
+// AI self-corrections / meta-talk that must never be read on air
+const META_PHRASES = [
+  /\bwait,?\s*let me (?:correct|rephrase|fix|re-?check|clarify|check)(?: that| this)?(?: based on the (?:text|source|article|material)(?: provided| given)?)?[,.:!]?\s*/gi,
+  /\blet me (?:correct|rephrase|fix|re-?check|clarify)(?: that| this)?[,.:!]?\s*/gi,
+  /,?\s*based on the (?:text|source|article|material|information)(?: provided| given| above)?,?\s*/gi,
+  /\bas an ai(?: language model)?,?\s*/gi,
+  /^(?:wait|sorry|oops|hmm|correction|note)\b[,.:!\s-]*/i,
+];
+function unMeta(t: string): string {
+  const sentences = String(t || "").trim().split(/(?<=[.!?])\s+/).map((sen) => {
+    let x = sen; for (const r of META_PHRASES) x = x.replace(r, (m) => (m.startsWith(",") ? " " : ""));
+    x = x.replace(/\s+([,.!?])/g, "$1").replace(/^[,.\s]+/, "").replace(/\s{2,}/g, " ").trim();
+    return x.split(/\s+/).filter(Boolean).length < 3 && x.length < 25 ? "" : x.charAt(0).toUpperCase() + x.slice(1); // nothing left but the meta-talk → drop
+  }).filter(Boolean);
+  return sentences.join(" ");
+}
+const ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"], TEENS = ["ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"], TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+const twoDigit = (n: number) => (n < 10 ? (n ? `oh ${ONES[n]}` : "") : n < 20 ? TEENS[n - 10] : `${TENS[Math.floor(n / 10)]}${n % 10 ? `-${ONES[n % 10]}` : ""}`);
+/** spelled-out years → digits: "twenty twenty-seven" / "two thousand and nineteen" → 2027 / 2019 */
+function yearsToDigits(t: string): string {
+  let x = String(t || "");
+  for (let y = 2099; y >= 2000; y--) {
+    const r = y - 2000, a = r ? twoDigit(r) : "", forms = [`two thousand(?: and)? ${r < 10 ? ONES[r] : r < 20 ? TEENS[r - 10] : twoDigit(r)}`];
+    if (r >= 10) forms.push(`twenty ${a}`);
+    if (!r) forms[0] = "two thousand";
+    x = x.replace(new RegExp(`\\b(?:${forms.map((f) => f.replace(/-/g, "[- ]")).join("|")})\\b`, "gi"), String(y));
+  }
+  return x;
+}
+
+export { unMeta, yearsToDigits };
 export function naturalBody(lines: string[]): string[] {
   const out: string[] = [], seen: Set<string>[] = [];
   let attr = 0;
-  const STOP = new Set(["according", "agency", "news", "report", "reports", "reported", "states", "stated", "said", "says", "added", "noted", "that", "this", "with", "from", "were", "have", "been", "their", "there", "which", "will", "also", "ethiopian"]);
-  const words = (t: string) => new Set(t.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 3 && !STOP.has(w)));
+  const STOP = new Set(["according", "agency", "news", "report", "reports", "reported", "states", "stated", "said", "says", "added", "noted", "that", "this", "with", "from", "were", "have", "been", "their", "there", "which", "will", "also", "ethiopian", "city", "year", "new", "now", "this year"]);
+  const stem = (w: string) => w.replace(/(?:ing|ed|es|s)$/, "");
+  const words = (t: string) => new Set(t.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 3 && !STOP.has(w)).map(stem).filter((w) => !STOP.has(w)));
   for (let raw of lines) {
     let t = raw.trim();
     if (!t || SIGNPOST.test(t)) continue;                                   // "Here's the background." etc.
@@ -241,22 +287,23 @@ export function naturalBody(lines: string[]): string[] {
     t = t.replace(/,\s*according to (?:the |a |an )?[^,.]{2,70}([.!?])$/i, (all, end) => (attr++ >= 2 ? end : all));
     const w = words(t);
     // the same fact again in other words → skip
-    if (w.size >= 4 && seen.some((s0) => { let c = 0; w.forEach((x) => { if (s0.has(x)) c++; }); return c / Math.min(w.size, s0.size) >= 0.7; })) continue;
+    if (w.size >= 3 && seen.some((s0) => { let c = 0; w.forEach((x) => { if (s0.has(x)) c++; }); return c / Math.min(w.size, s0.size) >= 0.7; })) continue;
     seen.push(w); out.push(t);
   }
   return out;
 }
 
 function tidy(p: any) {
-  const body = naturalBody((Array.isArray(p?.body) ? p.body : String(p?.body || "").split(/(?<=[.!?])\s+/)).map(clean).filter(Boolean)).slice(0, 90);
-  let cta = clean(p?.cta); if (cta && !/\?\s*$/.test(cta)) cta = cta.replace(/[.!]*\s*$/, "?");
+  const fix = (v: any) => yearsToDigits(unMeta(clean(v)));
+  const body = naturalBody((Array.isArray(p?.body) ? p.body : String(p?.body || "").split(/(?<=[.!?])\s+/)).map(fix).filter(Boolean)).slice(0, 90);
+  let cta = fix(p?.cta); if (cta && !/\?\s*$/.test(cta)) cta = cta.replace(/[.!]*\s*$/, "?");
   let tags: string[] = (Array.isArray(p?.hashtags) ? p.hashtags : String(p?.hashtags || "").split(/\s+/)).map((t: any) => "#" + clean(t).replace(/^#+/, "").replace(/[^\w]/g, "")).filter((t: string) => t.length > 2);
   if (!tags.some((t) => t.toLowerCase() === "#mizanmediaglobal")) tags.unshift("#MizanMediaGlobal");
   tags = Array.from(new Set(tags)).slice(0, 5);
   return {
-    title: clean(p?.title).slice(0, 90), hook: clean(p?.hook), body, cta,
-    banner: clean(p?.banner).slice(0, 60), caption: clean(String(p?.caption || "").replace(/#\w+/g, "")), hashtags: tags,
-    ticker: (Array.isArray(p?.ticker) ? p.ticker : []).map(clean).filter(Boolean).slice(0, 6),
+    title: fix(p?.title).slice(0, 90), hook: fix(p?.hook), body, cta,
+    banner: fix(p?.banner).slice(0, 60), caption: fix(String(p?.caption || "").replace(/#\w+/g, "")), hashtags: tags,
+    ticker: (Array.isArray(p?.ticker) ? p.ticker : []).map(fix).filter(Boolean).slice(0, 6),
   };
 }
 
@@ -280,10 +327,10 @@ export function registerGlobal(app: Express, ctx: Ctx) {
       if (!lines.length) return res.status(400).json({ message: "Write the script first." });
       const id = crypto.randomBytes(6).toString("hex");
       const pauses = lines.map((l, i) => (i === lines.length - 1 ? 700 : l.kind === "hook" ? 650 : lines[i + 1]?.kind === "signoff" || lines[i + 1]?.kind === "cta" ? 600 : 380));
-      let file = path.join(ctx.MEDIA, `global-${id}.mp3`), engine = "edge", used = voice, marks: number[] | null = null;
+      let file = path.join(ctx.MEDIA, `global-${id}.mp3`), engine = "edge", used = voice, marks: number[] | null = null, words: Word[][] | null = null;
       try {
         const r = await sayLines(lines.map((l) => l.text), voice, pauses);
-        fs.writeFileSync(file, r.audio); marks = r.marks; used = r.voice;
+        fs.writeFileSync(file, r.audio); marks = r.marks; used = r.voice; words = r.words.some((w) => w.length) ? r.words : null;
       } catch (e) {
         console.error("global voice edge", (e as any)?.message || e);
         if (!geminiEnabled()) throw new Error(`The voice service did not answer (${(e as any)?.message || e}). Please try again in a minute.`);
@@ -292,10 +339,12 @@ export function registerGlobal(app: Express, ctx: Ctx) {
       }
       const duration = (await ctx.audioDuration(file)) || (marks ? marks[marks.length - 1] : 0);
       // scale the byte-based marks to the measured length (tiny MP3 header differences)
-      if (marks && duration) { const k = duration / (marks[marks.length - 1] || duration); marks = marks.map((m) => +(m * k).toFixed(3)); }
+      if (marks && duration) { const k = duration / (marks[marks.length - 1] || duration); marks = marks.map((m) => +(m * k).toFixed(3));
+        // each word's real time in the whole file = where its line's audio starts + the voice's own word offset
+        if (words) { const m0 = marks; words = words.map((ws, i) => ws.map(([a, b, w]) => [+(m0[i] + a * k).toFixed(3), +(m0[i] + b * k).toFixed(3), w] as Word)); } }
       // then lock each sentence start to the real pause heard in the audio, so captions and graphics never drift
       if (marks && marks.length > 2) marks = await snapToPauses(file, marks);
-      res.json({ url: `/api/media/${path.basename(file)}`, duration, engine, voice: used, marks });
+      res.json({ url: `/api/media/${path.basename(file)}`, duration, engine, voice: used, marks, words }); // words: per line [start, end, word] from the voice itself
     } catch (e) { ctx.fail(res, e); }
   });
 
