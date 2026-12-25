@@ -408,20 +408,57 @@ export default function Home() {
     toast({ title: "ጸጥታዎች ተቆርጠዋል", description: `${r.before.toFixed(1)} → ${r.duration.toFixed(1)} ሰከንድ` });
   });
   const uploadImageBg = (file: File) => run("img-upload", async () => { const r = await uploadFile(file); up({ bgUrl: r.url, kenBurns: true }); });
-  // ሚዛን ኔትወርክ tab → this page in one tap: the story goes into "ረጅም ጽሑፍ", a video/voice file into "ድምጽ/ቪዲዮ",
-  // a photo into "ምስል" (files arrive with their metadata already removed). Nothing else on this page changes.
+  // ሚዛን ኔትወርክ tab → this page in one tap (files arrive with their metadata already removed):
+  //  • photos → the Evidence Photo slot (shown on the studio monitor) — the studio background is not replaced
+  //  • a video / voice file → keeps its OWN sound at full length; its words become the subtitles automatically
+  //  • text only → "ረጅም ጽሑፍ", ready for "ወደ ስክሪፕት ቀይር"
   useEffect(() => {
     const h = takeHandoff("am");
     if (!h) return;
-    setLongText(h.text);
     const av = h.files.find((f) => f.type.startsWith("video/")) || h.files.find((f) => f.type.startsWith("audio/"));
-    const img = h.files.find((f) => f.type.startsWith("image/"));
+    const imgs = h.files.filter((f) => f.type.startsWith("image/")).slice(0, 4);
+    const title = h.text.split("\n")[0].replace(/^\[[^\]]*\]\s*/, "").slice(0, 120);
     void (async () => {
       await new Promise((r) => setTimeout(r, 400));
-      document.querySelector('[data-testid="panel-inputs"]')?.scrollIntoView({ behavior: "smooth", block: "start" });
-      if (img) await uploadImageBg(img);
-      if (av) await uploadMedia(av);
-      toast({ title: `ሚዛን ኔትወርክ · ${h.ref} ✅`, description: `ጽሑፉ «ረጅም ጽሑፍ» ውስጥ ገብቷል${av ? ` · ${av.type.startsWith("video/") ? "ቪዲዮ" : "ድምጽ"} ተጭኗል` : ""}${img ? " · ፎቶ ተጭኗል" : ""}። አሁን «ወደ ስክሪፕት ቀይር» ይጫኑ።` });
+      const done: string[] = [];
+      setBusy("media-upload");
+      try {
+        if (imgs.length) {
+          const ev: { url: string; note?: string }[] = [];
+          for (const f of imgs) { const r = await uploadFile(f); ev.push({ url: r.url, note: `ሚዛን ኔትወርክ · ${h.ref}` }); }
+          setData((x) => ({ ...x, evidence: [...(x.evidence || []), ...ev].slice(0, 4), ...invalidateApproval(x) }));
+          done.push(`${ev.length} ፎቶ → የማስረጃ ፎቶ`);
+        }
+        if (av) {
+          const r = await uploadFile(av);
+          setUploaded(r);
+          const dur = Number(r.duration) || 0;
+          setData((x) => ({ ...x, topic: title, ...(r.isVideo ? { bgVideoUrl: r.url } : {}), ...(r.audioUrl ? { audioUrl: r.audioUrl, duration: dur, ownVoice: true } : {}), ...invalidateApproval(x) }));
+          done.push(r.isVideo ? "ቪዲዮ (ከራሱ ድምጽ ጋር)" : "ድምጽ");
+          if (r.audioUrl) {
+            setBusy("stt");
+            try {
+              const t = await postJSON<{ text: string; lines: { start: number; end: number; text: string }[] }>("/api/transcribe", { audioUrl: r.audioUrl, language: "am" });
+              const lines = t.lines?.length ? t.lines : (t.text || "").split(/(?<=[።?!፧])\s*/).filter(Boolean).map((x) => ({ text: x } as any));
+              if (lines.length) {
+                const sc = scriptFromLines(lines, title);
+                const timed = t.lines?.length && t.lines.every((l) => Number.isFinite(Number(l.start)) && Number.isFinite(Number(l.end)));
+                const segs = timed ? t.lines.map((l, i) => ({ text: l.text, start: Number(l.start), end: Number(l.end), kind: (i === 0 ? "hook" : i === t.lines.length - 1 ? "cta" : "body") as any })) : buildSegments(sc, dur);
+                setData((x) => ({ ...x, script: sc, segments: segs, ...invalidateApproval(x) }));
+                done.push("ንዑስ-ርዕስ ከቪዲዮው ንግግር ተሠርቷል");
+              }
+            } catch { done.push("ንዑስ-ርዕሱን «ጽሑፉን አውጣ» በመጫን ይሥሩ"); }
+          }
+        } else {
+          setLongText(h.text);
+          done.push("ጽሑፉ «ረጅም ጽሑፍ» ውስጥ ገብቷል — «ወደ ስክሪፕት ቀይር» ይጫኑ");
+        }
+      } catch (e: any) {
+        toast({ title: "ፋይሉን መጫን አልተቻለም", description: String(e?.message || e).slice(0, 200), variant: "destructive" });
+      } finally { setBusy(null); }
+      if (av) setLongText("");
+      document.querySelector(av ? '[data-testid="panel-inputs"]' : '[data-testid="input-long-text"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+      toast({ title: `ሚዛን ኔትወርክ · ${h.ref} ✅`, description: done.join(" · ") + (av ? "። የቪዲዮው ድምጽ ይቀራል — «ወደ ስክሪፕት ቀይር» ወይም «ድምጽ ፍጠር» አይጫኑ (በAI ድምጽ ይተካል)።" : "") });
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
