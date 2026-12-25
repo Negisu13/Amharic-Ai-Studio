@@ -30,7 +30,8 @@ export const GLOBAL_LENGTHS = [30, 45, 60, 90, 120, 180, 240, 300, 360];
 export const fmtSec = (s: number) => { const m = Math.floor(s / 60), r = Math.round(s % 60); return m ? `${m}:${String(r).padStart(2, "0")}` : `${r} s`; };
 export const lengthLabel = (s: number) => (s < 60 ? `${s} seconds` : s === 60 ? "60 seconds (1 min)" : s % 60 ? `${s} seconds (${s / 60} min)` : `${s / 60} minutes`);
 export const anchorTitleLine = (a: GlobalAnchor) => `${a.title}, ${GLOBAL_BRAND}`;
-export const globalSignOff = (a: GlobalAnchor) => `I'm ${a.name}, for ${GLOBAL_BRAND}.`;
+/** The anchor's closing line before the outro video — always the Mizan Media Global motto. */
+export const globalSignOff = (a: GlobalAnchor) => `I'm ${a.name} — truth that's noble, reach that's global. Follow ${GLOBAL_BRAND}.`;
 
 /** Studio backdrops for the English page (the Amharic page keeps its own list). */
 export const GLOBAL_BACKDROPS: { id: string; label: string; file?: string; seat?: { deskY: number; x: number; fh: number } }[] = [
@@ -93,7 +94,8 @@ export function spokenLines(p: GlobalPack, a: GlobalAnchor): { text: string; kin
   return [
     { text: p.hook, kind: "hook" as const },
     ...p.body.map((text) => ({ text: text.trim(), kind: "body" as const })),
-    { text: p.cta, kind: "cta" as const },
+    // the engagement question stays; a "follow / I'm … for Mizan Media" line in it is dropped — the sign-off says it
+    { text: String(p.cta || "").split(/(?<=[.!?])\s+/).filter((x) => !/(follow|subscribe)\b[^.!?]*mizan|^i'?m\s+\w+[^.!?]*mizan media/i.test(x)).join(" "), kind: "cta" as const },
     { text: globalSignOff(a), kind: "signoff" as const },
   ].filter((l) => l.text && l.text.trim());
 }

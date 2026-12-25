@@ -525,12 +525,16 @@ export default function GlobalStudio() {
   const [video, setVideo] = useState<{ url: string; ext: string; blob: Blob; name: string; converting?: boolean; server?: string; share?: Blob | null; sharePrep?: boolean } | null>(null);
   const storyTicker = useMemo(() => {
     // LATEST = the newest real headlines from "2 · Story — live newsroom" (5–8), never the story being read
-    const feed = liveItems.length ? liveItems.map((s) => ({ title: s.title, source: s.source_name })) : (heads.data?.items || []);
+    const feed = liveItems.length ? liveItems.map((s: any) => ({ title: s.title, source: s.source_name, url: s.url || s.source_url })) : (heads.data?.items || []);
     const tw = (x: string) => new Set(String(x || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 3));
     const cur = [p.source?.title || "", p.pack?.title || "", p.pack?.banner || ""].map(tw);
-    const same = (title: string) => { const w = tw(title); if (!w.size) return false; return cur.some((c) => { let n = 0; w.forEach((x) => { if (c.has(x)) n++; }); return n / Math.min(w.size, c.size || 1) >= 0.6; }); };
+    // the same event from another outlet counts as the same story ("Gondar anticipates pilgrims" vs "Gondar expects over two million")
+    const COMMON = new Set(["over", "with", "from", "after", "into", "says", "said", "will", "that", "this", "more", "than", "about", "amid", "news", "report", "reports", "year", "years", "ethiopia", "ethiopian", "first", "new"]);
+    const same = (title: string) => { const w = tw(title); if (!w.size) return false;
+      return cur.some((c) => { let n = 0; w.forEach((x) => { if (c.has(x) && !COMMON.has(x)) n++; }); return n >= 2 || n / Math.min(w.size, c.size || 1) >= 0.34; }); };
+    const ownSources = new Set((p.pack?.sources || []).map((x: any) => String(x.url || "")).filter(Boolean));
     const seen = new Set<string>();
-    const latest = feed.filter((h: any) => h.title && h.title !== p.source?.title && !same(h.title))
+    const latest = feed.filter((h: any) => h.title && h.title !== p.source?.title && !same(h.title) && !(h.url && ownSources.has(String(h.url))))
       .filter((h: any) => { const k = h.title.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
       .slice(0, 8).map((h: any) => (h.source ? `${h.source}: ${h.title}` : h.title));
     return latest.length ? latest : ["Mizan Media Global — verified news, every day"];
