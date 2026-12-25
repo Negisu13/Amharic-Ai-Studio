@@ -105,6 +105,40 @@ async function joinExact(parts: Buffer[]): Promise<{ audio: Buffer; marks: numbe
   const audio = await ffPipe(["-f", "s16le", "-ar", String(SR), "-ac", "1", "-i", "pipe:0", "-c:a", "libmp3lame", "-b:a", "96k", "-f", "mp3", "pipe:1"], Buffer.concat(pcm));
   return { audio, marks };
 }
+/** For a voice read in one piece (no per-sentence marks): every sentence start is placed on a REAL pause in the audio.
+ *  The expected starts (by the length of each sentence) only decide WHICH pause; the time itself always comes from the audio. */
+async function marksFromAudio(file: string, lines: string[], duration: number): Promise<number[] | null> {
+  if (!duration || lines.length < 1) return null;
+  const n = lines.length;
+  if (n === 1) return [0, +duration.toFixed(3)];
+  const log = await new Promise<string>((ok) => {
+    const p = spawn("ffmpeg", ["-hide_banner", "-i", file, "-af", "silencedetect=noise=-36dB:d=0.16", "-f", "null", "-"]);
+    let e = ""; p.stderr.on("data", (d) => (e += d)); p.on("close", () => ok(e)); p.on("error", () => ok(""));
+  });
+  const st = Array.from(log.matchAll(/silence_start: ([0-9.]+)/g)).map((m) => Number(m[1]));
+  const en = Array.from(log.matchAll(/silence_end: ([0-9.]+) \| silence_duration: ([0-9.]+)/g)).map((m) => [Number(m[1]), Number(m[2])]);
+  // speech before the first pause / after the last one
+  const lead = st.length && en.length && st[0] < 0.05 ? en[0][0] : 0;
+  const cand = en.filter(([e]) => e > lead + 0.3 && e < duration - 0.3).map(([e, d]) => ({ t: e - 0.04, d }));
+  const w = lines.map((l) => Math.max(1, (l.match(/[aeiouy]+/gi) || []).length));
+  const tot = w.reduce((a, b) => a + b, 0), span = duration - lead;
+  const exp: number[] = []; let acc = 0; for (let i = 1; i < n; i++) { acc += w[i - 1]; exp.push(lead + (acc / tot) * span); }
+  const m = cand.length, k = n - 1;
+  if (m < k) { // too few pauses: use the ones there are, nearest first, the rest by length
+    const out = [lead, ...exp, duration]; const used = new Set<number>();
+    exp.forEach((x, i) => { let b = -1, bd = 2.5; cand.forEach((c, j) => { if (!used.has(j) && Math.abs(c.t - x) < bd) { bd = Math.abs(c.t - x); b = j; } }); if (b >= 0) { used.add(b); out[i + 1] = cand[b].t; } });
+    for (let i = 1; i < out.length; i++) out[i] = Math.max(out[i], out[i - 1] + 0.3);
+    return out.map((x) => +x.toFixed(3));
+  }
+  // choose k pauses in order: close to the expected start, longer pauses preferred (a sentence ends in a real breath)
+  const cost = (i: number, j: number) => Math.abs(cand[j].t - exp[i]) / Math.max(1, span / n) - Math.min(0.6, cand[j].d) * 0.8;
+  const INF = 1e18, dp: number[][] = Array.from({ length: k }, () => new Array(m).fill(INF)), from: number[][] = Array.from({ length: k }, () => new Array(m).fill(-1));
+  for (let j = 0; j < m; j++) dp[0][j] = cost(0, j);
+  for (let i = 1; i < k; i++) { let best = INF, bj = -1; for (let j = i; j < m; j++) { if (dp[i - 1][j - 1] < best) { best = dp[i - 1][j - 1]; bj = j - 1; } if (bj >= 0) { dp[i][j] = best + cost(i, j); from[i][j] = bj; } } }
+  let j = -1, b = INF; for (let x = k - 1; x < m; x++) if (dp[k - 1][x] < b) { b = dp[k - 1][x]; j = x; }
+  const pick: number[] = new Array(k); for (let i = k - 1; i >= 0; i--) { pick[i] = cand[j].t; j = from[i][j]; }
+  return [lead, ...pick, duration].map((x) => +x.toFixed(3));
+}
 /** Sentence starts, one after another: expected start = previous (real) start + the previous sentence's exact length;
  *  then moved to the end of the real pause found within ±0.8 s of it. */
 async function chainToPauses(file: string, marks: number[]): Promise<number[]> {
@@ -390,6 +424,8 @@ export function registerGlobal(app: Express, ctx: Ctx) {
       if (marks && marks.length > 2) marks = await chainToPauses(file, marks);
       // words move with their sentence and never start before it (never ahead of the voice)
       if (words && marks && rawMarks) words = words.map((ws, i) => { const sh = (marks![i] ?? rawMarks[i]) - rawMarks[i]; return ws.map(([a, b, w]) => [+Math.max(marks![i] ?? 0, a + sh).toFixed(3), +(b + sh).toFixed(3), w] as Word); });
+      // no per-sentence marks (fallback voice read the whole script at once): find each sentence start in the audio itself
+      if (!marks || marks.length !== lines.length + 1) { marks = await marksFromAudio(file, lines.map((l) => l.text), duration); words = null; }
       res.json({ url: `/api/media/${path.basename(file)}`, duration, engine, voice: used, marks, words }); // words: per line [start, end, word] from the voice itself
     } catch (e) { ctx.fail(res, e); }
   });
