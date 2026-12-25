@@ -60,7 +60,7 @@ async function sayLine(line: string, voice: string, after: number, timeoutMs = 4
   catch { return await sayLineW(line, voice, after, false, timeoutMs); } // word timings are a bonus — never lose the voice over them
 }
 /** Reads every line separately (so captions start exactly when each sentence starts), 3 at a time. */
-async function sayLines(lines: string[], voice: string, pauses: number[]): Promise<{ audio: Buffer; marks: number[]; voice: string; words: Word[][] }> {
+async function sayLines(lines: string[], voice: string, pauses: number[]): Promise<{ audio: Buffer; marks: number[]; voice: string; words: Word[][]; parts: Buffer[] }> {
   let v = voice;
   const one = async (i: number) => {
     for (let k = 0; k < 3; k++) {
@@ -81,7 +81,47 @@ async function sayLines(lines: string[], voice: string, pauses: number[]): Promi
   const marks: number[] = []; let t = 0;
   for (const b of out) { marks.push(+t.toFixed(3)); t += b.audio.length / MP3_BPS; }
   marks.push(+t.toFixed(3));
-  return { audio: Buffer.concat(out.map((o) => o.audio)), marks, voice: v, words: out.map((o) => o.words) };
+  return { audio: Buffer.concat(out.map((o) => o.audio)), marks, voice: v, words: out.map((o) => o.words), parts: out.map((o) => o.audio) };
+}
+/** Runs ffmpeg with a buffer on stdin and returns stdout. */
+function ffPipe(args: string[], input: Buffer): Promise<Buffer> {
+  return new Promise((ok, bad) => {
+    const p = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", ...args]);
+    const chunks: Buffer[] = []; let err = "";
+    p.stdout.on("data", (d) => chunks.push(d)); p.stderr.on("data", (d) => (err += d));
+    p.on("error", bad); p.on("close", (c) => (c === 0 ? ok(Buffer.concat(chunks)) : bad(new Error(err.slice(-300) || `ffmpeg ${c}`))));
+    p.stdin.on("error", () => {}); p.stdin.end(input);
+  });
+}
+/** Decodes every sentence to PCM, measures its exact length in samples, joins the PCM and encodes ONE clean MP3.
+ *  The sentence starts are then sample-exact, and the browser plays one continuous stream with no per-sentence
+ *  headers or encoder padding that could push the voice behind the captions as the video goes on. */
+async function joinExact(parts: Buffer[]): Promise<{ audio: Buffer; marks: number[] }> {
+  const SR = 24000;
+  const pcm = await Promise.all(parts.map((b) => ffPipe(["-f", "mp3", "-i", "pipe:0", "-ac", "1", "-ar", String(SR), "-f", "s16le", "pipe:1"], b)));
+  const marks: number[] = []; let n = 0;
+  for (const b of pcm) { marks.push(+(n / SR).toFixed(3)); n += b.length / 2; }
+  marks.push(+(n / SR).toFixed(3));
+  const audio = await ffPipe(["-f", "s16le", "-ar", String(SR), "-ac", "1", "-i", "pipe:0", "-c:a", "libmp3lame", "-b:a", "96k", "-f", "mp3", "pipe:1"], Buffer.concat(pcm));
+  return { audio, marks };
+}
+/** Sentence starts, one after another: expected start = previous (real) start + the previous sentence's exact length;
+ *  then moved to the end of the real pause found within ±0.8 s of it. */
+async function chainToPauses(file: string, marks: number[]): Promise<number[]> {
+  const log = await new Promise<string>((ok) => {
+    const p = spawn("ffmpeg", ["-hide_banner", "-i", file, "-af", "silencedetect=noise=-38dB:d=0.22", "-f", "null", "-"]);
+    let e = ""; p.stderr.on("data", (d) => (e += d)); p.on("close", () => ok(e)); p.on("error", () => ok(""));
+  });
+  const ends = Array.from(log.matchAll(/silence_end: ([0-9.]+)/g)).map((m) => Number(m[1]));
+  const out = marks.slice();
+  for (let i = 1; i < marks.length - 1; i++) {
+    const exp = out[i - 1] + (marks[i] - marks[i - 1]);
+    let best = -1, bd = 0.8;
+    for (const e of ends) { const d = Math.abs(e - 0.04 - exp); if (d < bd && e - 0.04 > out[i - 1] + 0.3) { bd = d; best = e - 0.04; } }
+    out[i] = +(best > 0 ? best : exp).toFixed(3);
+  }
+  out[out.length - 1] = Math.max(out[out.length - 1], out[out.length - 2] + 0.3);
+  return out;
 }
 /** Sentence starts → the end of the nearest real silence (the pause before each sentence) within ±1.2 s. */
 async function snapToPauses(file: string, marks: number[]): Promise<number[]> {
@@ -332,7 +372,9 @@ export function registerGlobal(app: Express, ctx: Ctx) {
       let file = path.join(ctx.MEDIA, `global-${id}.mp3`), engine = "edge", used = voice, marks: number[] | null = null, words: Word[][] | null = null;
       try {
         const r = await sayLines(lines.map((l) => l.text), voice, pauses);
-        fs.writeFileSync(file, r.audio); marks = r.marks; used = r.voice; words = r.words.some((w) => w.length) ? r.words : null;
+        let audio = r.audio; marks = r.marks;
+        try { const j = await joinExact(r.parts); audio = j.audio; marks = j.marks; } catch (e) { console.error("global voice join", (e as any)?.message || e); }
+        fs.writeFileSync(file, audio); used = r.voice; words = r.words.some((w) => w.length) ? r.words : null;
       } catch (e) {
         console.error("global voice edge", (e as any)?.message || e);
         if (!geminiEnabled()) throw new Error(`The voice service did not answer (${(e as any)?.message || e}). Please try again in a minute.`);
@@ -340,15 +382,13 @@ export function registerGlobal(app: Express, ctx: Ctx) {
         fs.writeFileSync(file, await geminiTTS(lines.map((l) => l.text).join("\n"), female ? "kore" : "charon")); engine = "gemini";
       }
       const duration = (await ctx.audioDuration(file)) || (marks ? marks[marks.length - 1] : 0);
-      // scale the byte-based marks to the measured length (tiny MP3 header differences)
-      if (marks && duration) { const k = duration / (marks[marks.length - 1] || duration); marks = marks.map((m) => +(m * k).toFixed(3));
-        // each word's time in the whole file = where its line's audio starts + the voice's own word offset
-        if (words) { const m0 = marks; words = words.map((ws, i) => ws.map(([a, b, w]) => [+(m0[i] + a * k).toFixed(3), +(m0[i] + b * k).toFixed(3), w] as Word)); } }
+      // The byte positions are exact (constant-bitrate MP3: 12 000 bytes = 1 s), so they are NOT rescaled to a probed length
+      // (a probe of joined MP3s can be off and stretched the error over the whole video). Each sentence start is then
+      // re-anchored one after another to the real pause heard before it, so an error can never build up.
+      if (marks && words) words = words.map((ws, i) => ws.map(([a, b, w]) => [+(marks![i] + a).toFixed(3), +(marks![i] + b).toFixed(3), w] as Word));
       const rawMarks = marks ? marks.slice() : null;
-      // then lock each sentence start to the real pause heard in the audio, so captions and graphics never drift
-      if (marks && marks.length > 2) marks = await snapToPauses(file, marks);
-      // keep the words with their sentence: if a sentence start moved to the real pause, its words move by the same amount,
-      // and the first word starts no earlier than the sentence itself (no drift, never ahead of the voice)
+      if (marks && marks.length > 2) marks = await chainToPauses(file, marks);
+      // words move with their sentence and never start before it (never ahead of the voice)
       if (words && marks && rawMarks) words = words.map((ws, i) => { const sh = (marks![i] ?? rawMarks[i]) - rawMarks[i]; return ws.map(([a, b, w]) => [+Math.max(marks![i] ?? 0, a + sh).toFixed(3), +(b + sh).toFixed(3), w] as Word); });
       res.json({ url: `/api/media/${path.basename(file)}`, duration, engine, voice: used, marks, words }); // words: per line [start, end, word] from the voice itself
     } catch (e) { ctx.fail(res, e); }
