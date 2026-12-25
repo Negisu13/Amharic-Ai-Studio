@@ -37,8 +37,10 @@ async function sayLineW(line: string, voice: string, after: number, withWords: b
     // TV-anchor pace: a little slower than the default read, natural pitch
     const { audioStream, metadataStream } = tts.toStream(`${phrased(line)}<break time="${after}ms"/>`, { rate: "-5%" }) as any;
     const words: Word[] = [];
-    metadataStream?.on("data", (d: Buffer) => {
-      try { for (const m of JSON.parse(String(d)).Metadata || []) if (m.Type === "WordBoundary" && m.Data) {
+    metadataStream?.on("data", (d: any) => {
+      // a chunk can be a Buffer, a string with a "Path:audio.metadata" header in front, or an object
+      let j: any = d; try { if (!(d && typeof d === "object" && !Buffer.isBuffer(d))) { const str = String(d); j = JSON.parse(str.slice(str.indexOf("{"))); } } catch { return; }
+      try { for (const m of j?.Metadata || []) if (m.Type === "WordBoundary" && m.Data) {
         const st = Number(m.Data.Offset) / 1e7, du = Number(m.Data.Duration) / 1e7, w = String(m.Data.text?.Text ?? m.Data.Text ?? "").trim();
         if (w && Number.isFinite(st)) words.push([+st.toFixed(3), +(st + (du || 0.25)).toFixed(3), w]);
       } } catch { /* ignore a bad metadata chunk */ }
@@ -340,10 +342,14 @@ export function registerGlobal(app: Express, ctx: Ctx) {
       const duration = (await ctx.audioDuration(file)) || (marks ? marks[marks.length - 1] : 0);
       // scale the byte-based marks to the measured length (tiny MP3 header differences)
       if (marks && duration) { const k = duration / (marks[marks.length - 1] || duration); marks = marks.map((m) => +(m * k).toFixed(3));
-        // each word's real time in the whole file = where its line's audio starts + the voice's own word offset
+        // each word's time in the whole file = where its line's audio starts + the voice's own word offset
         if (words) { const m0 = marks; words = words.map((ws, i) => ws.map(([a, b, w]) => [+(m0[i] + a * k).toFixed(3), +(m0[i] + b * k).toFixed(3), w] as Word)); } }
+      const rawMarks = marks ? marks.slice() : null;
       // then lock each sentence start to the real pause heard in the audio, so captions and graphics never drift
       if (marks && marks.length > 2) marks = await snapToPauses(file, marks);
+      // keep the words with their sentence: if a sentence start moved to the real pause, its words move by the same amount,
+      // and the first word starts no earlier than the sentence itself (no drift, never ahead of the voice)
+      if (words && marks && rawMarks) words = words.map((ws, i) => { const sh = (marks![i] ?? rawMarks[i]) - rawMarks[i]; return ws.map(([a, b, w]) => [+Math.max(marks![i] ?? 0, a + sh).toFixed(3), +(b + sh).toFixed(3), w] as Word); });
       res.json({ url: `/api/media/${path.basename(file)}`, duration, engine, voice: used, marks, words }); // words: per line [start, end, word] from the voice itself
     } catch (e) { ctx.fail(res, e); }
   });

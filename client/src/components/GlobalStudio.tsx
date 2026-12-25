@@ -92,6 +92,31 @@ function tab(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: 
 const PKG = { tickerY: H - 150, nameH: 50, hlH: 76, logoW: 104, x: 20 };
 
 /** Draws one frame of the English broadcast. */
+/** Lines the voice's word marks up with the written words: the same word is matched in order (numbers, dates and
+ *  symbols are read as several words, so the counts differ); words without a match are placed between their neighbours. */
+function alignWords(words: string[], vw: [number, number, string][], s0: number, s1: number): [number, number][] {
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const out: ([number, number] | null)[] = words.map(() => null);
+  let j = 0;
+  words.forEach((w, i) => {
+    const a = norm(w); if (!a) return;
+    for (let k = j; k < Math.min(vw.length, j + 6); k++) {
+      const b = norm(vw[k][2]);
+      if (b && (a === b || a.startsWith(b) || b.startsWith(a))) { out[i] = [vw[k][0], vw[k][1]]; j = k + 1; return; }
+    }
+  });
+  if (!out.some(Boolean)) { // nothing matched (e.g. another engine): spread the marks evenly
+    return words.map((_, i) => { const k = Math.min(vw.length - 1, Math.round((i * (vw.length - 1)) / Math.max(1, words.length - 1))); return [vw[k][0], vw[k][1]]; });
+  }
+  for (let i = 0; i < out.length; i++) if (!out[i]) {
+    let p = i - 1; while (p >= 0 && !out[p]) p--;
+    let n = i + 1; while (n < out.length && !out[n]) n++;
+    const a0 = p >= 0 ? out[p]![1] : s0, b0 = n < out.length ? out[n]![0] : Math.min(s1, (out[p] ? out[p]![1] : s0) + 0.6);
+    const span = n - p, k = i - p; out[i] = [a0 + ((b0 - a0) * (k - 1)) / span, a0 + ((b0 - a0) * k) / span];
+  }
+  return out as [number, number][];
+}
+
 export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   t: number; dur: number; logo: HTMLImageElement | null; a: GlobalAnchor; pack: GlobalPack | null; segs: GlobalSeg[]; ticker: string[]; playing: boolean;
   stage: (ctx: CanvasRenderingContext2D) => void; cutaway?: Cutaway | null; keyCard?: KeyCard | null; tags?: string[];
@@ -216,12 +241,13 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
     const words = seg.text.split(/\s+/).filter(Boolean);
     let times: [number, number][];
     const vw = seg.words && seg.words.length ? seg.words : null;
-    if (vw && Math.abs(vw.length - words.length) <= Math.max(2, words.length * 0.25)) {
-      // map the voice's words onto the written words (they can differ slightly: numbers, symbols)
-      times = words.map((_, i) => { const j = Math.min(vw.length - 1, Math.round((i * (vw.length - 1)) / Math.max(1, words.length - 1))); return [vw[j][0], vw[j][1]]; });
-    } else {
-      const speak = Math.max(0.3, (seg.end - seg.start) - 0.35), total = words.reduce((n2, w) => n2 + w.length + 1, 0) || 1; let acc = 0;
-      times = words.map((w) => { const a0 = seg.start + (acc / total) * speak; acc += w.length + 1; return [a0, seg.start + (acc / total) * speak]; });
+    if (vw) times = alignWords(words, vw, seg.start, seg.end);
+    else {
+      // no word marks: share the SPOKEN part of the sentence (the pause after it is silence) by syllable weight
+      const gap = seg.kind === "hook" ? 0.65 : 0.45, speak = Math.max(0.3, seg.end - seg.start - gap);
+      const wt = (w: string) => Math.max(1, (w.match(/[aeiouy]+/gi) || []).length) + (/[,;:.!?]$/.test(w) ? 0.6 : 0);
+      const total = words.reduce((n2, w) => n2 + wt(w), 0) || 1; let acc = 0;
+      times = words.map((w) => { const a0 = seg.start + (acc / total) * speak; acc += wt(w); return [a0, seg.start + (acc / total) * speak]; });
     }
     let cur = times.findIndex(([a0, b0], i) => t >= a0 && (t < b0 || t < (times[i + 1]?.[0] ?? Infinity)));
     if (cur < 0) cur = t < (times[0]?.[0] ?? 0) ? 0 : words.length - 1;
@@ -498,11 +524,16 @@ export default function GlobalStudio() {
   const [playing, setPlaying] = useState<"" | "play" | "rec">("");
   const [video, setVideo] = useState<{ url: string; ext: string; blob: Blob; name: string; converting?: boolean; server?: string; share?: Blob | null; sharePrep?: boolean } | null>(null);
   const storyTicker = useMemo(() => {
-    // the ticker follows the story being read (its own facts), then real headlines from the feed — never invented news
-    const facts = (p.pack?.body || []).map((b) => b.trim()).filter(Boolean).map((b) => (b.split(/\s+/).length > 14 ? b.split(/\s+/).slice(0, 14).join(" ") + "…" : b));
+    // LATEST = the newest real headlines from "2 · Story — live newsroom" (5–8), never the story being read
     const feed = liveItems.length ? liveItems.map((s) => ({ title: s.title, source: s.source_name })) : (heads.data?.items || []);
-    const real = feed.filter((h: any) => h.title && h.title !== p.source?.title).slice(0, 4).map((h: any) => `${h.source}: ${h.title}`);
-    return [p.pack?.banner || "", ...facts, ...real].filter(Boolean);
+    const tw = (x: string) => new Set(String(x || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 3));
+    const cur = [p.source?.title || "", p.pack?.title || "", p.pack?.banner || ""].map(tw);
+    const same = (title: string) => { const w = tw(title); if (!w.size) return false; return cur.some((c) => { let n = 0; w.forEach((x) => { if (c.has(x)) n++; }); return n / Math.min(w.size, c.size || 1) >= 0.6; }); };
+    const seen = new Set<string>();
+    const latest = feed.filter((h: any) => h.title && h.title !== p.source?.title && !same(h.title))
+      .filter((h: any) => { const k = h.title.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
+      .slice(0, 8).map((h: any) => (h.source ? `${h.source}: ${h.title}` : h.title));
+    return latest.length ? latest : ["Mizan Media Global — verified news, every day"];
   }, [p.pack, heads.data, liveItems, p.source]);
   const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: [] as string[] });
   live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: storyTicker };
