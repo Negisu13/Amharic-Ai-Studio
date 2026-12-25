@@ -157,7 +157,8 @@ async function headlines(force = false, cat = "breaking") {
 const SYSTEM = `You are the senior producer of "Mizan Media Global", an English-language short-form news channel for US and global audiences on TikTok, YouTube Shorts and Facebook Reels.
 Write ONLY in clear, natural, broadcast-quality American English. Never use Amharic or any other script.
 Editorial standards (non-negotiable):
-- Accuracy first: use only facts in the provided source/topic; attribute claims ("according to Reuters", "officials said"); never invent numbers, quotes, names or outcomes; never pad with "details are still developing"-type filler.
+- Accuracy first: use only facts in the provided source/topic; never invent numbers, quotes, names or outcomes; never pad with "details are still developing"-type filler.
+- Attribution like a real newsroom: name the main source ONCE near the start (at most twice in the whole script, e.g. when a second outlet or an official statement comes in). After that report the facts directly. Attribute again only a contested claim, a quote or an opinion ("officials said", "the minister said") — never repeat "according to…", "the report states…", "the agency said…" sentence after sentence. Well-known facts (history, dates, UNESCO status, geography) need no attribution at all.
 - Neutral, fair framing; no opinion on contested political questions; present each side's stated position when relevant.
 - Original value: summarize in your own words and add brief context/analysis (why it matters, what happens next). Never copy source sentences.
 - Platform safety: no sensational clickbait, no fear-mongering, no graphic detail, no slurs, no medical/financial advice, avoid restricted or demonetized wording (e.g. graphic violence terms, "shocking", "you won't believe"). Sensitive topics are handled calmly and respectfully.`;
@@ -176,7 +177,8 @@ Write a ${seconds}-second vertical news video package (about ${Math.round(second
 Structure rules:
 1. "hook": the first 3 seconds. ONE punchy, curiosity-driven sentence of 6–12 words that states the most important or surprising fact. Never start with greetings or "welcome back", never ask the viewer to "watch till the end".
 2. "body": ${bodyCount(seconds)} short broadcast sentences (8–16 words each), one sentence per array item: what happened, key facts with attribution, context, why it matters, what comes next.${seconds > 75 ? `
-   This is a longer segment: organize the body as a flowing TV report with clear parts — the news, the background, what each side or official has said (attributed), the wider impact, and what to watch next. Use a short spoken transition at the start of each part ("Here's the background.", "So what happens now?"). Never pad or repeat; if the source is thin, add verified general context only.` : ""}
+   This is a longer segment: write it as one flowing TV report in the style of BBC World or Al Jazeera English — the news first, then context, what officials or each side said, the wider impact and what comes next — moving from one to the next through the story itself (time, place, people, cause and effect), not through announcement lines. Never use signposting sentences such as "Here's the background.", "Here is what officials have said.", "Here is the wider impact.", "So what happens now?" or "Let's take a closer look." Never pad; if the source is thin, keep it shorter.` : ""}
+   NO REPEATS: every fact, figure and name is stated once. Once a fact has been said (e.g. "seven new hotels opened"), do not say it again later in other words — each sentence must add something new.
    Spoken style: write for the ear, as a real TV anchor speaks — contractions (it's, they're), active voice, one idea per sentence, no brackets, no abbreviations a voice would misread (write "percent", "million", "U.S."), numbers written the way they are said.
 3. "cta": ONE engaging, neutral question that invites comments (e.g. "What do you think should happen next?"). Must end with "?".
 4. "banner": BREAKING-style headline for the on-screen banner, max 8 words, Title Case, no clickbait.
@@ -194,7 +196,7 @@ const groundBlock = (g: Grounded) => {
   return `\n=== SOURCE MATERIAL (the ONLY facts you may use) ===\n${parts.join("\n\n")}\n=== END OF SOURCE MATERIAL ===
 GROUNDING RULES (override everything else):
 - Report ONLY facts explicitly stated in the source material above. Do not add background, history, numbers, names, places or causes from your own knowledge.
-- Attribute every claim to the named source ("According to ${g.source}…", "${g.others[0]?.source || g.source} reports…"; for official releases: "In an official statement, …").
+- Name ${g.source} once near the start (for an official release: "In an official statement, …"); you may name it, or ${g.others[0]?.source || "a corroborating source"}, one more time at most. All other sentences state the reported facts directly — do NOT begin sentences with "According to…", "The report states…", "The agency said…" or similar. Attribute again only contested claims, quotes and opinions, briefly ("officials said"). Never attribute well-known historical or cultural facts.
 - Never invent or reconstruct quotes. Use quotation marks only for words that appear verbatim in the material.
 - Every number, date and amount you write must appear in the material.
 - If something is unclear or not in the material, say it is not yet known — never guess.${g.summaryOnly ? `
@@ -222,8 +224,31 @@ const NON_LATIN = /[\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F]/; // Ethiopic — t
 const clean = (s: any) => String(s ?? "").replace(/[\u1200-\u139F\u2D80-\u2DDF\uAB00-\uAB2F]+/g, "").replace(/\s{2,}/g, " ").trim();
 const CLICKBAIT = /\b(shocking|you won'?t believe|insane|destroyed|epic fail|must see|gone wrong|exposed|jaw[- ]dropping)\b/i;
 
+// ---- natural broadcast English: drop AI signposts, repeated attribution and repeated facts
+const SIGNPOST = /^(?:so,?\s+)?(?:here(?:'s| is| are) (?:the |what |how |where |why |a )?(?:background|context|wider impact|impact|bigger picture|latest|details|what (?:officials|we know|happens next|comes next)[^.!?]*|what [^.!?]{0,40}said)|so what happens now|what happens next\?|let'?s take a (?:closer )?look[^.!?]*|now,? (?:for|to) the (?:background|context|details))[.!?:]?$/i;
+const ATTR_A = /^(?:according to (?:the |a |an )?[^,]{2,70},\s*|(?:the )?(?:report|agency|article|statement|outlet|news agency|source)s? (?:states?|says?|said|notes?|noted|reports?|reported|adds?|added|indicates?|indicated|mentions?|mentioned) (?:that\s+)?)/i;
+const ATTR_B = /^(?:the )?(?:[A-Z][\w.&'-]*\s){0,4}(?:News(?: Agency)?|Agency|Reuters|BBC|AP|AFP|Press|Times|Post|Insider|Standard|Herald|Tribune|Journal|Network|Broadcasting(?: Corporation)?|Television|TV|Media|ENA|EBC|Fana(?: Broadcasting)?|Al Jazeera) (?:reports?|reported|says?|said|notes?|noted|adds?|added) (?:that\s+)?/; // outlets only — officials keep their "…said"
+export function naturalBody(lines: string[]): string[] {
+  const out: string[] = [], seen: Set<string>[] = [];
+  let attr = 0;
+  const STOP = new Set(["according", "agency", "news", "report", "reports", "reported", "states", "stated", "said", "says", "added", "noted", "that", "this", "with", "from", "were", "have", "been", "their", "there", "which", "will", "also", "ethiopian"]);
+  const words = (t: string) => new Set(t.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 3 && !STOP.has(w)));
+  for (let raw of lines) {
+    let t = raw.trim();
+    if (!t || SIGNPOST.test(t)) continue;                                   // "Here's the background." etc.
+    const m = ATTR_A.exec(t) || ATTR_B.exec(t);
+    if (m) { attr++; if (attr > 2) { t = t.slice(m[0].length).trim(); t = t.charAt(0).toUpperCase() + t.slice(1); } } // keep the first two attributions only
+    t = t.replace(/,\s*according to (?:the |a |an )?[^,.]{2,70}([.!?])$/i, (all, end) => (attr++ >= 2 ? end : all));
+    const w = words(t);
+    // the same fact again in other words → skip
+    if (w.size >= 4 && seen.some((s0) => { let c = 0; w.forEach((x) => { if (s0.has(x)) c++; }); return c / Math.min(w.size, s0.size) >= 0.7; })) continue;
+    seen.push(w); out.push(t);
+  }
+  return out;
+}
+
 function tidy(p: any) {
-  const body = (Array.isArray(p?.body) ? p.body : String(p?.body || "").split(/(?<=[.!?])\s+/)).map(clean).filter(Boolean).slice(0, 90);
+  const body = naturalBody((Array.isArray(p?.body) ? p.body : String(p?.body || "").split(/(?<=[.!?])\s+/)).map(clean).filter(Boolean)).slice(0, 90);
   let cta = clean(p?.cta); if (cta && !/\?\s*$/.test(cta)) cta = cta.replace(/[.!]*\s*$/, "?");
   let tags: string[] = (Array.isArray(p?.hashtags) ? p.hashtags : String(p?.hashtags || "").split(/\s+/)).map((t: any) => "#" + clean(t).replace(/^#+/, "").replace(/[^\w]/g, "")).filter((t: string) => t.length > 2);
   if (!tags.some((t) => t.toLowerCase() === "#mizanmediaglobal")) tags.unshift("#MizanMediaGlobal");
