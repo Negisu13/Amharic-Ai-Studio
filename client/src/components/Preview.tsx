@@ -3,6 +3,7 @@ import type { Avatar, ProjectData, Clip } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose, type Shot } from "./studioScene";
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, type ShotKind } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
+import { useBumper } from "./BumperPlayer";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
 import { presenterId, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, LIVE_SEATS, PHOTO_DESKS, photoDeskName } from "@/lib/studio";
 
@@ -1151,6 +1152,23 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     raf.current = requestAnimationFrame(loop);
   }
 
+  // preview button: Mizan intro → news → Mizan outro (export adds the same clip on the server)
+  const bumper = useBumper();
+  const session = useRef(false), userStop = useRef(false), wasPlaying = useRef(false);
+  async function previewClick() {
+    if (bumper.on) { session.current = false; bumper.cancel(); return; }
+    if (playing) { userStop.current = true; session.current = false; stopInternal(); draw(0); return; }
+    userStop.current = false;
+    if (!(await bumper.show())) return;
+    session.current = true;
+    await play();
+  }
+  useEffect(() => {
+    if (playing) { wasPlaying.current = true; return; }
+    if (wasPlaying.current && session.current && !userStop.current) { session.current = false; void bumper.show(); }
+    wasPlaying.current = false;
+  }, [playing]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useImperativeHandle(ref, () => ({
     play,
     stop: () => { stopInternal(); draw(0); },
@@ -1184,19 +1202,20 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
   return (
     <div className="relative mx-auto w-full max-w-[300px]">
-      <div className="overflow-hidden rounded-2xl border border-border bg-black shadow-sm" style={{ aspectRatio: "9 / 16" }}>
+      <div className="relative overflow-hidden rounded-2xl border border-border bg-black shadow-sm" style={{ aspectRatio: "9 / 16" }}>
         <canvas ref={canvas} width={W} height={H} className="h-full w-full" data-testid="canvas-preview" />
+        {bumper.el}
       </div>
       <audio ref={audio} src={data.audioUrl ? media(data.audioUrl) : undefined} crossOrigin="anonymous" preload="auto" onLoadedMetadata={() => draw(0)} />
       {data.bgVideoUrl ? <video ref={video} src={media(data.bgVideoUrl)} crossOrigin="anonymous" muted loop playsInline preload="auto" className="hidden" onLoadedData={() => draw(0)} /> : null}
       <div className="mt-3 flex justify-center gap-2">
         <button
           type="button"
-          onClick={() => (playing ? (stopInternal(), draw(0)) : play())}
+          onClick={previewClick}
           className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
           data-testid="button-preview-play"
         >
-          {playing ? "አቁም" : "ቅድመ-እይታ አጫውት"}
+          {playing || bumper.on ? "አቁም" : "ቅድመ-እይታ አጫውት"}
         </button>
       </div>
     </div>

@@ -1,5 +1,6 @@
 // "Mizan Media Global" — the English news page. Fully separate from the Amharic studio (own state, preview and recorder).
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useBumper } from "./BumperPlayer";
 import { useQuery } from "@tanstack/react-query";
 import { ComplianceGate, type GatePayload } from "@/components/ComplianceGate";
 import { Loader2, Sparkles, Mic, Play, Square, Download, Copy, Check, RefreshCw, Globe2, CircleAlert, CircleCheck, Send, ExternalLink, Upload, Trash2, Image as ImageIcon, Film, Wand2, FileText, ShieldCheck } from "lucide-react";
@@ -598,6 +599,19 @@ export default function GlobalStudio() {
     setPlaying(record ? "rec" : "play");
   }
   useEffect(() => () => stop(), []);
+  // Preview: Mizan intro → news → Mizan outro (export already gets the same clip from the server)
+  const bumper = useBumper();
+  const bSession = useRef(false), bWas = useRef("");
+  async function previewWithBumpers() {
+    if (!(await bumper.show())) return;
+    bSession.current = true;
+    await start(false);
+  }
+  useEffect(() => {
+    if (playing === "play") { bWas.current = "play"; return; }
+    if (bWas.current === "play" && bSession.current) { bSession.current = false; void bumper.show(); }
+    bWas.current = playing;
+  }, [playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- fast export: frames are drawn and encoded as fast as the phone can (no real-time recording) ----------
   const [exportPct, setExportPct] = useState<number | null>(null);
@@ -871,11 +885,14 @@ export default function GlobalStudio() {
         {/* preview column */}
         <div className="space-y-4">
           <div className="rounded-xl border border-border bg-card p-3 space-y-3">
-            <canvas ref={canvas} width={W} height={H} className="mx-auto block w-full max-w-[340px] rounded-xl bg-black" data-testid="canvas-global-preview" />
+            <div className="relative mx-auto w-full max-w-[340px] overflow-hidden rounded-xl" style={{ aspectRatio: "9 / 16" }}>
+              <canvas ref={canvas} width={W} height={H} className="block h-full w-full bg-black" data-testid="canvas-global-preview" />
+              {bumper.el}
+            </div>
             <div className="flex flex-wrap justify-center gap-2">
               <Button variant="secondary" onClick={() => makeVoice()} disabled={!p.pack || !!busy || !!playing} data-testid="button-global-voice">{busy === "voice" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />} {busy === "voice" ? t("Creating voice…", "ድምፅ እየተፈጠረ…") : voiceFresh ? t("Voice ✓ (redo)", "ድምፅ ✓ (እንደገና)") : t("Create voice", "ድምፅ ፍጠር")}</Button>
-              {playing ? <Button variant="destructive" onClick={stop} data-testid="button-global-stop"><Square className="h-4 w-4" /> {t("Stop", "አቁም")}</Button>
-                : <Button variant="outline" onClick={() => start(false)} disabled={!p.pack || !!busy} data-testid="button-global-play"><Play className="h-4 w-4" /> {t("Preview", "ቅድመ እይታ")}</Button>}
+              {playing || bumper.on ? <Button variant="destructive" onClick={() => { bSession.current = false; if (bumper.on) bumper.cancel(); else stop(); }} data-testid="button-global-stop"><Square className="h-4 w-4" /> {t("Stop", "አቁም")}</Button>
+                : <Button variant="outline" onClick={previewWithBumpers} disabled={!p.pack || !!busy} data-testid="button-global-play"><Play className="h-4 w-4" /> {t("Preview", "ቅድመ እይታ")}</Button>}
               {exportPct !== null
                 ? <Button variant="destructive" onClick={() => { cancelExport.current = true; }} data-testid="button-global-cancel-export"><Loader2 className="h-4 w-4 animate-spin" /> {exportStage || `${t("Exporting", "በመዘጋጀት ላይ")} ${exportPct}%`} · {t("Cancel", "ሰርዝ")}</Button>
                 : <Button onClick={exportVideo} disabled={!p.pack || !!busy || !!playing || !cgTok} data-testid="button-global-render">{playing === "rec" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} {t("Export video", "ቪዲዮ አውጣ")}</Button>}
