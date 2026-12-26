@@ -132,12 +132,22 @@ const AI_LABEL = /\b(ai[- ]generated|made with ai|#aigenerated|#ai\b|ai content)
 
 const firstSeconds = (hook: string, script: string) => (hook ? hook : script).split(/\s+/).slice(0, 12).join(" "); // ~3 s of speech
 const coreName = (n: string) => n.replace(/\(.*?\)/g, "").replace(/\b(the|news|online|tv)\b/gi, "").trim().split(/\s+/)[0] || "";
-const nameIn = (text: string, n: string) => { const c = coreName(n); return !!c && c.length >= 2 && text.toLowerCase().includes(c.toLowerCase()); };
-const AM_NAMES: Record<string, string> = { wazema: "ዋዜማ", bbc: "ቢቢሲ", ena: "ኢዜአ", ebc: "ኢቢሲ", fana: "ፋና", reuters: "ሮይተርስ", capital: "ካፒታል", "addis standard": "አዲስ ስታንዳርድ", "ethiopia insider": "ኢትዮጵያ ኢንሳይደር" };
+const nameIn = (text: string, n: string) => {
+  const t = text.toLowerCase(), full = n.replace(/\s*\(.*?\)\s*/g, " ").trim().toLowerCase();
+  if (full.length >= 2 && (t.includes(full) || (full.startsWith("የ") && full.length > 3 && t.includes(full.slice(1))))) return true;
+  if (/^[a-z]{2,6}$/i.test(full)) return new RegExp(`(^|[^a-z])${full}([^a-z]|$)`, "i").test(text);  // acronyms as whole words
+  const c = coreName(n); return !!c && c.length >= 2 && t.includes(c.toLowerCase());
+};
+const AM_NAMES: Record<string, string> = { wazema: "ዋዜማ", bbc: "ቢቢሲ", ena: "ኢዜአ", "ethiopian news agency": "የኢትዮጵያ ዜና አገልግሎት", voa: "ቪኦኤ", "deutsche welle": "ዶቼ ቬለ", ebc: "ኢቢሲ", fana: "ፋና", reuters: "ሮይተርስ", capital: "ካፒታል", "addis standard": "አዲስ ስታንዳርድ", "ethiopia insider": "ኢትዮጵያ ኢንሳይደር" };
 /** the outlet's name in any form the script may use it ("Wazema Radio" / "ዋዜማ ራዲዮ") */
 function nameForms(n: string): string[] {
   const out = [n]; const l = n.toLowerCase();
-  for (const [k, v] of Object.entries(AM_NAMES)) if (l.includes(k) || n.includes(v)) out.push(k, v);
+  // "የኢትዮጵያ ዜና አገልግሎት (ENA)": the full name alone and the acronym alone each count
+  const bare = n.replace(/\s*\(.*?\)\s*/g, " ").trim(), acr = (n.match(/\(([^)]+)\)/) || [])[1]?.trim();
+  if (bare && bare !== n) out.push(bare); if (acr) out.push(acr);
+  const same = (k: string) => k === "ena" ? /\bena\b/.test(l) : l.includes(k);
+  for (const [k, v] of Object.entries(AM_NAMES)) if (same(k) || n.includes(v)) out.push(k, v);
+  if (out.includes("ena") || out.includes("ኢዜአ") || out.includes("የኢትዮጵያ ዜና አገልግሎት")) out.push("ENA", "ኢዜአ", "የኢትዮጵያ ዜና አገልግሎት", "Ethiopian News Agency");
   return Array.from(new Set(out.filter(Boolean)));
 }
 const anyName = (text: string, n: string) => nameForms(n).some((f) => nameIn(text, f));
@@ -172,8 +182,8 @@ function deterministic(x: GateInput): Map<number, RuleResult> {
     else if (kind === "article") {
       if (!anyName(`${title} ${caption} ${script}`, src)) { r14.push(`primary source «${src}» is not named in the article`); f14.push(`attribute the facts ("according to ${src}")`); }
     } else if (kind === "news_video") {
-      const miss = [!anyName(title, src) && (am ? "ርዕስ" : "title"), !anyName(caption, src) && (am ? "መግለጫ (caption)" : "caption"), !anyName(firstSeconds(hook, script), src) && (am ? "የመጀመሪያዎቹ 3 ሰከንዶች" : "first 3 seconds")].filter(Boolean) as string[];
-      if (miss.length) { r14.push(am ? `ዋናው ምንጭ «${src}» በ${miss.join("፣ ")} ውስጥ አልተጠቀሰም` : `primary source «${src}» missing from ${miss.join(", ")}`); f14.push(am ? `«${src} እንደዘገበው…» በርዕሱ፣ በመግለጫውና በHook ውስጥ ያስገቡ` : `add "${src} reports…" to the title, caption and hook`); }
+      // credited anywhere — script/body, caption, hook or title — is enough; the headline/hook are never forced to carry it
+      if (!anyName(`${script} ${caption} ${hook} ${title}`, src)) { r14.push(am ? `ዋናው ምንጭ «${src}» በስክሪፕቱም ሆነ በመግለጫው ውስጥ አልተጠቀሰም` : `primary source «${src}» is not credited in the script or caption`); f14.push(am ? `«${src} እንደዘገበው…» በስክሪፕቱ ወይም በመግለጫው ውስጥ ያስገቡ` : `credit "${src} reports…" in the script or caption`); }
     }
     if (RX.unnamedSource.test(all) && !RX.framing.test(all)) { r14.push(am ? "በስም ያልተጠቀሱ ምንጮች ላይ ብቻ ተመሥርቷል፤ ሕጋዊ/የእውነታ ማዕቀፍ የለም" : "relies on unnamed sources without factual framing"); f14.push(am ? "«…እንደዘገበው» ወይም «በገለልተኛ ወገን አልተረጋገጠም» የሚል ማዕቀፍ ይጨምሩ" : 'add framing such as "X reports" or "this could not be independently verified"'); }
   }
