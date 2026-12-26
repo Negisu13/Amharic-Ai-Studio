@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { cleanAmScript } from "@shared/amClean";
 import { ComplianceGate, type GatePayload } from "@/components/ComplianceGate";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, apiRequest, API_BASE, authHeaders } from "@/lib/queryClient";
@@ -7,7 +6,7 @@ import type { Project } from "@shared/schema";
 import { isNetworkProject } from "@/lib/projectScope";
 import {
   presenterId, type ProjectData, type Script, type Check, emptyProject, postCached, buildSegments, scoreHook, scriptText, postJSON, VOICES, EDGE_VOICES, edgeVoiceId, media,
-  sanitizeProject, scriptParts, segmentsFromTimings, fullScript, readSecs, cleanNewsText, detectSource, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
+  sanitizeProject, stripSource, scriptParts, segmentsFromTimings, fullScript, readSecs, cleanNewsText, detectSource, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
   PRESENTERS, anchorViewOf, anchorName, lowerThirdFor, anchorFull, ctaWithSignOff, ctaSpeaker, DEFAULT_A, DEFAULT_B, type AnchorView, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
   catOf, type AmRead, sponsorOf, overlayOf, backdropUrl, LIVE_STUDIO_URL,
@@ -336,22 +335,6 @@ export default function Home() {
       const dur = Number(r.duration) || 0;
       setData((x) => ({ ...x, script: sp, audioUrl: r.url, duration: dur, ownVoice: false, segments: r.timings ? segmentsFromTimings(sp, r.timings) : buildSegments(sp, dur), ...invalidateApproval(x) }));
       return r.url;
-    }
-    // Amharic page (one anchor): ONE cleaned script is both read and shown — every part read whole at -8 %, and each
-    // caption starts at the exact second its words are heard (no estimate by text length)
-    if (!d.language || d.language === "am") {
-      try {
-        const sc: Script = { ...s, title: cleanAmScript(s.title || ""), hook: cleanAmScript(s.hook || ""), body: s.body.map((b) => cleanAmScript(b)), cta: cleanAmScript(s.cta || "") };
-        const parts = scriptParts(sc);
-        const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[]; words: [number, number][][]; engine: string }>("/api/am-voice", { parts: parts.map((p) => p.text), voice: d.voice });
-        const dur = Number(r.duration) || 0;
-        const segs = r.timings?.length === parts.length
-          ? parts.map((p, i) => ({ text: p.text, kind: p.kind, start: r.timings[i].start, end: r.timings[i].end, ...(r.words?.[i]?.length === p.text.split(/\s+/).filter(Boolean).length ? { words: r.words[i] } : {}) }))
-          : buildSegments(sc, dur);
-        setData((x) => ({ ...x, script: sc, audioUrl: r.url, duration: dur, ownVoice: false, segments: segs, ...invalidateApproval(x) }));
-        if (r.engine && r.engine !== "edge") toast({ title: "ድምፁ በተጠባባቂ ሞተር ተሠርቷል", description: "ዋናው የአማርኛ ድምፅ አገልግሎት ለአፍታ አልመለሰም። ቃላቱ ከጽሑፉ ጋር 100% እንዲገጥሙ «ድምፅ ፍጠር»ን ትንሽ ቆይተው እንደገና ይጫኑ።" });
-        return r.url;
-      } catch (e) { console.error("am-voice", e); /* fall back to the previous voice path below */ }
     }
     if (d.seconds > 60 || scriptText(s).length > 2400) {
       const parts = scriptParts(s);
@@ -728,7 +711,7 @@ export default function Home() {
     const ov = overlayOf(d);
     const body = {
       segments: d.segments.map((g) => ({ text: g.text, start: g.start, end: g.end, speaker: g.speaker, kind: g.kind, ...(g.words ? { words: g.words.map(([a, b]) => [+a.toFixed(2), +b.toFixed(2)]) } : {}) })), duration: d.duration, audioUrl: d.audioUrl,
-      headline: (s0.title || d.topic || "").trim(), tag: "ዜና", live: "ቀጥታ ዘገባ", tickerLabel: d.tickerLabel || "ሰበር ዜና", ticker: ov.ticker ? (d.tickerItems || []).slice(0, 8) : [], brand: "ሚዛን ሚዲያ", nameA: d.style.lowerName || "", roleA: d.style.lowerRole || "",
+      headline: stripSource(s0.title || d.topic || ""), tag: "ዜና", live: "ቀጥታ ዘገባ", tickerLabel: d.tickerLabel || "ሰበር ዜና", ticker: ov.ticker ? (d.tickerItems || []).slice(0, 8).map(stripSource) : [], brand: "ሚዛን ሚዲያ", nameA: d.style.lowerName || "", roleA: d.style.lowerRole || "",
       backdrop: seated ? LIVE_STUDIO_URL : backdropUrl(d), seated: seated || d.presenterMode === "none",
       presenterA: presenterId(d.stockA) || DEFAULT_A, presenterB: presenterId(d.stockB) || DEFAULT_B, panel: d.studio === "panel",
       pictures: [...(d.evidence || []).map((e) => e.url), ...(d.showBroll !== false ? d.broll || [] : [])].filter(Boolean).slice(0, 12),

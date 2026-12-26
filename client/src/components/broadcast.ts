@@ -1,6 +1,6 @@
 // Broadcast overlay for TikTok Mizan: brand logo (top-right), live clock + Ethiopian date,
 // weather strip for major Ethiopian cities, and a red/yellow scrolling breaking-news ticker.
-import { type ProjectData, bi, langShow, introOf, INTRO_DUR, realOther, hookSecsOf, isLockedStudio } from "@/lib/studio";
+import { type ProjectData, bi, langShow, introOf, INTRO_DUR, realOther, hookSecsOf, isLockedStudio, stripSource } from "@/lib/studio";
 
 export type Weather = { cities: { name: string; temp: number; text: string }[]; observed_at: string };
 type Ov = { logo: boolean; brandText: string; clock: boolean; weather: boolean; ticker: boolean };
@@ -28,7 +28,7 @@ export function etDateLabel() {
 
 /** Ticker headlines in the shown language(s). */
 export function tickerHeads(d: ProjectData): string[] {
-  const am = [d.script?.title || d.topic || "", ...(d.tickerItems || [])].map((x) => x.trim());
+  const am = [d.script?.title || d.topic || "", ...(d.tickerItems || [])].map((x) => stripSource(x));
   const en = d.i18n?.ticker || [];
   const tl = d.textLang || "main";
   return am.map((a, i) => {
@@ -70,11 +70,11 @@ const ethOf = (x: string) => { const l = x.replace(/[\s\d!-\/:-@[-`{-~\u1360-\u1
 /** Bold Amharic headlines for the crawl: the project's own extra headlines plus the hourly
  *  "የዓለምና የኢትዮጵያ ትኩስ ክስተቶች" feed. English lines, English sub-headlines in brackets and source tags are dropped. */
 export function crawlHeads(d: ProjectData, live: string[] = []): string[] {
-  const active = (d.script?.title || d.topic || "").trim();
+  const active = stripSource(d.script?.title || d.topic || "");
   const seen = new Set<string>([active]);
   const out: string[] = [];
   for (const raw of [...(d.tickerItems || []), ...live]) {
-    let h = String(raw || "").replace(/\s*[([][^)\]]*[A-Za-z][^)\]]*[)\]]\s*/g, " ")   // "(English …)" / "[BBC]"
+    let h = stripSource(String(raw || "")).replace(/\s*[([][^)\]]*[A-Za-z][^)\]]*[)\]]\s*/g, " ")   // "(English …)" / "[BBC]"
       .replace(/\s+[-–—|]\s+[A-Za-z][^\u1200-\u139f]*$/, "")                        // " — English sub-headline"
       .replace(/\s+/g, " ").trim();
     if (!h || ethOf(h) < 0.6 || seen.has(h)) continue;
@@ -86,7 +86,7 @@ export function crawlHeads(d: ProjectData, live: string[] = []): string[] {
 
 /** Headline slides: one slide = 1 line (single language) or 2 lines (main + translation). */
 export function tickerSlides(d: ProjectData): string[][] {
-  const am = [d.script?.title || d.topic || "", ...(d.tickerItems || [])].map((x) => x.trim());
+  const am = [d.script?.title || d.topic || "", ...(d.tickerItems || [])].map((x) => stripSource(x));
   const en = d.i18n?.ticker || [], tl = d.textLang || "main";
   const out: string[][] = [];
   am.forEach((a, i) => {

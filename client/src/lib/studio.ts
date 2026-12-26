@@ -250,6 +250,18 @@ export function realOther(d: { i18n?: I18n }, main: string, other?: string): str
   if (to === "am" && ethShare(o) <= 0.5) return "";
   return o;
 }
+/** On-screen headlines never start (or end) with a source tag — "BBC:-", "VOA:", "Reuters -", "ዋዜማ:-", "(ቢቢሲ)" …
+ *  The source is named in the spoken report only. */
+const SOURCE_NAMES = "BBC|BBC News|BBC Amharic|VOA|VOA Amharic|Reuters|AP|AFP|Al Jazeera|Aljazeera|CNN|DW|Deutsche Welle|ESAT|EBC|EBS|FBC|Fana|ENA|Addis Standard|The Reporter|Reporter|Wazema|Borkena|Tikvah|Ethiopia Insight|Capital|Bloomberg|Xinhua|Sky News|France 24|Anadolu|ቢቢሲ|ቢቢሲ አማርኛ|ቪኦኤ|የአሜሪካ ድምፅ|ሮይተርስ|አሶሼትድ ፕሬስ|ኤኤፍፒ|አልጀዚራ|አል ጀዚራ|ሲኤንኤን|ዶቼ ቬለ|ዶይቼ ቬለ|ኢሳት|ኢቢሲ|ኢቢኤስ|ፋና|ፋና ብሮድካስቲንግ|ኢዜአ|አዲስ ስታንዳርድ|ሪፖርተር|ዋዜማ|ቲክቫህ|ቦርከና|ካፒታል";
+const SRC_HEAD = new RegExp(`^\\s*[\\[(«"“]?\\s*(?:${SOURCE_NAMES})\\s*[\\])»"”]?\\s*(?::\\s*[-–—]*|[-–—|•]+|።)\\s*`, "i");
+const SRC_BRACKET = new RegExp(`^\\s*[\\[(]\\s*(?:${SOURCE_NAMES})\\s*[\\])]\\s*`, "i");
+const SRC_TAIL = new RegExp(`\\s*(?:[-–—|•]\\s*|\\(\\s*|\\[\\s*)(?:${SOURCE_NAMES})\\s*[)\\]]?\\s*$`, "i");
+export function stripSource(text: string): string {
+  let t = String(text || "");
+  for (let k = 0; k < 2; k++) t = t.replace(SRC_HEAD, "").replace(SRC_BRACKET, "");
+  t = t.replace(/^\s*[^\s:]{1,18}(?:\s[^\s:]{1,18})?\s*:\s*[-–—]+\s*/, ""); // any "Name:-" tag
+  return t.replace(SRC_TAIL, "").trim();
+}
 export function textPieces(d: { textLang?: string; i18n?: I18n }, main: string, other?: string): string[] {
   const tl = d.textLang || "main", o = realOther(d, main, other);
   if (tl === "main" || !o) return [main];

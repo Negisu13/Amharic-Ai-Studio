@@ -15,6 +15,7 @@ const createCanvas = (w: number, h: number) => NC!.createCanvas(w, h);
 const loadImage = (f: string) => NC!.loadImage(f);
 import { bumperFile } from "./bumpers";
 import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreens";
+import { drawDeskProps, deskLookFrom } from "@shared/deskProps";
 
 const W = 720, H = 1280, FPS = 24;
 const PAD = 1.08, BW = Math.round(W * PAD / 2) * 2, BH = Math.round(H * PAD / 2) * 2;   // base stills are a bit larger: slow camera drift by cropping
@@ -177,7 +178,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
     const LOCK = studioV ? { w: 1080, h: 1920, dur: (await probe(studioV)).dur || 44.482 } : null;
     const bdImg = !LOCK && fs.existsSync(backdrop) ? await loadImage(backdrop) : null;
     const SY = LOCK ? 138 : 0, SEAT = { deskY: 795, ph: 500 }; // same numbers as STUDIO_VIDEO.seat in the client
-    type Frame = { base: string; mouth: Record<string, { on: string; off: string; x: number; y: number }>; blink: Record<string, { on: string; off: string; x: number; y: number }> };
+    type Frame = { base: string; mouth: Record<string, { on: string; off: string; x: number; y: number }>; blink: Record<string, { on: string; off: string; x: number; y: number }>; hands?: { on: string; off: string } };
     const frames: Record<"wide" | "close", Frame> = {} as any;
     for (const fr of ["wide", "close"] as const) {
       const c = createCanvas(BW, BH), x = c.getContext("2d");
@@ -214,6 +215,15 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
           const fOn = path.join(dir, `${fr}-${key}-${part}.png`), fOff = path.join(dir, `${fr}-${key}-${part}-off.png`); save(on, fOn); save(off, fOff);
           const pos = part === "mouth" ? m.poses.base.mouth : m.poses.base.eyes;
           fx[part][key] = { on: fOn, off: fOff, x: Math.round(ax + pos[0] * sc), y: Math.round(ay + pos[1] * sc) };
+        }
+        if (seat) {
+          // forearms + hands on printed script pages and a thin desk mic — the same drawing as the phone preview; two
+          // full-frame layers (hands resting / lifted a little) switched by the voice for subtle reading gestures
+          const nat = createCanvas(m.w, m.h), nx = nat.getContext("2d"); nx.drawImage(img, 0, 0, m.w, m.h);
+          const px = (xx: number, yy: number) => { const p = nx.getImageData(Math.max(0, Math.min(m.w - 1, xx)), Math.max(0, Math.min(m.h - 1, yy)), 1, 1).data; return p[3] > 200 ? [p[0], p[1], p[2]] as [number, number, number] : null; };
+          const look = deskLookFrom(px, m);
+          const st = (lift: number, t: number, f: string) => { const hc = createCanvas(BW, BH), hx = hc.getContext("2d"); hx.translate(offX, offY); drawDeskProps(hx, { cx: W / 2, deskY: SEAT.deskY, t, lift, look }); save(hc, f); return f; };
+          fx.hands = { off: st(0.15, 0, path.join(dir, `${fr}-hands-rest.png`)), on: st(1, 0.75, path.join(dir, `${fr}-hands-lift.png`)) };
         }
       }
       save(c, fx.base); frames[fr] = fx;
@@ -399,6 +409,13 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       } else {
         const fr = s.kind === "wide" ? frames.wide : frames.close;
         let cur = img(fr.base);
+        if (fr.hands) {
+          // reading gestures: hands lift a little while she speaks (voice loudness smoothed over ~0.8 s)
+          const open = await mouthTrack(voice, s.t0, n), w = Math.round(FPS * 0.4);
+          const g = open.map((_, f) => { let c = 0, k = 0; for (let j = Math.max(0, f - w); j <= Math.min(n - 1, f + w); j++) { k++; if (open[j]) c++; } return c / Math.max(1, k) > 0.3; });
+          const tf = path.join(dir, `h${i}.txt`); fs.writeFileSync(tf, track(fr.hands.on, fr.hands.off, g));
+          const hk = inp(["-f", "concat", "-safe", "0", "-i", tf]); fl.push(`[${hk}:v]fps=${FPS},format=rgba[hd]`, `[${cur}][hd]overlay=0:0:eof_action=pass[xh]`); cur = "xh";
+        }
         for (const key of ["A", "B"]) {
           const mo = fr.mouth[key], bl = fr.blink[key];
           if (mo) {
