@@ -5,7 +5,7 @@ import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, 
 import { API_BASE } from "@/lib/queryClient";
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreens";
-import { drawDeskProps, deskLookFrom, type DeskLook } from "@shared/deskProps";
+import { drawDeskProps } from "@shared/deskProps";
 import { useBumper } from "./BumperPlayer";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
 import { presenterId, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, STUDIO_VIDEO, isLockedStudio, stripSource, LIVE_SEATS, PHOTO_DESKS, photoDeskName } from "@/lib/studio";
@@ -277,8 +277,6 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const audio = useRef<HTMLAudioElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const studioVid = useRef<HTMLVideoElement>(null); // LOCKED 9:16 studio film (drawn exactly as delivered)
-  const deskLook = useRef<Map<string, DeskLook>>(new Map()); // arm / hand colours read from each presenter sprite
-  const handLift = useRef(0);                                   // smoothed "reading" gesture amount
   const actx = useRef<AudioContext | null>(null);
   const analyser = useRef<AnalyserNode | null>(null);
   const offVoice = useRef<{ voice: number; level: number } | null>(null);
@@ -627,30 +625,25 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       ctx.save(); applyShot(ctx, W, H, shot, 0.55);
       ctx.filter = "blur(1.5px)"; drawBackground(ctx, t, d, false, !!scrB); ctx.filter = "none";
       ctx.restore();
+      const handsA = lockS && !panel && !!(sA?.meta as any)?.hands;
+      // presenters with real arms: the script pages lie on the desk under her clasped hands
+      if (handsA) drawDeskProps(ctx, { cx: W / 2, deskY: STUDIO_VIDEO.seat.deskY, part: "papers" });
       ctx.save();
-      if (lockS && !panel) {
+      if (handsA) {
+        // whole figure (shoulders, arms, clasped hands) — hair top at headY, hands resting on the desk top at handsY
+        const m = sA!.meta as any, hs = STUDIO_VIDEO.handsSeat;
+        const fTop = m.headTop / m.h, fBot = (m.handsBottom ?? m.h) / m.h;     // where hair and hands are in the photo
+        const ph = (hs.handsY - hs.headY) / (fBot - fTop), top = hs.headY - fTop * ph, g = ph / 860;
+        ctx.transform(g, 0, 0, g, W / 2 - g * W / 2, top - g * (FRONT_Y + 18 - 860));
+      } else if (lockS && !panel) {
         // smaller and lower: the anchor sits behind the studio film's desk; the overhead sign and both side walls stay clear
         const g = STUDIO_VIDEO.seat.ph / 860;
         ctx.transform(g, 0, 0, g, W / 2 - g * W / 2, STUDIO_VIDEO.seat.deskY - g * FRONT_Y);
       } else applyShot(ctx, W, H, shot, 1);
       drawStudioPeople(ctx, W, t, voice, playing, layout, lockS ? null : desk, LIGHTING[d.lighting || "studio"]?.color || null, accent, FONT);
       ctx.restore();
-      if (lockS && !panel && sA) {
-        // forearms + hands resting on printed script pages, and a thin desk mic — in front of her, on the film's desk
-        let look = deskLook.current.get(sA.id);
-        if (!look) {
-          try {
-            const m = sA.meta as any, cv = document.createElement("canvas"); cv.width = m.w; cv.height = m.h;
-            const cx2 = cv.getContext("2d")!; cx2.drawImage(sA.base, 0, 0, m.w, m.h);
-            const px = (x: number, y: number) => { const p = cx2.getImageData(Math.max(0, Math.min(m.w - 1, x)), Math.max(0, Math.min(m.h - 1, y)), 1, 1).data; return p[3] > 200 ? [p[0], p[1], p[2]] as [number, number, number] : null; };
-            look = deskLookFrom(px, m);
-          } catch { look = { skin: "#8a5a3c", sleeve: "#5a1e2a", cuff: "#f2f0ea" }; }
-          deskLook.current.set(sA.id, look);
-        }
-        const talking = voice > 0.06 || (voice < 0 && playing && !!sg);
-        handLift.current += ((talking ? 1 : 0.15) - handLift.current) * 0.06;
-        drawDeskProps(ctx, { cx: W / 2, deskY: STUDIO_VIDEO.seat.deskY, t, lift: handLift.current, look });
-      }
+      // script pages (older sprites: over the desk edge) and the thin desk mic beside her
+      if (lockS && !panel && sA) drawDeskProps(ctx, { cx: W / 2, deskY: STUDIO_VIDEO.seat.deskY, part: handsA ? "mic" : "all" });
       applyLighting(ctx, W, H, d.lighting, act.cx);
       const shade = ctx.createLinearGradient(0, H * 0.7, 0, H);
       shade.addColorStop(0, "rgba(0,0,0,0)"); shade.addColorStop(1, "rgba(0,0,0,0.55)");

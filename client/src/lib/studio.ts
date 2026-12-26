@@ -95,6 +95,9 @@ export const defaultAvatarB: Avatar = { skin: "#6e4429", hair: "#120c08", shirt:
 
 export type StockPresenter = { id: string; url: string; gender: "m" | "f"; label: string; name: string; fullName: string; title: string };
 export const PRESENTERS: StockPresenter[] = [
+  { id: "saba", url: "./presenters/saba.jpg", gender: "f", name: "ሳባ", fullName: "ሳባ ተስፋዬ", title: "ዋና የዜና አቅራቢ", label: "ሹሩባ · ቀይ ወይን ጠጅ ኮት" },
+  { id: "meron", url: "./presenters/meron.jpg", gender: "f", name: "ሜሮን", fullName: "ሜሮን ታደሰ", title: "የዜና አቅራቢ", label: "ሞገዳማ ፀጉር · አረንጓዴ ኮት" },
+  { id: "kalkidan", url: "./presenters/kalkidan.jpg", gender: "f", name: "ቃልኪዳን", fullName: "ቃልኪዳን በላይ", title: "የዜና አቅራቢ", label: "የተሰበሰበ ፀጉር · ጥቁር ሰማያዊ ኮት" },
   { id: "selam", url: "./presenters/selam.jpg", gender: "f", name: "ሰላም", fullName: "ሰላም ታደሰ", title: "የዜና አቅራቢ", label: "ሹሩባ · ጥቁር ኮት" },
   { id: "betelhem", url: "./presenters/betelhem.jpg", gender: "f", name: "ቤተልሔም", fullName: "ቤተልሔም ወይንሸት", title: "ዋና የዜና አቅራቢ", label: "ከርል ፀጉር · ቀይ ኮት" },
   { id: "rahel", url: "./presenters/rahel.jpg", gender: "f", name: "ራሔል", fullName: "ራሔል አበበ", title: "የውጭ ዜና አቅራቢ", label: "የተሰበሰበ ፀጉር · ሰማያዊ ኮት" },
@@ -108,7 +111,7 @@ export const PRESENTERS: StockPresenter[] = [
 // older presenter ids → the current anchors (saved projects keep working)
 const RETIRED: Record<string, string> = { f1: "selam", f2: "betelhem", f3: "rahel", f4: "marta", f5: "nardos", f6: "priya", m1: "dawit", m2: "samuel", m3: "arjun", m4: "samuel", m5: "dawit" };
 export const presenterId = (id?: string) => (id && RETIRED[id]) || id;
-export const DEFAULT_A = "selam", DEFAULT_B = "dawit";
+export const DEFAULT_A = "saba", DEFAULT_B = "dawit";
 export const stockOf = (id?: string) => PRESENTERS.find((p) => p.id === presenterId(id));
 /** How the anchors appear: fast photo cards with a voice wave, seated in the 3-D studio, or a real talking-avatar video. */
 export type AnchorView = "wave" | "scene" | "ai";
@@ -156,7 +159,10 @@ export type Backdrop = { id: string; url: string; label: string; swatch: string;
 export const STUDIO_VIDEO = { id: "mizan-studio-9x16", url: "./backdrops/mizan-studio-9x16.webm", poster: "./backdrops/mizan-studio-9x16-poster.jpg", w: 1080, h: 1920, dur: 44.482, fps: 479 / 44.482,
   /** seated anchor in this studio (720×1280 layout units): sits behind the film's own desk (top edge y=795), drawn 500 px
    *  tall (~58 % of the usual 860) so her head stays below the overhead ሚዛን ሚዲያ sign (ends y≈400) and clear of the side walls */
-  seat: { deskY: 795, ph: 500 } };
+  seat: { deskY: 795, ph: 500 },
+  /** presenters photographed with real arms and clasped hands: hair top at y=430 (clear of the sign), hands resting on
+   *  the desk top (y≈798); the whole figure is drawn, nothing clipped */
+  handsSeat: { headY: 430, handsY: 798 } };
 export const isLockedStudio = (d: { backdrop?: string; studio: string; bgVideoUrl?: string }) => (d.backdrop ?? defaultBackdrop(d.studio)) === STUDIO_VIDEO.id && !d.bgVideoUrl;
 export const BACKDROPS: Backdrop[] = [
   { id: STUDIO_VIDEO.id, url: STUDIO_VIDEO.url, thumb: STUDIO_VIDEO.poster, label: "ሚዛን ሚዲያ — 9:16 3D ስቱዲዮ (ቪዲዮ)", swatch: "#0c2a5c" },

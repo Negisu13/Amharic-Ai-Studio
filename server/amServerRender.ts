@@ -15,7 +15,7 @@ const createCanvas = (w: number, h: number) => NC!.createCanvas(w, h);
 const loadImage = (f: string) => NC!.loadImage(f);
 import { bumperFile } from "./bumpers";
 import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreens";
-import { drawDeskProps, deskLookFrom } from "@shared/deskProps";
+import { drawDeskProps } from "@shared/deskProps";
 
 const W = 720, H = 1280, FPS = 24;
 const PAD = 1.08, BW = Math.round(W * PAD / 2) * 2, BH = Math.round(H * PAD / 2) * 2;   // base stills are a bit larger: slow camera drift by cropping
@@ -178,7 +178,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
     const LOCK = studioV ? { w: 1080, h: 1920, dur: (await probe(studioV)).dur || 44.482 } : null;
     const bdImg = !LOCK && fs.existsSync(backdrop) ? await loadImage(backdrop) : null;
     const SY = LOCK ? 138 : 0, SEAT = { deskY: 795, ph: 500 }; // same numbers as STUDIO_VIDEO.seat in the client
-    type Frame = { base: string; mouth: Record<string, { on: string; off: string; x: number; y: number }>; blink: Record<string, { on: string; off: string; x: number; y: number }>; hands?: { on: string; off: string } };
+    type Frame = { base: string; mouth: Record<string, { on: string; off: string; x: number; y: number }>; blink: Record<string, { on: string; off: string; x: number; y: number }> };
     const frames: Record<"wide" | "close", Frame> = {} as any;
     for (const fr of ["wide", "close"] as const) {
       const c = createCanvas(BW, BH), x = c.getContext("2d");
@@ -194,18 +194,25 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
         // (top edge y=795), static camera; otherwise the usual close / wide framing
         const seat = LOCK && people.length === 1;
         const offX = (BW - W) / 2, offY = Math.round((BH - H) * 0.35);
-        const sc = seat ? SEAT.ph / 860 * (860 / m.h) : (fr === "close" ? 1.05 : 0.78) * (people.length > 1 ? 0.8 : 1) * (BW / 720);
+        // presenters with real arms and clasped hands: the whole figure, hair top at y=430, hands on the desk top (y≈798)
+        const hands = seat && !!m.hands, hph = hands ? (798 - 430) / (((m.handsBottom ?? m.h) - m.headTop) / m.h) : 0;
+        const sc = hands ? hph / m.h : seat ? SEAT.ph / 860 * (860 / m.h) : (fr === "close" ? 1.05 : 0.78) * (people.length > 1 ? 0.8 : 1) * (BW / 720);
         const sw = m.w * sc, sh = m.h * sc;
         const cx = seat ? offX + W / 2 - (m.cx - m.w / 2) * sc : people.length > 1 ? (k === 0 ? BW * 0.3 : BW * 0.7) : BW / 2;
         // the face sits in the upper third, clear of the subtitles and the headline box
-        const ax = Math.round(cx - sw / 2), ay = seat ? Math.round(offY + SEAT.deskY - (860 - 18) * (SEAT.ph / 860)) : Math.round((fr === "close" ? BH * 0.285 : BH * 0.30) - m.mouthC[1] * sc);
+        const ax = Math.round(cx - sw / 2), ay = hands ? Math.round(offY + 430 - (m.headTop / m.h) * hph) : seat ? Math.round(offY + SEAT.deskY - (860 - 18) * (SEAT.ph / 860)) : Math.round((fr === "close" ? BH * 0.285 : BH * 0.30) - m.mouthC[1] * sc);
         const img = await loadImage(path.join(PUB, "studio", `${pid}-base.webp`));
         // fade the waist into the studio
         const tmp = createCanvas(Math.round(sw), Math.round(sh)), tx = tmp.getContext("2d");
         tx.drawImage(img, 0, 0, sw, sh); tx.globalCompositeOperation = "destination-in";
-        if (seat) { const cut = offY + SEAT.deskY - ay; tx.fillStyle = "#000"; tx.fillRect(0, 0, sw, Math.max(0, cut)); } // hidden behind the desk
+        if (hands) { tx.fillStyle = "#000"; tx.fillRect(0, 0, sw, sh); } // whole figure, nothing clipped
+        else if (seat) { const cut = offY + SEAT.deskY - ay; tx.fillStyle = "#000"; tx.fillRect(0, 0, sw, Math.max(0, cut)); } // hidden behind the desk
         else { const g = tx.createLinearGradient(0, sh * 0.62, 0, sh); g.addColorStop(0, "rgba(0,0,0,1)"); g.addColorStop(1, "rgba(0,0,0,0)"); tx.fillStyle = g; tx.fillRect(0, 0, sw, sh); }
+        // script pages on the desk (under her hands) and the thin desk mic — the same drawing as the phone preview
+        const props = (part: "papers" | "mic" | "all") => { x.save(); x.translate(offX, offY); drawDeskProps(x, { cx: W / 2, deskY: SEAT.deskY, part }); x.restore(); };
+        if (hands) props("papers");
         x.drawImage(tmp, ax, ay);
+        if (seat) props(hands ? "mic" : "all");
         const key = k === 0 ? "A" : "B";
         for (const part of ["mouth", "blink"] as const) {
           const src = path.join(PUB, "studio", `${pid}-${part === "mouth" ? "base-mouth" : "blink"}.webp`); if (!fs.existsSync(src)) continue;
@@ -215,15 +222,6 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
           const fOn = path.join(dir, `${fr}-${key}-${part}.png`), fOff = path.join(dir, `${fr}-${key}-${part}-off.png`); save(on, fOn); save(off, fOff);
           const pos = part === "mouth" ? m.poses.base.mouth : m.poses.base.eyes;
           fx[part][key] = { on: fOn, off: fOff, x: Math.round(ax + pos[0] * sc), y: Math.round(ay + pos[1] * sc) };
-        }
-        if (seat) {
-          // forearms + hands on printed script pages and a thin desk mic — the same drawing as the phone preview; two
-          // full-frame layers (hands resting / lifted a little) switched by the voice for subtle reading gestures
-          const nat = createCanvas(m.w, m.h), nx = nat.getContext("2d"); nx.drawImage(img, 0, 0, m.w, m.h);
-          const px = (xx: number, yy: number) => { const p = nx.getImageData(Math.max(0, Math.min(m.w - 1, xx)), Math.max(0, Math.min(m.h - 1, yy)), 1, 1).data; return p[3] > 200 ? [p[0], p[1], p[2]] as [number, number, number] : null; };
-          const look = deskLookFrom(px, m);
-          const st = (lift: number, t: number, f: string) => { const hc = createCanvas(BW, BH), hx = hc.getContext("2d"); hx.translate(offX, offY); drawDeskProps(hx, { cx: W / 2, deskY: SEAT.deskY, t, lift, look }); save(hc, f); return f; };
-          fx.hands = { off: st(0.15, 0, path.join(dir, `${fr}-hands-rest.png`)), on: st(1, 0.75, path.join(dir, `${fr}-hands-lift.png`)) };
         }
       }
       save(c, fx.base); frames[fr] = fx;
@@ -409,13 +407,6 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       } else {
         const fr = s.kind === "wide" ? frames.wide : frames.close;
         let cur = img(fr.base);
-        if (fr.hands) {
-          // reading gestures: hands lift a little while she speaks (voice loudness smoothed over ~0.8 s)
-          const open = await mouthTrack(voice, s.t0, n), w = Math.round(FPS * 0.4);
-          const g = open.map((_, f) => { let c = 0, k = 0; for (let j = Math.max(0, f - w); j <= Math.min(n - 1, f + w); j++) { k++; if (open[j]) c++; } return c / Math.max(1, k) > 0.3; });
-          const tf = path.join(dir, `h${i}.txt`); fs.writeFileSync(tf, track(fr.hands.on, fr.hands.off, g));
-          const hk = inp(["-f", "concat", "-safe", "0", "-i", tf]); fl.push(`[${hk}:v]fps=${FPS},format=rgba[hd]`, `[${cur}][hd]overlay=0:0:eof_action=pass[xh]`); cur = "xh";
-        }
         for (const key of ["A", "B"]) {
           const mo = fr.mouth[key], bl = fr.blink[key];
           if (mo) {

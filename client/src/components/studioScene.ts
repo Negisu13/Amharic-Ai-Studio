@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import { canvasUrl } from "@/lib/studio";
 
 export type PoseMeta = { mouth: [number, number]; eyes: [number, number] };
-export type PresenterMeta = { w: number; h: number; poses: { base: PoseMeta; gest: PoseMeta; point?: PoseMeta }; neck: number; headTop: number; cx: number; mouthC: [number, number] };
+export type PresenterMeta = { w: number; h: number; poses: { base: PoseMeta; gest: PoseMeta; point?: PoseMeta }; neck: number; headTop: number; cx: number; mouthC: [number, number];
+  /** waist-up photo with real arms and clasped hands (rests them on the desk); sway: head-motion factor */
+  hands?: boolean; sway?: number };
 export type Pose = "base" | "gest" | "point";
 export type DeskMeta = { w: number; h: number; top: number };
 export type StudioMeta = Record<string, PresenterMeta> & { _desks?: Record<string, DeskMeta> };
@@ -14,7 +16,7 @@ export type DeskAssets = { id: string; meta: DeskMeta; img: HTMLImageElement };
 
 let metaPromise: Promise<StudioMeta> | null = null;
 function loadMeta() {
-  if (!metaPromise) metaPromise = fetch(canvasUrl("./studio/meta.json") + "?v=13", { cache: "no-cache" }).then((r) => r.json()).catch(() => { metaPromise = null; return {} as StudioMeta; });
+  if (!metaPromise) metaPromise = fetch(canvasUrl("./studio/meta.json") + "?v=14", { cache: "no-cache" }).then((r) => r.json()).catch(() => { metaPromise = null; return {} as StudioMeta; });
   return metaPromise;
 }
 const imgCache = new Map<string, Promise<HTMLImageElement>>();
@@ -167,7 +169,7 @@ export function drawStudioPeople(ctx: CanvasRenderingContext2D, W: number, t: nu
     const neckY = m.neck;
     // head motion: talking = gentle sway + emphasis; listening = slow nods
     const vv = Math.max(0, voice);
-    const ang = ((sl.speaking ? Math.sin(t * 1.9 + sl.phase) * 1.4 + Math.sin(t * 5.1) * vv * 2.6 : Math.sin(t * 0.9 + sl.phase) * 0.6) + (sl.look || 0)) * (Math.PI / 180);
+    const ang = (m.sway ?? 1) * ((sl.speaking ? Math.sin(t * 1.9 + sl.phase) * 1.4 + Math.sin(t * 5.1) * vv * 2.6 : Math.sin(t * 0.9 + sl.phase) * 0.6) + (sl.look || 0)) * (Math.PI / 180);
     const nod = sl.listening ? Math.max(0, Math.sin(t * 2.2 + sl.phase)) * 5 : sl.speaking ? Math.sin(t * 3.3) * vv * 7 : 0;
     const br = Math.sin(t * 1.4 + sl.phase) * 1.2;
     // build the posed person in local pixels (body static, head rotated around the neck pivot)
