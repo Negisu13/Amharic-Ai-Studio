@@ -442,6 +442,28 @@ Return ONE JSON object: {"topic":"...","script":${sb.shape},"check":${cb.shape},
     if (!fs.existsSync(f)) return res.status(404).json({ message: "not found" });
     res.download(f, name);
   });
+  // Share copy: Chrome on Android shares at most 50 MB of files, so a bigger video gets a same-size (1080×1920 stays
+  // 1080×1920) copy whose bitrate is set to land near 40 MB. Smaller videos are shared as they are.
+  const SHARE_MAX = 47 * 1024 * 1024, shareJobs = new Map<string, Promise<string>>();
+  app.get("/api/share-copy/:name", async (req, res) => {
+    const name = path.basename(req.params.name), f = path.join(MEDIA, name);
+    if (!fs.existsSync(f)) return res.status(404).json({ message: "not found" });
+    if (fs.statSync(f).size <= SHARE_MAX) return res.json({ name });
+    const out = name.replace(/\.mp4$/i, "") + "-share.mp4", of = path.join(MEDIA, out);
+    if (fs.existsSync(of) && fs.statSync(of).size > 1000) return res.json({ name: out });
+    if (!shareJobs.has(out)) shareJobs.set(out, (async () => {
+      const dur = await new Promise<number>((ok) => { const p = spawn("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]); let o = ""; p.stdout.on("data", (d) => (o += d)); p.on("close", () => ok(Number(o) || 60)); p.on("error", () => ok(60)); });
+      const vk = Math.max(1200, Math.floor((40 * 8 * 1024) / Math.max(1, dur) - 160)); // kbit/s for the picture
+      const tmp = of + ".part.mp4";
+      await new Promise<void>((ok, bad) => {
+        const p = spawn("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", "-i", f, "-c:v", "libx264", "-preset", "veryfast", "-b:v", `${vk}k`, "-maxrate", `${Math.round(vk * 1.25)}k`, "-bufsize", `${vk * 2}k`,
+          "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", tmp]);
+        let e = ""; p.stderr.on("data", (d) => (e += d)); p.on("error", bad); p.on("close", (c) => (c === 0 ? ok() : bad(new Error(e.slice(-200)))));
+      });
+      fs.renameSync(tmp, of); return out;
+    })().finally(() => shareJobs.delete(out)));
+    try { res.json({ name: await shareJobs.get(out)! }); } catch (e: any) { res.status(500).json({ message: String(e?.message || e) }); }
+  });
 
   app.get("/api/projects", async (_req, res) => res.json(await storage.listProjects()));
   app.get("/api/projects/:id", async (req, res) => {

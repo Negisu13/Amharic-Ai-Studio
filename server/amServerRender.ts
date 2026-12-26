@@ -448,7 +448,9 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
         fl.push(`[${sk}:v]fps=${FPS},setsar=1,trim=end_frame=${n},setpts=PTS-STARTPTS[stu]`, `[gfx]scale=${LOCK.w}:${LOCK.h}:flags=lanczos[g2]`, `[stu][g2]overlay=0:0[cmp]`);
         if (lk >= 0) fl.push(`[${lk}:v]loop=loop=-1:size=1:start=0,setpts=N/(${FPS}*TB),trim=end_frame=${n},format=rgba[lg]`, `[cmp][lg]overlay=${LOCK.w - 36 - LOGO_PX}:36,format=yuv420p[v]`);
         else fl.push(`[cmp]format=yuv420p[v]`);
-        await ff([...ins, "-filter_complex", fl.join(";"), "-map", "[v]", "-frames:v", String(n), "-an", ...ENC_HQ, "-profile:v", "high", out]);
+        // sharp, but capped so the finished video stays shareable from a phone (Android shares ≤50 MB)
+        const vk = Math.round(Math.max(3500, Math.min(9000, (40 * 8 * 1024) / Math.max(10, total + 16))));
+        await ff([...ins, "-filter_complex", fl.join(";"), "-map", "[v]", "-frames:v", String(n), "-an", ...ENC_HQ, "-maxrate", `${vk}k`, "-bufsize", `${vk * 2}k`, "-profile:v", "high", out]);
         return out;
       }
       fl.push(`[${v}][${kc}]overlay=0:0[ch]`, `[ch][${kt}]overlay=x='${W}-mod((t+${s.t0.toFixed(3)})*${speed},${span})':y=${(job as any).tickerY ?? 908},format=yuv420p[v]`);

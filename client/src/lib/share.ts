@@ -19,19 +19,22 @@ export async function shareVideoFile(name: string, caption: string): Promise<{ o
   }
 }
 
-/** Downloads the finished video into memory ahead of time, so the share tap needs no await (see shareReadyFile). */
+/** Downloads the finished video into memory ahead of time, so the share tap needs no await (see shareReadyFile).
+ *  Chrome on Android shares at most 50 MB: a bigger video is fetched as the server's share-size copy (still 1080×1920). */
 export async function prefetchVideoFile(name: string): Promise<File | null> {
   try {
-    const r = await fetch(`${API_BASE}/api/download/${encodeURIComponent(name)}`);
+    let use = name;
+    try { const c = await fetch(`${API_BASE}/api/share-copy/${encodeURIComponent(name)}`); if (c.ok) use = (await c.json()).name || name; } catch { /* share the original */ }
+    const r = await fetch(`${API_BASE}/api/download/${encodeURIComponent(use)}`);
     if (!r.ok) return null;
     const blob = await r.blob();
-    return new File([blob], name.endsWith(".mp4") ? name : `${name}.mp4`, { type: blob.type || "video/mp4" });
+    return new File([blob], name.endsWith(".mp4") ? name : `${name}.mp4`, { type: "video/mp4" });
   } catch { return null; }
 }
 /** Share with the file already in memory: navigator.share is the FIRST call in the tap (no await before it), otherwise
  *  Android refuses with "Permission denied". If sharing is blocked or not possible, the video is downloaded and the caption
  *  copied instead — never a dead end. */
-export function shareReadyFile(file: File | null, name: string, caption: string): Promise<{ ok: boolean; fallback?: boolean; message: string }> {
+export function shareReadyFile(file: File | null, name: string, caption: string, pending = false): Promise<{ ok: boolean; fallback?: boolean; pending?: boolean; message: string }> {
   const nav: any = navigator;
   const copy = () => { try { void nav.clipboard?.writeText(caption).catch(() => {}); } catch { /* clipboard blocked */ } };
   const fallback = () => {
@@ -39,6 +42,8 @@ export function shareReadyFile(file: File | null, name: string, caption: string)
     try { const a = document.createElement("a"); a.href = `${API_BASE}/api/download/${encodeURIComponent(name)}`; a.download = name; document.body.appendChild(a); a.click(); a.remove(); } catch { /* ignore */ }
     return { ok: false, fallback: true, message: "ቪዲዮው ወርዷል፤ መግለጫው ተቀድቷል — TikTok / YouTube / Instagram / Facebook ከፍተው ቪዲዮውን ይጫኑና መግለጫውን ይለጥፉ።" };
   };
+  // still being prepared: never download instead — the share sheet opens with the next tap
+  if (!file && pending && nav.share) { copy(); return Promise.resolve({ ok: false, pending: true, message: "ቪዲዮው ለማጋራት እየተዘጋጀ ነው… «ዝግጁ ነው» ሲል አጋራን እንደገና ይንኩ።" }); }
   let can = false;
   try { can = !!(file && nav.share && (!nav.canShare || nav.canShare({ files: [file] }))); } catch { can = false; }
   if (!can) return Promise.resolve(fallback());

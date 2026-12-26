@@ -186,9 +186,11 @@ export default function Home() {
   const [renderP, setRenderP] = useState<number | null>(null);
   const [renderStage, setRenderStage] = useState("");
   // finished video kept in memory, so the share tap can call navigator.share immediately (Android "Permission denied" fix)
-  const readyFile = useRef<{ name: string; file: File | null } | null>(null);
-  const prefetchShare = (name: string) => { if (!name || readyFile.current?.name === name) return; readyFile.current = { name, file: null };
-    void prefetchVideoFile(name).then((f) => { if (readyFile.current?.name === name) readyFile.current = { name, file: f }; }); };
+  const readyFile = useRef<{ name: string; file: File | null; busy?: boolean; asked?: boolean } | null>(null);
+  const prefetchShare = (name: string) => { if (!name || readyFile.current?.name === name) return; readyFile.current = { name, file: null, busy: true };
+    void prefetchVideoFile(name).then((f) => { if (readyFile.current?.name === name) { const waiting = !!readyFile.current.asked; readyFile.current = { name, file: f, busy: false }; if (waiting && f) toast({ title: "ዝግጁ ነው ✅", description: "አሁን «አጋራ»ን ይንኩ — የማጋሪያ ዝርዝሩ ይከፈታል።" }); } }); };
+  /** the in-memory file for this video, and whether it is still being prepared (then the tap waits instead of downloading) */
+  const shareFile = (name: string) => { const r = readyFile.current; if (r?.name !== name) { prefetchShare(name); if (readyFile.current) readyFile.current.asked = true; return { file: null, pending: true }; } if (r.busy) r.asked = true; return { file: r.file, pending: !!r.busy }; };
   const cancelRender = useRef(false);
   const [download, setDownload] = useState<string>("");
   const preview = useRef<PreviewHandle>(null);
@@ -1733,7 +1735,7 @@ export default function Home() {
             <div className="flex flex-wrap gap-2">
               <Button onClick={renderVideo} disabled={renderP !== null || !cgToken} title={cgToken ? "" : "TikTok የሕግ ፍተሻ አልፏል? — በላይ ያለውን ፍተሻ አስኪድ"} data-testid="button-render">{renderP !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Film className="h-4 w-4" />} ቪዲዮውን አዘጋጅ</Button>
               {download && <a href={download} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground" data-testid="link-download"><Download className="h-4 w-4" /> ቪዲዮውን አውርድ</a>}
-              {downloadName && <Button onClick={async () => { const pc = externalReady && postMeta ? postMeta : c; const r = await shareReadyFile(readyFile.current?.name === downloadName ? readyFile.current.file : null, downloadName, `${pc?.caption || ""}\n\n${(pc?.hashtags || []).join(" ")}`.trim()); toast({ title: r.ok ? "ማጋራት" : r.fallback ? "ቪዲዮው ወርዷል ✅" : "ማጋራት", description: r.message }); }} data-testid="button-share-video"><Send className="h-4 w-4" /> ወደ TikTok አጋራ</Button>}
+              {downloadName && <Button onClick={async () => { const pc = externalReady && postMeta ? postMeta : c; const sf = shareFile(downloadName); const r = await shareReadyFile(sf.file, downloadName, `${pc?.caption || ""}\n\n${(pc?.hashtags || []).join(" ")}`.trim(), sf.pending); toast({ title: r.ok ? "ማጋራት" : r.pending ? "ትንሽ ይጠብቁ…" : r.fallback ? "ቪዲዮው ወርዷል ✅" : "ማጋራት", description: r.message }); }} data-testid="button-share-video"><Send className="h-4 w-4" /> ወደ TikTok አጋራ</Button>}
               {(c || externalReady) && <Button variant="secondary" onClick={() => { const pc = (externalReady && postMeta ? postMeta : c)!; copy(`${pc.caption}\n\n${pc.hashtags.join(" ")}`); }} data-testid="button-copy-caption"><Copy className="h-4 w-4" /> መግለጫ ቅዳ</Button>}
               <a href="https://www.tiktok.com/upload" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-secondary" data-testid="link-tiktok"><ExternalLink className="h-4 w-4" /> TikTok ላይ ክፈት</a>
               {s && <PublishToSite make={siteDraft} />}
@@ -1957,8 +1959,9 @@ export default function Home() {
                   <Button key={p} variant="secondary" onClick={async () => {
                     // YouTube shows a title field: put the title first; the others take caption + hashtags
                     const txt = `${p === "YouTube Shorts" && postMeta.title ? `${postMeta.title}\n\n` : ""}${postMeta.caption}\n\n${postMeta.hashtags.join(" ")}${p === "YouTube Shorts" ? " #Shorts" : ""}`.trim();
-                    const r = await shareReadyFile(readyFile.current?.name === postMeta.name ? readyFile.current.file : null, postMeta.name, txt);
-                    if (r.ok || r.fallback || r.message) toast({ title: r.ok ? `${p} ምረጥ` : r.fallback ? "ቪዲዮው ወርዷል ✅" : "ማጋራት", description: r.ok ? `በማጋሪያው ዝርዝር ውስጥ ${p}ን ምረጥ፤ መግለጫው ተቀድቷል — ለጥፈው።` : r.message });
+                    const sf = shareFile(postMeta.name);
+                    const r = await shareReadyFile(sf.file, postMeta.name, txt, sf.pending);
+                    if (r.ok || r.fallback || r.message) toast({ title: r.ok ? `${p} ምረጥ` : r.pending ? "ትንሽ ይጠብቁ…" : r.fallback ? "ቪዲዮው ወርዷል ✅" : "ማጋራት", description: r.ok ? `በማጋሪያው ዝርዝር ውስጥ ${p}ን ምረጥ፤ መግለጫው ተቀድቷል — ለጥፈው።` : r.message });
                     if (r.ok) markManual(p);
                   }} data-testid={`button-post-${p.split(" ")[0].toLowerCase()}`}><Send className="h-4 w-4" /> {p}</Button>
                 ))}

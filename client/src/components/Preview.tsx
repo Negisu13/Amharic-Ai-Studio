@@ -1331,7 +1331,9 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     let cfg: any = null;
     const SC = isLockedStudio(d) ? STUDIO_VIDEO.w / W : 1, OW = W * SC, OH = H * SC; // locked studio: native 1080×1920, high bitrate
     for (const codec of SC > 1 ? ["avc1.640028", "avc1.4d0028", "avc1.640032", "avc1.4d0032"] : ["avc1.4d0028", "avc1.42001f", "avc1.640028", "avc1.42002a"]) {
-      const c = { codec, width: OW, height: OH, bitrate: SC > 1 ? 12_000_000 : 3_500_000, framerate: 30, avc: { format: "avc" as const } };
+      // 1080p: as sharp as fits in a shareable file (Android shares ≤50 MB): ~40 MB over the whole video, 4–9 Mbps
+      const br = SC > 1 ? Math.round(Math.max(4_000_000, Math.min(9_000_000, (40 * 8 * 1024 * 1024) / Math.max(10, duration() + 16)))) : 3_500_000;
+      const c = { codec, width: OW, height: OH, bitrate: br, framerate: 30, avc: { format: "avc" as const } };
       try { if ((await VE.isConfigSupported(c)).supported) { cfg = c; break; } } catch { /* next */ }
     }
     if (!cfg) return null;
