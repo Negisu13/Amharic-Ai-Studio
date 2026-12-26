@@ -549,11 +549,12 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const sg = segIdx >= 0 ? d.segments[segIdx] : undefined;
       const sp = d.studio === "panel" ? sg?.speaker || "A" : "A";
       const panel = d.studio === "panel";
-      const hasEv = evList.length > 0;
+      const lockS = isLockedStudio(d); // locked studio film: static camera, anchor seated at the film's own desk
+      const hasEv = evList.length > 0 && !lockS;
       // over-the-shoulder news screen: evidence photos, otherwise the B-roll for this part of the story
       const brl = imgs.current.broll || [];
       const brlAt = (i: number) => { for (let k = Math.max(0, i); k >= 0; k--) if (brl[k]) return brl[k]; return brl.find(Boolean) || null; };
-      const scrB = !hasEv && brl.some(Boolean) && d.studio !== "panel" ? brlAt(segIdx) : null;
+      const scrB = !hasEv && !lockS && brl.some(Boolean) && d.studio !== "panel" ? brlAt(segIdx) : null;
       const hasScr = hasEv || !!scrB;
       const ph = panel ? (hasEv ? 620 : 650) : hasScr ? 800 : 860;
       const cxA = panel ? (hasEv ? 158 : 196) : hasScr ? 478 : W / 2, cxB = hasEv ? 562 : 524;
@@ -619,11 +620,17 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         if (sf) cover(ctx, sf as any, 0, 0, W, H, 1.1); else { ctx.fillStyle = "#06090f"; ctx.fillRect(0, 0, W, H); }
         ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0, 0, W, H);
       }
+      if (lockS) shot = { s: 1, fx: W / 2, fy: H * 0.4 };
       ctx.save(); applyShot(ctx, W, H, shot, 0.55);
       ctx.filter = "blur(1.5px)"; drawBackground(ctx, t, d, false, !!scrB); ctx.filter = "none";
       ctx.restore();
-      ctx.save(); applyShot(ctx, W, H, shot, 1);
-      drawStudioPeople(ctx, W, t, voice, playing, layout, desk, LIGHTING[d.lighting || "studio"]?.color || null, accent, FONT);
+      ctx.save();
+      if (lockS && !panel) {
+        // smaller and lower: the anchor sits behind the studio film's desk; the overhead sign and both side walls stay clear
+        const g = STUDIO_VIDEO.seat.ph / 860;
+        ctx.transform(g, 0, 0, g, W / 2 - g * W / 2, STUDIO_VIDEO.seat.deskY - g * FRONT_Y);
+      } else applyShot(ctx, W, H, shot, 1);
+      drawStudioPeople(ctx, W, t, voice, playing, layout, lockS ? null : desk, LIGHTING[d.lighting || "studio"]?.color || null, accent, FONT);
       ctx.restore();
       applyLighting(ctx, W, H, d.lighting, act.cx);
       const shade = ctx.createLinearGradient(0, H * 0.7, 0, H);
@@ -986,7 +993,21 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     }
 
     // lower third (solo/news)
-    if (d.style.lowerName && d.studio !== "panel" && !hideCenter && !fullOn) {
+    if (d.style.lowerName && d.studio !== "panel" && !hideCenter && !fullOn && isLockedStudio(d)) {
+      // compact name tag, bottom-left: under the left wall (ends y≈735), over the desk edge — never on her chest
+      const y = 744;
+      ctx.font = `700 22px ${FONT}`; ctx.textBaseline = "middle";
+      const nw = Math.max(ctx.measureText(d.style.lowerName).width, 120) + 30;
+      ctx.fillStyle = "#ffffff"; roundRect(ctx, 24, y, nw, 36, 5); ctx.fill();
+      ctx.fillStyle = accent; ctx.fillRect(24, y, 6, 36);
+      ctx.fillStyle = "#0f3d30"; ctx.fillText(d.style.lowerName, 40, y + 19);
+      if (d.style.lowerRole) {
+        ctx.font = `600 15px ${FONT}`;
+        const rw = ctx.measureText(d.style.lowerRole).width + 24;
+        ctx.fillStyle = "#0f3d30"; roundRect(ctx, 24, y + 38, rw, 24, 5); ctx.fill();
+        ctx.fillStyle = "#fff"; ctx.fillText(d.style.lowerRole, 36, y + 51);
+      }
+    } else if (d.style.lowerName && d.studio !== "panel" && !hideCenter && !fullOn) {
       const y = (scene ? FRONT_Y - 150 : cy + r + 50) - Math.round(stackGeom(d, ov, W, H).lift * 0.98);
       ctx.font = `700 34px ${FONT}`;
       const nw = Math.max(ctx.measureText(d.style.lowerName).width, 200) + 50;

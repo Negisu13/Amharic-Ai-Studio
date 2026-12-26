@@ -728,7 +728,7 @@ export default function Home() {
     const ov = overlayOf(d);
     const body = {
       segments: d.segments.map((g) => ({ text: g.text, start: g.start, end: g.end, speaker: g.speaker, kind: g.kind, ...(g.words ? { words: g.words.map(([a, b]) => [+a.toFixed(2), +b.toFixed(2)]) } : {}) })), duration: d.duration, audioUrl: d.audioUrl,
-      headline: (s0.title || d.topic || "").trim(), tag: "ዜና", live: "ቀጥታ ዘገባ", tickerLabel: d.tickerLabel || "ሰበር ዜና", ticker: ov.ticker ? (d.tickerItems || []).slice(0, 8) : [], brand: "ሚዛን ሚዲያ",
+      headline: (s0.title || d.topic || "").trim(), tag: "ዜና", live: "ቀጥታ ዘገባ", tickerLabel: d.tickerLabel || "ሰበር ዜና", ticker: ov.ticker ? (d.tickerItems || []).slice(0, 8) : [], brand: "ሚዛን ሚዲያ", nameA: d.style.lowerName || "", roleA: d.style.lowerRole || "",
       backdrop: seated ? LIVE_STUDIO_URL : backdropUrl(d), seated: seated || d.presenterMode === "none",
       presenterA: presenterId(d.stockA) || DEFAULT_A, presenterB: presenterId(d.stockB) || DEFAULT_B, panel: d.studio === "panel",
       pictures: [...(d.evidence || []).map((e) => e.url), ...(d.showBroll !== false ? d.broll || [] : [])].filter(Boolean).slice(0, 12),

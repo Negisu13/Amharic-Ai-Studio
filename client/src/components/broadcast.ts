@@ -1,6 +1,6 @@
 // Broadcast overlay for TikTok Mizan: brand logo (top-right), live clock + Ethiopian date,
 // weather strip for major Ethiopian cities, and a red/yellow scrolling breaking-news ticker.
-import { type ProjectData, bi, langShow, introOf, INTRO_DUR, realOther, hookSecsOf } from "@/lib/studio";
+import { type ProjectData, bi, langShow, introOf, INTRO_DUR, realOther, hookSecsOf, isLockedStudio } from "@/lib/studio";
 
 export type Weather = { cities: { name: string; temp: number; text: string }[]; observed_at: string };
 type Ov = { logo: boolean; brandText: string; clock: boolean; weather: boolean; ticker: boolean };
@@ -55,11 +55,15 @@ export const SAFE_LIFT = 214;
 /** Top margin that keeps badges and the logo below TikTok's top bar (Following / For You, search). */
 export const safeTop = (d: { safeArea?: boolean }) => ((d.safeArea ?? true) ? 40 : 0);
 export function stackGeom(d: ProjectData, ov: { ticker: boolean; weather: boolean }, W: number, H: number) {
-  const safe = d.safeArea ?? true, lift = safe ? SAFE_LIFT : 0, tickH = 84, tabH = 34;
-  const ty = H - 34 - lift - tickH;
-  const wy = ov.ticker ? ty - tabH - 38 : H - 52 - lift;
-  const top = ov.weather ? wy : ov.ticker ? ty - tabH : H - 34 - lift;
-  return { lift, tickH, tabH, ty, wy, top, rightPad: safe ? 104 : 0 };
+  // locked 9:16 studio: a compact stack (smaller bars, smaller lift) so the whole graphics block stays in the lower
+  // part of the frame and never pushes into the studio / the anchor
+  const compact = isLockedStudio(d);
+  const safe = d.safeArea ?? true, lift = safe ? (compact ? 150 : SAFE_LIFT) : 0, tickH = compact ? 58 : 84, tabH = compact ? 28 : 34, wh = compact ? 30 : 36;
+  const bot = compact ? 24 : 34;
+  const ty = H - bot - lift - tickH;
+  const wy = ov.ticker ? ty - tabH - (wh + 2) : H - 52 - lift;
+  const top = ov.weather ? wy : ov.ticker ? ty - tabH : H - bot - lift;
+  return { lift, tickH, tabH, ty, wy, top, wh, compact, rightPad: safe ? 104 : 0 };
 }
 const ETH_C = /[\u1200-\u139f\u2d80-\u2ddf\uab00-\uab2f]/g;
 const ethOf = (x: string) => { const l = x.replace(/[\s\d!-\/:-@[-`{-~\u1360-\u1368\u00ab\u00bb\u2013-\u201d\u2026]/g, ""); return l.length ? (l.match(ETH_C) || []).length / l.length : 0; };
@@ -193,12 +197,12 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
   const g = stackGeom(d, ov, W, H);
   const { ty, tickH, tabH, lift: lf, rightPad } = g;
   if (ov.weather) {
-    const wy = g.wy, wh = 36, right = W - rightPad;
+    const wy = g.wy, wh = g.wh, right = W - rightPad, cs = g.compact ? 0.84 : 1;
     ctx.fillStyle = "rgba(6,10,22,0.86)"; ctx.fillRect(0, wy, W, wh);
-    ctx.font = `700 18px ${FONT}`;
+    ctx.font = `700 ${Math.round(18 * cs)}px ${FONT}`;
     const lab = bi(d, "የአየር ሁኔታ", "Weather"); const lw = ctx.measureText(lab).width + 24;
     ctx.fillStyle = "#1b4f9c"; ctx.fillRect(0, wy, lw, wh); ctx.fillStyle = "#fff"; ctx.fillText(lab, 12, wy + wh / 2 + 1);
-    const date = dateLabel(d); ctx.font = `600 16px ${FONT}`; const dw = ctx.measureText(date).width + 22;
+    const date = dateLabel(d); ctx.font = `600 ${Math.round(16 * cs)}px ${FONT}`; const dw = ctx.measureText(date).width + 22;
     ctx.fillStyle = "rgba(255,255,255,0.14)"; ctx.fillRect(right - dw, wy, dw, wh); ctx.fillStyle = "#fff"; ctx.fillText(date, right - dw + 11, wy + wh / 2 + 1);
     const cities = weather?.cities || [];
     if (cities.length) {
@@ -210,7 +214,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
       for (let i = 0; i < cities.length; i += 2) if (!fits(cities.slice(i, i + 2).map(line).join("   ·   "), 14)) { per = 1; break; }
       const pages = Math.ceil(cities.length / per), pg = Math.floor(t / 4) % pages, fade = Math.min(1, (t % 4) / 0.35);
       const txt = cities.slice(pg * per, pg * per + per).map(line).join("   ·   ");
-      let fs = 18; while (fs > 12 && !fits(txt, fs)) fs--;
+      let fs = Math.round(18 * cs); while (fs > 11 && !fits(txt, fs)) fs--;
       ctx.save(); ctx.beginPath(); ctx.rect(lw + 6, wy, avail + 12, wh); ctx.clip();
       ctx.globalAlpha = fade; ctx.fillStyle = "#e8eefc"; ctx.font = `600 ${fs}px ${FONT}`; ctx.fillText(txt, lw + 16, wy + wh / 2 + 1); ctx.restore();
     }
@@ -223,19 +227,19 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     // red label tab with pulsing live dot, sitting on the bar
     // while the opening BREAKING NEWS lower-third is up, the crawl is labelled "latest" so the tag is not shown twice
     const label = t < hookSecsOf(d) && !d.tickerLabel ? bi(d, "ትኩስ ዜናዎች", "LATEST") : tickerLabelOf(d), tabY = ty - tabH;
-    ctx.font = `800 21px ${FONT}`;
-    const lw = Math.ceil(ctx.measureText(label).width) + 56;
+    ctx.font = `800 ${g.compact ? 17 : 21}px ${FONT}`;
+    const lw = Math.ceil(ctx.measureText(label).width) + (g.compact ? 44 : 56);
     ctx.fillStyle = "#c4161c"; ctx.fillRect(0, tabY, lw, tabH);
     ctx.beginPath(); ctx.moveTo(lw, tabY); ctx.lineTo(lw + 16, tabY); ctx.lineTo(lw, tabY + tabH); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = "#fff"; ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(t * 3)); ctx.beginPath(); ctx.arc(20, tabY + tabH / 2, 6, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
-    ctx.fillText(label, 36, tabY + tabH / 2 + 1);
+    ctx.fillStyle = "#fff"; ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(t * 3)); ctx.beginPath(); ctx.arc(g.compact ? 16 : 20, tabY + tabH / 2, g.compact ? 5 : 6, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+    ctx.fillText(label, g.compact ? 28 : 36, tabY + tabH / 2 + 1);
     // clock chip in the label row
     if (ov.clock) {
-      ctx.font = `800 21px "Inter", ${FONT}`; const tw = ctx.measureText("00:00").width;
+      ctx.font = `800 ${g.compact ? 17 : 21}px "Inter", ${FONT}`; const tw = ctx.measureText("00:00").width;
       ctx.font = `600 12px ${FONT}`; const sw = ctx.measureText(clockSub(d)).width;
       const cw = tw + sw + 34, cx = right - cw;
       ctx.fillStyle = "#0b0d12"; ctx.fillRect(cx, tabY, cw, tabH);
-      ctx.fillStyle = "#fff"; ctx.font = `800 21px "Inter", ${FONT}`; ctx.fillText(`${hh}${blink}${mi}`, cx + 12, tabY + tabH / 2 + 1);
+      ctx.fillStyle = "#fff"; ctx.font = `800 ${g.compact ? 17 : 21}px "Inter", ${FONT}`; ctx.fillText(`${hh}${blink}${mi}`, cx + 12, tabY + tabH / 2 + 1);
       ctx.font = `600 12px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillText(clockSub(d), cx + 22 + tw, tabY + tabH / 2 + 1);
     }
     // live headlines: one continuous right-to-left crawl of bold Amharic headlines for the whole video,
@@ -244,7 +248,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     if (heads.length) {
       ctx.save();
       ctx.beginPath(); ctx.rect(10, ty, right - 10, tickH - 3); ctx.clip();
-      ctx.font = `800 28px ${FONT}`; ctx.fillStyle = "#111"; ctx.textBaseline = "middle";
+      ctx.font = `800 ${g.compact ? 22 : 28}px ${FONT}`; ctx.fillStyle = "#111"; ctx.textBaseline = "middle";
       const sep = "   ◆   ", sepW = ctx.measureText(sep).width;
       const widths = heads.map((h) => ctx.measureText(h).width), loop = widths.reduce((a, b) => a + b + sepW, 0);
       const speed = 95, off = (t * speed) % loop;
@@ -269,9 +273,9 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     const lines = slides[i];
     let items: { txt: string; fs: number }[] = [];
     if (lines.length > 1) {
-      lines.slice(0, 2).forEach((l, k) => { const f = fitLine(ctx, l, maxW, k === 0 ? [27, 24, 21, 18] : [21, 19, 17, 15], k === 0 ? 800 : 600, FONT); items.push({ txt: f.txt, fs: f.fs }); });
+      lines.slice(0, 2).forEach((l, k) => { const f = fitLine(ctx, l, maxW, g.compact ? (k === 0 ? [20, 18, 16] : [15, 14, 13]) : k === 0 ? [27, 24, 21, 18] : [21, 19, 17, 15], k === 0 ? 800 : 600, FONT); items.push({ txt: f.txt, fs: f.fs }); });
     } else {
-      const f = fitWrap(ctx, lines[0], maxW, [28, 25, 22, 19], 2, 800, FONT); items = f.lines.map((txt) => ({ txt, fs: f.fs }));
+      const f = fitWrap(ctx, lines[0], maxW, g.compact ? [22, 20, 18, 16] : [28, 25, 22, 19], g.compact ? 1 : 2, 800, FONT); items = f.lines.map((txt) => ({ txt, fs: f.fs }));
     }
     const gap = 4, total = items.reduce((n, it) => n + it.fs * 1.2, 0) + gap * (items.length - 1);
     let yy = ty + (tickH - 3 - total) / 2 + 2 + (1 - fin) * 10;

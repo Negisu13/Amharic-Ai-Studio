@@ -28,7 +28,7 @@ type Seg = { text: string; start: number; end: number; speaker?: "A" | "B"; kind
 type Req = {
   segments: Seg[]; duration: number; audioUrl: string;
   headline: string; tag?: string; live?: string; tickerLabel?: string; ticker?: string[]; brand?: string;
-  backdrop?: string; seated?: boolean; presenterA?: string; presenterB?: string; nameA?: string; nameB?: string; panel?: boolean;
+  backdrop?: string; seated?: boolean; presenterA?: string; presenterB?: string; nameA?: string; nameB?: string; roleA?: string; panel?: boolean;
   pictures?: string[]; bgVideoUrl?: string; accent?: string; logo?: boolean; smartCuts?: boolean; camera?: boolean;
   music?: { url?: string; style?: string; volume?: number } | null; bumpers?: boolean; keyFact?: string;
 };
@@ -176,6 +176,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
     const studioV = !bgVid && /\.webm$/i.test(backdrop) && fs.existsSync(backdrop) ? backdrop : "";
     const LOCK = studioV ? { w: 1080, h: 1920, dur: (await probe(studioV)).dur || 44.482 } : null;
     const bdImg = !LOCK && fs.existsSync(backdrop) ? await loadImage(backdrop) : null;
+    const SY = LOCK ? 138 : 0, SEAT = { deskY: 795, ph: 500 }; // same numbers as STUDIO_VIDEO.seat in the client
     type Frame = { base: string; mouth: Record<string, { on: string; off: string; x: number; y: number }>; blink: Record<string, { on: string; off: string; x: number; y: number }> };
     const frames: Record<"wide" | "close", Frame> = {} as any;
     for (const fr of ["wide", "close"] as const) {
@@ -188,16 +189,21 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       const people = [A, B].filter(Boolean);
       for (let k = 0; k < people.length; k++) {
         const pid = people[k], m = meta[pid];
-        const sc = (fr === "close" ? 1.05 : 0.78) * (people.length > 1 ? 0.8 : 1) * (BW / 720);
+        // locked studio film: the same seat as the phone preview — 500 px tall (layout units), behind the film's desk
+        // (top edge y=795), static camera; otherwise the usual close / wide framing
+        const seat = LOCK && people.length === 1;
+        const offX = (BW - W) / 2, offY = Math.round((BH - H) * 0.35);
+        const sc = seat ? SEAT.ph / 860 * (860 / m.h) : (fr === "close" ? 1.05 : 0.78) * (people.length > 1 ? 0.8 : 1) * (BW / 720);
         const sw = m.w * sc, sh = m.h * sc;
-        const cx = people.length > 1 ? (k === 0 ? BW * 0.3 : BW * 0.7) : BW / 2;
+        const cx = seat ? offX + W / 2 - (m.cx - m.w / 2) * sc : people.length > 1 ? (k === 0 ? BW * 0.3 : BW * 0.7) : BW / 2;
         // the face sits in the upper third, clear of the subtitles and the headline box
-        const ax = Math.round(cx - sw / 2), ay = Math.round((fr === "close" ? BH * 0.285 : BH * 0.30) - m.mouthC[1] * sc);
+        const ax = Math.round(cx - sw / 2), ay = seat ? Math.round(offY + SEAT.deskY - (860 - 18) * (SEAT.ph / 860)) : Math.round((fr === "close" ? BH * 0.285 : BH * 0.30) - m.mouthC[1] * sc);
         const img = await loadImage(path.join(PUB, "studio", `${pid}-base.webp`));
         // fade the waist into the studio
         const tmp = createCanvas(Math.round(sw), Math.round(sh)), tx = tmp.getContext("2d");
         tx.drawImage(img, 0, 0, sw, sh); tx.globalCompositeOperation = "destination-in";
-        const g = tx.createLinearGradient(0, sh * 0.62, 0, sh); g.addColorStop(0, "rgba(0,0,0,1)"); g.addColorStop(1, "rgba(0,0,0,0)"); tx.fillStyle = g; tx.fillRect(0, 0, sw, sh);
+        if (seat) { const cut = offY + SEAT.deskY - ay; tx.fillStyle = "#000"; tx.fillRect(0, 0, sw, Math.max(0, cut)); } // hidden behind the desk
+        else { const g = tx.createLinearGradient(0, sh * 0.62, 0, sh); g.addColorStop(0, "rgba(0,0,0,1)"); g.addColorStop(1, "rgba(0,0,0,0)"); tx.fillStyle = g; tx.fillRect(0, 0, sw, sh); }
         x.drawImage(tmp, ax, ay);
         const key = k === 0 ? "A" : "B";
         for (const part of ["mouth", "blink"] as const) {
@@ -223,9 +229,11 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       if (b.logo !== false && !LOCK) { const lp = path.join(PUB, "brand", "mizan-logo-master.webp"); if (fs.existsSync(lp)) { const li = await loadImage(lp); x.shadowColor = "rgba(0,0,0,.5)"; x.shadowBlur = 16; x.drawImage(li, W - 150, 24, 128, 128); x.shadowBlur = 0; } }
       // headline
       // slim lower-third: the font shrinks until the whole headline fits on 2 lines (keeps the anchor in view)
-      let hf = 32, hl: string[] = []; for (; hf >= 22; hf -= 2) { x.font = `800 ${hf}px ${F}`; hl = wrap(x, b.headline || "", 560); if (hl.length <= 2) break; }
-      hl = clip(hl, 2); x.textBaseline = "alphabetic";
-      const lh = Math.round(hf * 1.25), boxH = 16 + hl.length * lh, by = 862 - boxH;
+      // locked studio: the bottom stack is compact and sits lower (SY), the headline is one line
+      const maxL = LOCK ? 1 : 2;
+      let hf = LOCK ? 26 : 32, hl: string[] = []; for (; hf >= (LOCK ? 18 : 22); hf -= 2) { x.font = `800 ${hf}px ${F}`; hl = wrap(x, b.headline || "", 560); if (hl.length <= maxL) break; }
+      hl = clip(hl, maxL); x.textBaseline = "alphabetic";
+      const lh = Math.round(hf * 1.25), boxH = 16 + hl.length * lh, by = 862 + SY - boxH;
       x.font = `700 20px ${F}`; const t2 = `• ${b.tag || "ዜና"}`, t2w = x.measureText(t2).width + 30;
       x.fillStyle = "#c8102e"; x.beginPath(); x.moveTo(36, by - 28); x.lineTo(36 + t2w + 14, by - 28); x.lineTo(36 + t2w, by); x.lineTo(36, by); x.fill();
       x.fillStyle = "#fff"; x.textBaseline = "middle"; x.fillText(t2, 48, by - 13);
@@ -233,21 +241,31 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       x.fillStyle = accent; x.fillRect(36, by, 9, boxH);
       x.fillStyle = "#111"; x.font = `800 ${hf}px ${F}`; x.textBaseline = "alphabetic"; hl.forEach((l, i) => x.fillText(l, 62, by + 8 + (i + 1) * lh - Math.round(hf * 0.28)));
       // brand bar + ticker label
-      x.fillStyle = "rgba(6,14,24,0.92)"; x.fillRect(0, 872, W, 36); x.fillStyle = "#1d4ed8"; x.fillRect(0, 872, 120, 36);
-      x.fillStyle = "#fff"; x.font = `700 18px ${F}`; x.textBaseline = "middle"; x.fillText(b.brand || "ሚዛን ሚዲያ", 14, 890);
-      x.fillStyle = "#e5e7eb"; x.font = `600 17px ${F}`; x.fillText("MIZAN MEDIA · mmizanmedia.com", 136, 890);
-      x.fillStyle = accent; x.fillRect(0, 908, W, 52);
-      x.font = `700 20px ${F}`; const tl = `• ${b.tickerLabel || "ሰበር ዜና"}`, tlw = x.measureText(tl).width + 34;
-      x.fillStyle = "#c8102e"; x.beginPath(); x.moveTo(0, 908); x.lineTo(tlw + 14, 908); x.lineTo(tlw, 960); x.lineTo(0, 960); x.fill(); x.fillStyle = "#fff"; x.fillText(tl, 12, 934);
+      const bb = 872 + SY, bh2 = LOCK ? 30 : 36, tky = bb + bh2, tkh = LOCK ? 46 : 52;
+      x.fillStyle = "rgba(6,14,24,0.92)"; x.fillRect(0, bb, W, bh2); x.fillStyle = "#1d4ed8"; x.fillRect(0, bb, 120, bh2);
+      x.fillStyle = "#fff"; x.font = `700 ${LOCK ? 16 : 18}px ${F}`; x.textBaseline = "middle"; x.fillText(b.brand || "ሚዛን ሚዲያ", 14, bb + bh2 / 2);
+      x.fillStyle = "#e5e7eb"; x.font = `600 ${LOCK ? 15 : 17}px ${F}`; x.fillText("MIZAN MEDIA · mmizanmedia.com", 136, bb + bh2 / 2);
+      x.fillStyle = accent; x.fillRect(0, tky, W, tkh);
+      x.font = `700 ${LOCK ? 17 : 20}px ${F}`; const tl = `• ${b.tickerLabel || "ሰበር ዜና"}`, tlw = x.measureText(tl).width + 34;
+      x.fillStyle = "#c8102e"; x.beginPath(); x.moveTo(0, tky); x.lineTo(tlw + 14, tky); x.lineTo(tlw, tky + tkh); x.lineTo(0, tky + tkh); x.fill(); x.fillStyle = "#fff"; x.fillText(tl, 12, tky + tkh / 2);
+      // compact name tag (locked studio): bottom-left under the left wall, over the desk edge — same place as the preview
+      if (LOCK && b.nameA && !b.panel) {
+        const ny = 744; x.font = `700 22px ${F}`; x.textBaseline = "middle";
+        const nw = Math.max(x.measureText(b.nameA).width, 120) + 30;
+        x.fillStyle = "#fff"; rr(x, 24, ny, nw, 36, 5); x.fill(); x.fillStyle = accent; x.fillRect(24, ny, 6, 36);
+        x.fillStyle = "#0f3d30"; x.fillText(b.nameA, 40, ny + 19);
+        if (b.roleA) { x.font = `600 15px ${F}`; const rw = x.measureText(b.roleA).width + 24; x.fillStyle = "#0f3d30"; rr(x, 24, ny + 38, rw, 24, 5); x.fill(); x.fillStyle = "#fff"; x.fillText(b.roleA, 36, ny + 51); }
+      }
       save(c, chrome);
-      (job as any).tickerX = tlw + 16;
+      (job as any).tickerX = tlw + 16; (job as any).tickerY = tky; (job as any).tickerH = tkh;
     }
     const tickerX: number = (job as any).tickerX;
     // ticker text strip (scrolls)
     const tickerTxt = [...(b.ticker || []), b.headline].filter(Boolean).map((s) => String(s).trim()).join("   •   ") + "   •   ";
     const tickerPng = path.join(dir, "ticker.png"); let tickerW = 0;
     { const m = createCanvas(10, 10).getContext("2d"); m.font = `700 24px ${F}`; tickerW = Math.min(16000, Math.ceil(m.measureText(tickerTxt).width) + 10);
-      const c = createCanvas(tickerW, 52), x = c.getContext("2d"); x.font = `700 24px ${F}`; x.fillStyle = "#111"; x.textBaseline = "middle"; x.fillText(tickerTxt, 0, 27); save(c, tickerPng); }
+      const th = (job as any).tickerH || 52;
+      const c = createCanvas(tickerW, th), x = c.getContext("2d"); x.font = `700 ${LOCK ? 21 : 24}px ${F}`; x.fillStyle = "#111"; x.textBaseline = "middle"; x.fillText(tickerTxt, 0, th / 2 + 1); save(c, tickerPng); }
     // subtitles, one strip per line
     const segs = b.segments.map((s) => ({ ...s, start: Math.max(0, Number(s.start) || 0), end: Math.max(0, Number(s.end) || 0) })).filter((s) => s.end > s.start && s.text);
     // caption pages of 2 lines each — the same paging as the phone preview; a page starts at the exact second its
@@ -398,7 +416,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
         }
         // slow camera drift (cheap crop instead of a zoom)
         const dx = BW - W, dy = BH - H, dir2 = i % 2 ? 1 : -1;
-        fl.push(`[${cur}]crop=${W}:${H}:x='${dx / 2}+${dir2}*${dx / 2}*(t/${d}-0.5)':y='${dy * 0.35}'[v0]`); v = "v0";
+        fl.push(LOCK ? `[${cur}]crop=${W}:${H}:${dx / 2}:${Math.round(dy * 0.35)}[v0]` : `[${cur}]crop=${W}:${H}:x='${dx / 2}+${dir2}*${dx / 2}*(t/${d}-0.5)':y='${dy * 0.35}'[v0]`); v = "v0";
       }
       // subtitles overlapping this shot
       let sIdx = 0;
@@ -406,7 +424,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
         const a = Math.max(g.start, s.t0) - s.t0, z = Math.min(g.end, s.t0 + s.len) - s.t0;
         if (z - a < 0.05) return;
         const sl = img(g.file);
-        fl.push(`[${v}][${sl}]overlay=0:${is3d && s.kind === "wide" ? 560 : 470}:enable='gte(t,${a.toFixed(3)})*lt(t,${z.toFixed(3)})'[s${sIdx}]`); v = `s${sIdx++}`;
+        fl.push(`[${v}][${sl}]overlay=0:${LOCK ? 765 : is3d && s.kind === "wide" ? 560 : 470}:enable='gte(t,${a.toFixed(3)})*lt(t,${z.toFixed(3)})'[s${sIdx}]`); v = `s${sIdx++}`;
       }));
       // keyword lower-third on the over-the-shoulder shot
       if (s.kind === "ots" && b.smartCuts !== false && kp && /\d|[፩-፼]/.test(segs[si]?.text || "") && s.len > 3) { // a key figure only (no repeat of the subtitle)
@@ -416,7 +434,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       const kc = img(chrome), kt = img(tickerPng);
       const speed = 70, span = tickerW + (W - tickerX);
       if (LOCK) {
-        fl.push(`[${v}][${kc}]overlay=0:0[ch]`, `[ch][${kt}]overlay=x='${W}-mod((t+${s.t0.toFixed(3)})*${speed},${span})':y=908[gfx]`);
+        fl.push(`[${v}][${kc}]overlay=0:0[ch]`, `[ch][${kt}]overlay=x='${W}-mod((t+${s.t0.toFixed(3)})*${speed},${span})':y=${(job as any).tickerY ?? 908}[gfx]`);
         const sk = inp(["-stream_loop", "-1", "-ss", (s.t0 % LOCK.dur).toFixed(3), "-i", studioV]);
         const lk = logoFile ? inp(["-i", logoFile]) : -1;
         fl.push(`[${sk}:v]fps=${FPS},setsar=1,trim=end_frame=${n},setpts=PTS-STARTPTS[stu]`, `[gfx]scale=${LOCK.w}:${LOCK.h}:flags=lanczos[g2]`, `[stu][g2]overlay=0:0[cmp]`);
@@ -425,7 +443,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
         await ff([...ins, "-filter_complex", fl.join(";"), "-map", "[v]", "-frames:v", String(n), "-an", ...ENC_HQ, "-profile:v", "high", out]);
         return out;
       }
-      fl.push(`[${v}][${kc}]overlay=0:0[ch]`, `[ch][${kt}]overlay=x='${W}-mod((t+${s.t0.toFixed(3)})*${speed},${span})':y=908,format=yuv420p[v]`);
+      fl.push(`[${v}][${kc}]overlay=0:0[ch]`, `[ch][${kt}]overlay=x='${W}-mod((t+${s.t0.toFixed(3)})*${speed},${span})':y=${(job as any).tickerY ?? 908},format=yuv420p[v]`);
       await ff([...ins, "-filter_complex", fl.join(";"), "-map", "[v]", "-frames:v", String(n), "-an", ...ENC, "-profile:v", "main", out]);
       return out;
     };

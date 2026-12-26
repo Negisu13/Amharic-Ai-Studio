@@ -153,7 +153,10 @@ export const stockUrl = (id?: string) => stockOf(id)?.url || "";
 export const isStock = (url?: string) => !!url && url.includes("presenters/");
 export type Backdrop = { id: string; url: string; label: string; swatch: string; thumb?: string };
 /** LOCKED studio asset: the 9:16 3D studio film, used exactly as delivered (1080×1920, looped, never cropped, blurred or re-encoded). */
-export const STUDIO_VIDEO = { id: "mizan-studio-9x16", url: "./backdrops/mizan-studio-9x16.webm", poster: "./backdrops/mizan-studio-9x16-poster.jpg", w: 1080, h: 1920, dur: 44.482, fps: 479 / 44.482 };
+export const STUDIO_VIDEO = { id: "mizan-studio-9x16", url: "./backdrops/mizan-studio-9x16.webm", poster: "./backdrops/mizan-studio-9x16-poster.jpg", w: 1080, h: 1920, dur: 44.482, fps: 479 / 44.482,
+  /** seated anchor in this studio (720×1280 layout units): sits behind the film's own desk (top edge y=795), drawn 500 px
+   *  tall (~58 % of the usual 860) so her head stays below the overhead ሚዛን ሚዲያ sign (ends y≈400) and clear of the side walls */
+  seat: { deskY: 795, ph: 500 } };
 export const isLockedStudio = (d: { backdrop?: string; studio: string; bgVideoUrl?: string }) => (d.backdrop ?? defaultBackdrop(d.studio)) === STUDIO_VIDEO.id && !d.bgVideoUrl;
 export const BACKDROPS: Backdrop[] = [
   { id: STUDIO_VIDEO.id, url: STUDIO_VIDEO.url, thumb: STUDIO_VIDEO.poster, label: "ሚዛን ሚዲያ — 9:16 3D ስቱዲዮ (ቪዲዮ)", swatch: "#0c2a5c" },
