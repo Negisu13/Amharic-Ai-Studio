@@ -91,7 +91,8 @@ function tab(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: 
   ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w + slant, y); ctx.lineTo(x + w, y + h); ctx.lineTo(x, y + h); ctx.closePath(); ctx.fill();
 }
 // lower-third geometry (bottom package, TV style)
-const PKG = { tickerY: H - 150, nameH: 50, hlH: 76, logoW: 104, x: 20 };
+const PKG = { tickerY: H - 218, // ticker bottom at y = 1106, the same safe line as the Amharic locked studio (TikTok caption zone stays clear)
+  nameH: 50, hlH: 76, logoW: 104, x: 20 };
 
 /** Draws one frame of the English broadcast. */
 /** Lines the voice's word marks up with the written words: the same word is matched in order (numbers, dates and
