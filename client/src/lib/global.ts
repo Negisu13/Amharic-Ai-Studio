@@ -34,7 +34,8 @@ export const anchorTitleLine = (a: GlobalAnchor) => `${a.title}, ${GLOBAL_BRAND}
 export const globalSignOff = (a: GlobalAnchor) => `I'm ${a.name} — truth that's noble, reach that's global. Follow ${GLOBAL_BRAND}.`;
 
 /** Studio backdrops for the English page (the Amharic page keeps its own list). */
-export const GLOBAL_BACKDROPS: { id: string; label: string; file?: string; seat?: { deskY: number; x: number; fh: number } }[] = [
+export const GLOBAL_BACKDROPS: { id: string; label: string; file?: string; seat?: { deskY: number; x: number; fh: number }; locked?: boolean }[] = [
+  { id: "mizan-studio-9x16", label: "Mizan Media 3D Studio (9:16)", locked: true }, // the same locked 9:16 studio film + master logo as the Amharic page
   { id: "newsroom", label: "Anchor's newsroom" },
   { id: "mizan", label: "Mizan Media Studio" },
   { id: "mizan-desk", label: "Mizan Media Gold Studio", file: B("mizan-desk.jpg"), seat: { deskY: 0.6375, x: 0.5, fh: 0.036 } }, // anchor seated at the studio's own desk

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { postJSON, media } from "@/lib/studio";
+import { postJSON, media, canvasUrl, STUDIO_VIDEO, MIZAN_LOGO_URL } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { shareGlobalVideo, PLATFORMS } from "@/lib/globalShare";
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
@@ -19,9 +19,11 @@ import {
   GLOBAL_ANCHORS, GLOBAL_BRAND, GLOBAL_LENGTHS, GLOBAL_BACKDROPS, GLOBAL_CATEGORIES, lengthLabel, fmtSec, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
   type GlobalAnchor, type GlobalPack, type GlobalProject, type GlobalSeg, type GlobalEvidence,
 } from "@/lib/global";
-import { loadRig, voiceEnvelope, ampAt, drawPhotoScene, drawBackdropScene, drawDeskStudio, drawVideoScene, cameraZoom, ZOOM_OF, FRAMINGS, type Rig, type Framing } from "@/lib/globalLive";
+import { loadRig, voiceEnvelope, ampAt, drawPhotoScene, drawBackdropScene, drawDeskStudio, drawLockedStudio, drawVideoScene, cameraZoom, ZOOM_OF, FRAMINGS, type Rig, type Framing } from "@/lib/globalLive";
 
 const W = 720, H = 1280;
+/** the locked 9:16 studio is drawn at its native 1080×1920 (layout stays in 720×1280 units, scaled ×1.5) */
+const LSC = STUDIO_VIDEO.w / W;
 const CHECK_AM: Record<string, string> = {
   "3-second hook (6–12 words)": "የ3 ሰከንድ መክፈቻ (6–12 ቃላት)", "No slow intro / greeting": "ቀርፋፋ መግቢያ/ሰላምታ የለም", "Length 35–60 s": "ርዝመት 35–60 ሰከንድ",
   "Short, punchy sentences": "አጭርና ጠንካራ ዓረፍተ ነገሮች", "Ends with a comment question": "በአስተያየት ጥያቄ ይጨርሳል", "3–5 targeted hashtags": "3–5 ተገቢ ሃሽታጎች",
@@ -117,14 +119,25 @@ function alignWords(words: string[], vw: [number, number, string][], s0: number,
   return out as [number, number][];
 }
 
+/** Locked studio top bar — same layout as the Amharic page: NEWS / LIVE REPORT chips top-left, the master Mizan Media
+ *  emblem top-right (whole image, 1:1, never cropped). */
+function lockedTopBug(ctx: CanvasRenderingContext2D, logo: HTMLImageElement | null) {
+  ctx.save(); ctx.textBaseline = "middle"; ctx.textAlign = "left";
+  ctx.font = `700 30px ${TV}`; const l1 = "NEWS", w1 = ctx.measureText(l1).width + 48;
+  ctx.fillStyle = "#b3261e"; rr(ctx, 36, 24, w1, 56, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(l1, 60, 53);
+  ctx.font = `600 24px ${TV}`; const l2 = "LIVE REPORT", w2 = ctx.measureText(l2).width + 40;
+  ctx.fillStyle = "rgba(0,0,0,0.78)"; rr(ctx, 36 + w1 + 10, 24, w2, 56, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(l2, 36 + w1 + 30, 53);
+  if (logo && logo.width) { const sz = 104; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high"; ctx.shadowColor = "rgba(0,0,0,0.45)"; ctx.shadowBlur = 10; ctx.drawImage(logo, W - 26 - sz, 24, sz, sz); }
+  ctx.restore();
+}
 export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   t: number; dur: number; logo: HTMLImageElement | null; a: GlobalAnchor; pack: GlobalPack | null; segs: GlobalSeg[]; ticker: string[]; playing: boolean;
-  stage: (ctx: CanvasRenderingContext2D) => void; cutaway?: Cutaway | null; keyCard?: KeyCard | null; tags?: string[];
+  stage: (ctx: CanvasRenderingContext2D) => void; cutaway?: Cutaway | null; keyCard?: KeyCard | null; tags?: string[]; locked?: boolean;
 }) {
   const { t, dur, logo, a, pack, segs } = o;
   ctx.fillStyle = "#050b16"; ctx.fillRect(0, 0, W, H);
   o.stage(ctx);
-  cameraLook(ctx, t);
+  if (!o.locked) cameraLook(ctx, t); // the locked studio film is shown untouched
 
   // supporting photo / video: full-frame cutaway, or a box over the anchor's shoulder
   const cw = o.cutaway;
@@ -155,8 +168,9 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
       ctx.restore();
     }
   }
-  // top + bottom shading for the graphics
-  let g = ctx.createLinearGradient(0, 0, 0, 200); g.addColorStop(0, "rgba(0,0,0,0.55)"); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 200);
+  // top + bottom shading for the graphics (not over the locked studio film)
+  let g = ctx.createLinearGradient(0, 0, 0, 200);
+  if (o.locked) { lockedTopBug(ctx, logo); } else { g.addColorStop(0, "rgba(0,0,0,0.55)"); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 200);
   g = ctx.createLinearGradient(0, H * 0.62, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.6)"); ctx.fillStyle = g; ctx.fillRect(0, H * 0.62, W, H * 0.38);
 
   // ---- top bug: network logo (left), LIVE + city clock (right)
@@ -172,6 +186,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   ctx.fillStyle = "#fff"; ctx.fillText("LIVE", rx - lw + 25, 62);
   ctx.font = `500 18px ${TV}`; const ct = `NEW YORK  ${time}`, ctw = ctx.measureText(ct).width + 20;
   ctx.fillStyle = "rgba(11,31,58,0.88)"; ctx.fillRect(rx - ctw, 80, ctw, 28); ctx.fillStyle = "#fff"; ctx.textAlign = "right"; ctx.fillText(ct, rx - 10, 95); ctx.textAlign = "left";
+  }
 
   const { tickerY, nameH, hlH, logoW, x: px } = PKG;
   const pw = W - px * 2, nameY = tickerY - 6 - nameH, hlY = nameY - hlH;
@@ -417,7 +432,17 @@ export default function GlobalStudio() {
 
   // ---------- studio scene: backdrop, framing, animated anchor ----------
   // one studio only: the Mizan Media gold studio, full view
-  const bd = GLOBAL_BACKDROPS.find((b) => b.id === "mizan-desk")!;
+  // one studio only: the locked 9:16 Mizan Media 3D studio film (same asset as the Amharic page)
+  const bd = GLOBAL_BACKDROPS.find((b) => b.id === "mizan-studio-9x16")!;
+  const LOCK = !!bd.locked;
+  const studioVid = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (!LOCK) { studioVid.current = null; return; }
+    const v = document.createElement("video"); v.muted = true; v.loop = true; v.playsInline = true; v.crossOrigin = "anonymous"; v.preload = "auto"; v.src = canvasUrl(STUDIO_VIDEO.url);
+    v.addEventListener("loadeddata", () => { if (!run.current) paint(0, false); });
+    studioVid.current = v; v.load();
+    return () => { v.pause(); v.removeAttribute("src"); v.load(); };
+  }, [LOCK]);
   const useSet = bd.id === "mizan" && !!a.set;
   const photoScene = bd.id === "newsroom" || bd.id === "mizan";
   const rigKey = useSet ? a.set!.key : a.id;
@@ -429,7 +454,8 @@ export default function GlobalStudio() {
     return () => { on = false; };
   }, [rigKey]);
   const fallbackPhoto = useImg(useSet ? a.set!.photo : a.photo); // shown until the animation layers have loaded
-  const bgImg = useImg(bd.file || ""), logo = useImg(LOGO);
+  const bgImg = useImg(bd.file || ""), logoOld = useImg(LOGO), logoMaster = useImg(canvasUrl(MIZAN_LOGO_URL));
+  const logo = LOCK ? logoMaster : logoOld; // locked studio: the master Mizan Media emblem everywhere
   const framing: Framing = "full";
   const env = useRef<Float32Array | null>(null);
   useEffect(() => { env.current = null; if (p.audioUrl) voiceEnvelope(media(p.audioUrl)).then((e) => { env.current = e; }); }, [p.audioUrl]);
@@ -539,21 +565,24 @@ export default function GlobalStudio() {
       .slice(0, 8).map((h: any) => (h.source ? `${h.source}: ${h.title}` : h.title));
     return latest.length ? latest : ["Mizan Media Global — verified news, every day"];
   }, [p.pack, heads.data, liveItems, p.source]);
-  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: [] as string[] });
-  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: storyTicker };
+  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: [] as string[], locked: LOCK });
+  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: storyTicker, locked: LOCK };
   const tickerItems = useMemo(() => (heads.data?.items || []).slice(0, 8).map((h: any) => h.title), [heads.data]);
 
   const paint = (t: number, isPlaying: boolean, target?: HTMLCanvasElement) => {
     const c = (target || canvas.current)?.getContext("2d"); if (!c) return;
     const L = live.current;
+    c.setTransform(L.locked ? LSC : 1, 0, 0, L.locked ? LSC : 1, 0, 0);
     const motion = { t, amp: isPlaying ? ampAt(env.current, t) : 0, live: isPlaying };
     const hookEnd = Math.max(3, L.segs.find((s) => s.kind === "hook")?.end ?? 3);
     const ca = cutawayAt(t, L), kc = keyCardAt(t, L);
     // full studio in view; the camera only drifts in very slowly (no cuts, no jumps)
-    const zoom = L.seat ? (isPlaying && L.dur ? 0.07 * smoothstep(t / L.dur) : 0) : (() => { let z = cameraZoom(t, L.dur, ZOOM_OF[L.framing] ?? 0.5, isPlaying, hookEnd); if (ca?.mode === "box" && t >= hookEnd) z = Math.min(z, 0.55); return z; })();
+    const zoom = L.locked ? 0 : L.seat ? (isPlaying && L.dur ? 0.07 * smoothstep(t / L.dur) : 0) : (() => { let z = cameraZoom(t, L.dur, ZOOM_OF[L.framing] ?? 0.5, isPlaying, hookEnd); if (ca?.mode === "box" && t >= hookEnd) z = Math.min(z, 0.55); return z; })();
     const stage = (ctx: CanvasRenderingContext2D) => {
       const av = avatarVid.current;
       if (av && av.readyState >= 2) { drawVideoScene(ctx, av, zoom); return; }
+      const sv = studioVid.current;
+      if (L.locked && sv && sv.readyState >= 2) { drawLockedStudio(ctx, L.rig, sv, motion); return; }
       if (L.rig) { if (L.photoScene) drawPhotoScene(ctx, L.rig, zoom, motion); else (L.seat && L.bgImg ? drawDeskStudio(ctx, L.rig, L.bgImg, L.seat, zoom, motion) : drawBackdropScene(ctx, L.rig, L.bgImg, L.logo, zoom, motion)); return; }
       ctx.fillStyle = "#050b16"; ctx.fillRect(0, 0, W, H);
       if (!L.photoScene && L.bgImg) { const b = L.bgImg, s = Math.max(W / b.width, H / b.height); ctx.drawImage(b, (W - b.width * s) / 2, (H - b.height * s) / 2, b.width * s, b.height * s); return; }
@@ -561,7 +590,7 @@ export default function GlobalStudio() {
     };
     let cutaway: Cutaway | null = null;
     if (ca) { const e = L.evidence[ca.i], el = evEls.current.get(e.id); if (el) cutaway = { el, alpha: ca.alpha, z: 1 + 0.08 * (ca.local / ca.len), pan: (ca.i % 2 ? -1 : 1) * (ca.local / ca.len - 0.5), note: e.note, kind: e.kind, mode: ca.mode }; }
-    drawFrame(c, { t, dur: L.dur, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.ticker, playing: isPlaying, stage, cutaway, keyCard: kc, tags: L.tags });
+    drawFrame(c, { t, dur: L.dur, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.ticker, playing: isPlaying, stage, cutaway, keyCard: kc, tags: L.tags, locked: L.locked });
   };
   /** keeps the evidence clips and the AI video in step with the voice */
   function syncMedia(t: number, isPlaying: boolean) {
@@ -571,6 +600,8 @@ export default function GlobalStudio() {
       if (ca && ca.i === i) { if (el.paused) { try { el.currentTime = Math.max(0, ca.local) % (el.duration || 1e9); } catch { /* not ready */ } void el.play().catch(() => {}); } }
       else if (!el.paused) el.pause();
     });
+    const sv = studioVid.current; // the studio film loops on its own while the preview plays
+    if (sv) { if (isPlaying) { if (sv.paused) void sv.play().catch(() => {}); } else if (!sv.paused) { sv.pause(); try { sv.currentTime = 0; } catch { /* not ready */ } } }
     const av = avatarVid.current;
     if (av) {
       if (isPlaying) { if (Math.abs(av.currentTime - t) > 0.25) try { av.currentTime = t; } catch { /* not ready */ } if (av.paused) void av.play().catch(() => {}); }
@@ -690,7 +721,7 @@ export default function GlobalStudio() {
   async function pickCodec() {
     const VE = (window as any).VideoEncoder; if (!VE) return null;
     for (const codec of ["avc1.4d0028", "avc1.42001f", "avc1.640028", "avc1.42002a"]) {
-      const cfg = { codec, width: W, height: H, bitrate: 3_500_000, framerate: 30, avc: { format: "avc" as const } };
+      const cfg = LOCK ? { codec, width: W * LSC, height: H * LSC, bitrate: 6_000_000, framerate: 30, avc: { format: "avc" as const } } : { codec, width: W, height: H, bitrate: 3_500_000, framerate: 30, avc: { format: "avc" as const } };
       try { if ((await VE.isConfigSupported(cfg)).supported) return cfg; } catch { /* try next */ }
     }
     return null;
@@ -701,11 +732,13 @@ export default function GlobalStudio() {
     const seek = (v: HTMLVideoElement, to: number) => { if (!v.duration && v.readyState < 1) return; const tt = v.duration ? to % v.duration : to; if (Math.abs(v.currentTime - tt) < 0.02) return; waits.push(new Promise<void>((ok) => { const done = () => ok(); v.addEventListener("seeked", done, { once: true }); setTimeout(done, 1500); v.currentTime = tt; })); };
     if (ca) { const el = evEls.current.get(L.evidence[ca.i].id); if (el instanceof HTMLVideoElement) { el.pause(); seek(el, Math.max(0, ca.local)); } }
     const av = avatarVid.current; if (av) { av.pause(); seek(av, t); }
+    const sv = studioVid.current; // studio film: seek to the film frame of this moment (only when it changes)
+    if (sv && L.locked) { sv.pause(); const fr = Math.floor((t % STUDIO_VIDEO.dur) * STUDIO_VIDEO.fps); seek(sv, (fr + 0.5) / STUDIO_VIDEO.fps); }
     await Promise.all(waits);
   }
   async function exportFast(): Promise<boolean> {
     const cfg = await pickCodec(); if (!cfg || !canvas.current) return false;
-    const off = document.createElement("canvas"); off.width = W; off.height = H; // frames are drawn here, not on the preview
+    const off = document.createElement("canvas"); off.width = cfg.width; off.height = cfg.height; // frames are drawn here, not on the preview
     let url = voiceFresh ? p.audioUrl : "";
     if (!url) { const v = await makeVoice(); if (!v) return true; url = v.url; }
     if (!env.current) env.current = await voiceEnvelope(media(url));
@@ -713,7 +746,7 @@ export default function GlobalStudio() {
     setExportPct(0); setExportStage(t("Preparing…", "በመዘጋጀት ላይ…")); setPlaying("rec"); cancelExport.current = false;
     // only the news part is rendered here; the server joins the ready-made Mizan intro/outro by stream copy (no re-encode)
     try {
-      const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: 30 }, fastStart: "in-memory" });
+      const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width: cfg.width, height: cfg.height, frameRate: 30 }, fastStart: "in-memory" });
       let err: any = null;
       const enc = new (window as any).VideoEncoder({ output: (chunk: any, meta: any) => muxer.addVideoChunk(chunk, meta), error: (e: any) => { err = e; } });
       enc.configure(cfg);
@@ -933,7 +966,7 @@ export default function GlobalStudio() {
         <div className="space-y-4">
           <div className="rounded-xl border border-border bg-card p-3 space-y-3">
             <div className="relative mx-auto w-full max-w-[340px] overflow-hidden rounded-xl" style={{ aspectRatio: "9 / 16" }}>
-              <canvas ref={canvas} width={W} height={H} className="block h-full w-full bg-black" data-testid="canvas-global-preview" />
+              <canvas ref={canvas} width={LOCK ? W * LSC : W} height={LOCK ? H * LSC : H} className="block h-full w-full bg-black" data-testid="canvas-global-preview" />
               {bumper.el}
             </div>
             <div className="flex flex-wrap justify-center gap-2">

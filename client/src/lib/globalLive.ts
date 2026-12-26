@@ -216,6 +216,23 @@ function softOf(bg: HTMLImageElement) {
   }
   return c;
 }
+/** The locked 9:16 Mizan studio film (same asset as the Amharic page), drawn 1:1 over the whole frame; the anchor sits
+ *  behind its desk (desk top at y = 795 of 1280, centred), the film's own desk is redrawn in front of her. */
+export function drawLockedStudio(ctx: CanvasRenderingContext2D, r: Rig | null, vid: HTMLVideoElement | HTMLImageElement, m: Motion) {
+  ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(vid, 0, 0, W, H);
+  if (r) {
+    const DESK = 795, FH = 72;                                       // desk top and face height (brow→chin) in frame units
+    const ch = r.cut.naturalHeight || r.cut.height;
+    const reach = (ch - r.brow) / r.fh;                              // how far the cut-out goes below the brow, in face heights
+    const f = Math.max(2.4, Math.min(4.0, reach - 0.35));            // never lift her so far that the cut-out's bottom edge shows
+    const k = FH / r.fh, browY = DESK - f * FH;
+    drawRig(ctx, r, W / 2 - r.face[0] * k, browY - r.brow * k, k, m);
+    ctx.beginPath(); ctx.rect(0, DESK, W, H - DESK); ctx.clip(); ctx.drawImage(vid, 0, 0, W, H); // the desk in front of her
+  }
+  ctx.restore();
+}
+
 export type DeskSeat = { deskY: number; x: number; fh: number }; // desk top, seat centre, anchor face height — fractions of the photo
 /** A studio photo with its own desk (e.g. the Mizan gold studio): the anchor is seated at the desk at true scale,
  *  behind it. Full studio = the whole photo; Medium = filled frame; Close = the anchor at the desk. */

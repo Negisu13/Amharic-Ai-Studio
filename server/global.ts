@@ -467,13 +467,14 @@ export function registerGlobal(app: Express, ctx: Ctx) {
     const p = spawn("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=profile,width,height", "-of", "json", f]); let o = "";
     p.stdout.on("data", (d) => (o += d)); p.on("close", () => { try { const st = JSON.parse(o).streams[0]; ok({ profile: String(st.profile || ""), w: st.width, h: st.height }); } catch { ok(null); } }); p.on("error", () => ok(null));
   });
-  function bumperTs(profile: string): Promise<string | null> {
-    const prof = /baseline/i.test(profile) ? "baseline" : /high/i.test(profile) ? "high" : "main";
+  // intro/outro at the picture's own size: 720×1280, or native 1080×1920 for the locked 9:16 studio
+  function bumperTs(profile: string, w = 720, h = 1280): Promise<string | null> {
+    const prof0 = /baseline/i.test(profile) ? "baseline" : /high/i.test(profile) ? "high" : "main", prof = w === 720 ? prof0 : `${prof0}-${w}x${h}`;
     if (!tsCache.has(prof)) tsCache.set(prof, (async () => {
-      const f = path.join(ctx.MEDIA, `mizan-bumper-${prof}-720x1280.ts`);
+      const f = path.join(ctx.MEDIA, `mizan-bumper-${prof0}-${w}x${h}.ts`);
       if (fs.existsSync(f) && fs.statSync(f).size > 10000) return f;
-      const ok = await ffmpeg(["-i", bumperFile(ctx.PUB), "-an", "-c:v", "libx264", "-profile:v", prof, "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", "30",
-        "-vf", "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1", "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", f]);
+      const ok = await ffmpeg(["-i", bumperFile(ctx.PUB), "-an", "-c:v", "libx264", "-profile:v", prof0, "-preset", "veryfast", "-crf", w > 720 ? "18" : "21", "-pix_fmt", "yuv420p", "-r", "30",
+        "-vf", `scale=${w}:${h}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`, "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", f]);
       if (!ok) { tsCache.delete(prof); return null; } return f;
     })());
     return tsCache.get(prof)!;
@@ -481,8 +482,8 @@ export function registerGlobal(app: Express, ctx: Ctx) {
   setTimeout(() => { void bumperTs("Main"); }, 20_000).unref(); // prepare the usual phone profile once, shortly after start
   async function quickJoin(src: string, voice: string, out: string): Promise<boolean> {
     const bfile = bumperFile(ctx.PUB); if (!fs.existsSync(bfile)) return false;
-    const v = await probeV(src); if (!v || v.w !== 720 || v.h !== 1280) return false;
-    const bts = await bumperTs(v.profile); if (!bts) return false;
+    const v = await probeV(src); if (!v || !((v.w === 720 && v.h === 1280) || (v.w === 1080 && v.h === 1920))) return false;
+    const bts = await bumperTs(v.profile, v.w, v.h); if (!bts) return false;
     const mts = src.replace(/\.\w+$/, ".ts");
     try {
       if (!(await ffmpeg(["-i", src, "-an", "-c:v", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", mts]))) return false;
