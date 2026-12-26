@@ -200,6 +200,8 @@ export default function Home() {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [toolsTab, setToolsTab] = useState<ToolsTab>("calendar");
   const [longText, setLongText] = useState("");
+  /** Full Mode only: Gemini's tap-to-select title / hook ideas (never changes the body or CTA) */
+  const [fullSugg, setFullSugg] = useState<{ titles: string[]; hooks: string[] } | null>(null);
   const [audienceText, setAudienceText] = useState("");
   const [themes, setThemes] = useState<string[]>([]);
   const [uploaded, setUploaded] = useState<{ url: string; isVideo: boolean; isAudio: boolean; audioUrl: string; duration: number } | null>(null);
@@ -395,6 +397,9 @@ export default function Home() {
       const src = detectSource(longText); // the story's own source → Heal Patrol rule 14 (one tap "ምንጩን በራስ-ሰር ጨምር")
       setData((x) => ({ ...x, topic: s1.title, script: s1, seconds: Math.max(x.seconds, secs), segments: buildSegments(s1, 0), audioUrl: "", duration: 0, ownVoice: false,
         ...(src && !x.newsSource?.source ? { newsSource: { title: s1.title, source: src, link: "", at: new Date().toISOString() } } : {}), ...invalidateApproval(x) }));
+      setFullSugg(null);
+      if ((data.language || "am") === "am") postJSON<{ titles: string[]; hooks: string[] }>("/api/amharic/full-suggest", { text: longText })
+        .then((r) => { if (r && (r.titles?.length || r.hooks?.length)) setFullSugg({ titles: r.titles || [], hooks: r.hooks || [] }); }).catch(() => {}); // silent: Full Mode never waits for it
       toast({ title: "ሙሉ ጽሑፉ ገብቷል (Full Mode)", description: `${s1.body.length + 2} መስመሮች · ≈ ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} — ምንም አልተቆረጠም። አሁን «ድምፅ ፍጠር»።` });
       setStep(2);
       return;
@@ -1114,10 +1119,28 @@ export default function Home() {
           <div className="space-y-1.5">
             <Label>ርዕስ (Title)</Label>
             <Input value={s.title} onChange={(e) => up({ script: { ...s, title: e.target.value } })} data-testid="input-script-title" />
+            {data.fullMode && !!fullSugg?.titles.length && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {fullSugg.titles.map((t, i) => (
+                  <button key={i} type="button" className={`rounded-lg border px-3 py-1.5 text-left text-sm hover:border-primary ${s.title === t ? "border-primary bg-primary/10" : "border-dashed border-border"}`} onClick={() => up({ script: { ...s, title: t }, topic: t })} data-testid={`button-full-title-${i}`}>
+                    <Wand2 className="mr-1 inline h-3.5 w-3.5 text-primary" />{t}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="space-y-1.5">
             <Label className="flex items-center gap-2">Hook <span className="text-xs font-normal text-muted-foreground">— የመጀመሪያዎቹ 3 ሰከንዶች</span></Label>
             <Textarea rows={2} value={s.hook} onChange={(e) => up({ script: { ...s, hook: e.target.value } })} data-testid="input-hook" />
+            {data.fullMode && !!fullSugg?.hooks.length && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {fullSugg.hooks.map((h, i) => (
+                  <button key={i} type="button" className={`rounded-lg border px-3 py-1.5 text-left text-sm hover:border-primary ${s.hook === h ? "border-primary bg-primary/10" : "border-dashed border-border"}`} onClick={() => { const ns = { ...s, hook: h }; up({ script: ns, segments: buildSegments(ns, 0), audioUrl: "", duration: 0 }); }} data-testid={`button-full-hook-${i}`}>
+                    <Wand2 className="mr-1 inline h-3.5 w-3.5 text-primary" />{h}
+                  </button>
+                ))}
+              </div>
+            )}
             {!!s.altHooks?.length && (
               <div className="flex flex-wrap gap-2 pt-1">
                 {s.altHooks.map((h, i) => (
