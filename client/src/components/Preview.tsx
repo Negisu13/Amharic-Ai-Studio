@@ -4,6 +4,7 @@ import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applySho
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, keyPhrase, keyFact, type ShotKind } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
+import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreens";
 import { useBumper } from "./BumperPlayer";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
 import { presenterId, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, LIVE_SEATS, PHOTO_DESKS, photoDeskName } from "@/lib/studio";
@@ -331,8 +332,10 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const spImg = useImage(data.sponsor?.on && data.sponsor.url && !data.sponsor.isVideo ? data.sponsor.url : "");
   const live = useImage(LIVE_STUDIO_URL);   // Mizan Media live studio, both anchors seated (two-anchor desk + intro/outro)
   const mlogo = useImage(MIZAN_LOGO_URL);   // ሚዛን ሚዲያ emblem for the outro banner
-  const imgs = useRef({ bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg, live, mlogo, vidA, vidB });
-  imgs.current = { bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg, live, mlogo, vidA, vidB };
+  const is3d = (data.backdrop ?? defaultBackdrop(data.studio)) === STUDIO3D.id;
+  const cams3d = useImage(is3d ? `./backdrops/${STUDIO3D.cams}` : ""); // the cameras that stand in front of the 3D studio's video walls
+  const imgs = useRef({ bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg, live, mlogo, vidA, vidB, cams3d });
+  imgs.current = { bg, presenter, presenterB, logo, broll, sA, sB, desk, integ, evid, weather, spImg, live, mlogo, vidA, vidB, cams3d };
 
   const duration = () => {
     const d = dataRef.current, a = audio.current;
@@ -357,6 +360,11 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const zoomAt = (tt: number, span: number) => (kb ? 1 + 0.08 * Math.min(1, Math.max(0, tt / Math.max(span, 1))) : 1);
     const base = () => {
       if (v && d.bgVideoUrl && v.readyState >= 2) cover(ctx, v, 0, 0, W, H);
+      else if (bg && !framed && (d.backdrop ?? defaultBackdrop(d.studio)) === STUDIO3D.id) {
+        // 3D studio behind the seated anchor: the photo's own desk lines up with the anchor's desk edge (FRONT_Y)
+        const z = zoomAt(t, total), k = z / STUDIO3D.desk.k;
+        ctx.drawImage(bg, W / 2 - STUDIO3D.desk.x * k, FRONT_Y - STUDIO3D.desk.y * k, dims(bg)[0] * (k * STUDIO3D.w / dims(bg)[0]), dims(bg)[1] * (k * STUDIO3D.w / dims(bg)[0]));
+      }
       else if (bg) { if (framed) frameBg(ctx, bg, framing || d.style.framing || "medium", W, H, framing === "contain" ? 1 : zoomAt(t, total)); else cover(ctx, bg, 0, 0, W, H, zoomAt(t, total)); }
       else {
         const c0 = d.bgColor || "#0f3d30";
@@ -457,10 +465,36 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const photoDesk = !!pDesk && !!pDeskImg && !d.bgVideoUrl;
     const deskImg = photoDesk ? pDeskImg : liveImg;
     // intro / outro: slow camera move over the live studio instead of a static empty frame
-    const liveHold = hold && !!deskImg;
-    const scene = integ && !!sA && (d.studio !== "panel" || !!sB) && pmode !== "avatar" && pmode !== "wave" && pmode !== "none" && !liveDesk && !liveHold && !photoDesk;
+    // 3D studio: the opening / closing and every "wide" camera show the whole set — the 7 animated wall designs —
+    // with the anchor seated at the photo's own desk
+    const bg3d = bdId === STUDIO3D.id && !!imgs.current.bg && !d.bgVideoUrl ? imgs.current.bg : null;
+    const sceneOk = integ && !!sA && d.studio !== "panel" && pmode !== "avatar" && pmode !== "wave" && pmode !== "none";
+    // seated anchor (scene view) sits at the desk; with the photo-card anchor the wide shot is a studio establishing shot
+    // (voice over), and the closing part never cuts away from her
+    const wide3d = !!bg3d && !field && (hold || (cyc?.kind === "wide" && (sceneOk || !inClose)));
+    const liveHold = hold && !!deskImg && !bg3d;
+    const scene = integ && !!sA && (d.studio !== "panel" || !!sB) && pmode !== "avatar" && pmode !== "wave" && pmode !== "none" && !liveDesk && !liveHold && !photoDesk && !wide3d;
     let liveMap: { x: number; y: number; k: number } | null = null;
-    if (liveHold || liveDesk || photoDesk) {
+    if (wide3d) {
+      const [bw, bh] = dims(bg3d!), zc = Math.sqrt(Math.min(W / bw, H / bh) / Math.max(W / bw, H / bh)); // z of the full-width view
+      let v: LiveView;
+      if (hold && t < STUDIO_HOLD) { const k = ease(t / STUDIO_HOLD); v = { z: zc * (1 + 0.1 * k), fx: 0.5, fy: 0.5 }; }
+      else if (hold) { const k = ease((t - Math.max(tot - STUDIO_HOLD, closeEnd)) / STUDIO_HOLD); v = { z: zc * (1.1 - 0.1 * k), fx: 0.5, fy: 0.5 }; }
+      else { const u = Math.max(0, t - STUDIO_HOLD - (cyc?.start || 0)); v = { z: zc * (1.02 + 0.06 * Math.min(1, u / 6)), fx: 0.5, fy: 0.5 }; } // walls always fully in frame
+      const m = liveView(ctx, bg3d!, v, W, H);
+      const k3 = m.k * bw / STUDIO3D.w, map = { x: m.x, y: m.y, k: k3 }; // wall / desk coordinates are in 1920-wide photo pixels
+      drawStudioScreens(ctx, t, map, { make: (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }, font: '"Noto Sans Ethiopic", "Inter", sans-serif', latin: '"Inter", "Noto Sans", sans-serif', logo: imgs.current.mlogo, cams: imgs.current.cams3d });
+      if (sceneOk) {
+        const playingW = clock.current.running || (!!audio.current && !audio.current.paused);
+        const lay: SceneLayout = { shot: { s: 1, fx: W / 2, fy: H * 0.4 }, slots: [{ cx: W / 2, ph: 860, asset: sA!, speaking: true, listening: false, pose: "base", phase: 0 }] };
+        ctx.save(); ctx.transform(...deskTransform(map, W, FRONT_Y));
+        drawStudioPeople(ctx, W, t, voice, playingW, lay, null, LIGHTING[d.lighting || "studio"]?.color || null, accent, FONT);
+        ctx.restore();
+      }
+      const shade = ctx.createLinearGradient(0, H * 0.62, 0, H);
+      shade.addColorStop(0, "rgba(0,0,0,0)"); shade.addColorStop(1, "rgba(0,0,0,0.5)");
+      ctx.fillStyle = shade; ctx.fillRect(0, 0, W, H);
+    } else if (liveHold || liveDesk || photoDesk) {
       const SEAT = LIVE_SEATS;
       const segI = d.segments.findIndex((g) => t >= g.start && t < g.end);
       const spk = d.studio === "panel" ? d.segments[segI]?.speaker || "A" : "A";
@@ -595,7 +629,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     const seg = d.segments.find((s) => t >= s.start && t < s.end) || (t === 0 ? d.segments[0] : undefined);
     const mode = d.presenterMode || "auto";
-    const hideCenter = mode === "none" || (!!d.bgVideoUrl && mode === "auto" && !presenter) || (hold && !scene) || liveDesk || liveHold || photoDesk; // the card would cover the studio
+    const hideCenter = mode === "none" || (!!d.bgVideoUrl && mode === "auto" && !presenter) || (hold && !scene) || liveDesk || liveHold || photoDesk || wide3d; // the card would cover the studio
 
     const drawCircle = (img: HTMLImageElement | null, av: Avatar, cx: number, cy: number, r: number, active: boolean) => {
       const lv = active ? level : 0;

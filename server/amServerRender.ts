@@ -14,6 +14,7 @@ let NC: typeof import("@napi-rs/canvas") | null = null;
 const createCanvas = (w: number, h: number) => NC!.createCanvas(w, h);
 const loadImage = (f: string) => NC!.loadImage(f);
 import { bumperFile } from "./bumpers";
+import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreens";
 
 const W = 720, H = 1280, FPS = 24;
 const PAD = 1.08, BW = Math.round(W * PAD / 2) * 2, BH = Math.round(H * PAD / 2) * 2;   // base stills are a bit larger: slow camera drift by cropping
@@ -38,6 +39,17 @@ function ff(args: string[], timeoutMs = 10 * 60_000): Promise<void> {
     const t = setTimeout(() => { try { p.kill("SIGKILL"); } catch { /* ignore */ } }, timeoutMs);
     p.on("close", (c) => { clearTimeout(t); c === 0 ? ok() : bad(new Error(e.split("\n").filter(Boolean).slice(-3).join(" ").slice(0, 300) || `ffmpeg ${c}`)); });
     p.on("error", (er) => { clearTimeout(t); bad(er); });
+  });
+}
+/** Frames drawn by a callback, piped raw into one H.264 clip (W×H, FPS). */
+function rawClip(out: string, n: number, draw: (f: number) => Buffer): Promise<void> {
+  return new Promise((ok, bad) => {
+    const p = spawn("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`, "-r", String(FPS), "-i", "pipe:0",
+      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", out]);
+    let e = ""; p.stderr.on("data", (d) => (e += d)); p.on("error", bad);
+    p.on("close", (c) => (c === 0 ? ok() : bad(new Error(e.slice(-300) || `ffmpeg ${c}`))));
+    p.stdin.on("error", () => {});
+    (async () => { for (let f = 0; f < n; f++) { if (!p.stdin.write(draw(f))) await new Promise((r) => p.stdin.once("drain", r)); } p.stdin.end(); })().catch(bad);
   });
 }
 function probe(f: string): Promise<{ dur: number; video: boolean; audio: boolean; profile: string }> {
@@ -282,6 +294,46 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       const f = path.join(dir, `kw${n}.png`); save(c, f); return f;
     };
 
+    // ---------- 3D studio: wide shots show the whole set with the 7 animated wall designs ----------
+    const is3d = !!bdImg && path.basename(backdrop) === STUDIO3D.file && !bgVid;
+    const s3 = is3d ? {
+      cams: fs.existsSync(path.join(PUB, "backdrops", STUDIO3D.cams)) ? await loadImage(path.join(PUB, "backdrops", STUDIO3D.cams)) : null,
+      logo: fs.existsSync(path.join(PUB, "brand", "mizan-media-logo.png")) ? await loadImage(path.join(PUB, "brand", "mizan-media-logo.png")) : null,
+      sprite: A ? await loadImage(path.join(PUB, "studio", `${A}-base.webp`)) : null,
+      mouth: A && fs.existsSync(path.join(PUB, "studio", `${A}-base-mouth.webp`)) ? await loadImage(path.join(PUB, "studio", `${A}-base-mouth.webp`)) : null,
+    } : null;
+    const studio3dClip = async (s: Shot, i: number, n: number): Promise<string> => {
+      const out = path.join(dir, `w3d${i}.mp4`);
+      const bw = bdImg!.width, bh = bdImg!.height, ct = Math.min(W / bw, H / bh);
+      // the still part (soft fill + photo) once per shot: the camera holds, the walls and the anchor move
+      // the set sits high (under the tags / logo) so the subtitle strip and the headline box below never cover the anchor
+      const k = ct * 1.04, iw = bw * k, ih = bh * k, x0 = (W - iw) / 2, y0 = 160;
+      const base = createCanvas(W, H), bx = base.getContext("2d");
+      bx.filter = "blur(22px)"; cover(bx, bdImg!, W, H); bx.filter = "none"; bx.fillStyle = "rgba(0,0,0,0.45)"; bx.fillRect(0, 0, W, H);
+      bx.drawImage(bdImg!, x0, y0, iw, ih);
+      const map = { x: x0, y: y0, k: k * bw / STUDIO3D.w };
+      const open = A && s3!.mouth ? await mouthTrack(voice, s.t0, n) : [];
+      const m = A ? meta[A] : null;
+      const c = createCanvas(W, H), x = c.getContext("2d");
+      const env = { make: (w: number, h: number) => createCanvas(w, h), font: F, latin: "MizanLatin, MizanEthiopic", logo: s3!.logo, cams: s3!.cams, direct: true };
+      await rawClip(out, n, (f) => {
+        x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(base, 0, 0);
+        drawStudioScreens(x, s.t0 + f / FPS, map, env);
+        if (m && s3!.sprite) {
+          // same seat as the phone preview: 860-px-tall anchor, desk front at y=930 in the 720-wide scene space
+          const ph = 860, kk = ph / m.h, pw = m.w * kk, px = W / 2 - m.cx * kk, top = 930 + 18 - ph;
+          x.save(); x.transform(...deskTransform(map, W, 930));
+          x.beginPath(); x.rect(px - 400, -2000, pw + 800, 930 + 2000); x.clip();
+          x.drawImage(s3!.sprite, px, top, pw, ph);
+          if (open[f] && s3!.mouth) { const mp = m.poses.base.mouth; x.drawImage(s3!.mouth, px + mp[0] * kk, top + mp[1] * kk, s3!.mouth.width * kk, s3!.mouth.height * kk); }
+          x.restore();
+        }
+        const g = x.createLinearGradient(0, H * 0.62, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.5)"); x.fillStyle = g; x.fillRect(0, 0, W, H);
+        return (c as any).data() as Buffer;
+      });
+      return out;
+    };
+
     // ---------- timeline of camera shots ----------
     type Shot = { t0: number; len: number; kind: "wide" | "ots" | "full" | "anchor" };
     const shots: Shot[] = [];
@@ -307,6 +359,8 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       if (full) {
         const pf = pics.length ? pics[picI++ % pics.length] : factCard(kf || kp, i);
         v = img(pf);
+      } else if (is3d && s.kind === "wide") {
+        const k = inp(["-i", await studio3dClip(s, i, n)]); fl.push(`[${k}:v]fps=${FPS},format=rgba[v0]`); v = "v0";
       } else if (bgVid) {
         const k = inp(["-stream_loop", "-1", "-ss", s.t0.toFixed(3), "-t", d, "-i", bgVid]);
         fl.push(`[${k}:v]fps=${FPS},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1[v0]`); v = "v0";
@@ -338,7 +392,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
         const a = Math.max(g.start, s.t0) - s.t0, z = Math.min(g.end, s.t0 + s.len) - s.t0;
         if (z - a < 0.05) return;
         const sl = img(g.file);
-        fl.push(`[${v}][${sl}]overlay=0:470:enable='gte(t,${a.toFixed(3)})*lt(t,${z.toFixed(3)})'[s${sIdx}]`); v = `s${sIdx++}`;
+        fl.push(`[${v}][${sl}]overlay=0:${is3d && s.kind === "wide" ? 560 : 470}:enable='gte(t,${a.toFixed(3)})*lt(t,${z.toFixed(3)})'[s${sIdx}]`); v = `s${sIdx++}`;
       }));
       // keyword lower-third on the over-the-shoulder shot
       if (s.kind === "ots" && b.smartCuts !== false && kp && /\d|[፩-፼]/.test(segs[si]?.text || "") && s.len > 3) { // a key figure only (no repeat of the subtitle)

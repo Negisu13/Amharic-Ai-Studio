@@ -153,6 +153,7 @@ export const stockUrl = (id?: string) => stockOf(id)?.url || "";
 export const isStock = (url?: string) => !!url && url.includes("presenters/");
 export type Backdrop = { id: string; url: string; label: string; swatch: string };
 export const BACKDROPS: Backdrop[] = [
+  { id: "mizan-3d", url: "./backdrops/mizan-3d.jpg", label: "ሚዛን ሚዲያ — 3D ስቱዲዮ (አኒሜሽን ስክሪኖች)", swatch: "#0c2a5c" },
   { id: "mizan-live", url: "./backdrops/mizan-live.jpg", label: "ሚዛን ሚዲያ — ሁለት አቅራቢዎች (ቀጥታ)", swatch: "#d4a72c" },
   { id: "mizan-media", url: "./backdrops/mizan-media.jpg", label: "ሚዛን ሚዲያ ስቱዲዮ", swatch: "#e0b53a" },
   { id: "mizan-anchor-m", url: "./backdrops/mizan-anchor-m.jpg", label: "ሚዛን ሚዲያ ስቱዲዮ — በረከት (ወንድ አቅራቢ)", swatch: "#1e3a6b" },
@@ -169,7 +170,7 @@ export const BACKDROPS: Backdrop[] = [
   { id: "office", url: "./backdrops/office.jpg", label: "ሚኒማሊስት ቢሮ", swatch: "#c9ccd0" },
 ];
 export const BG_COLORS = ["#0f3d30", "#123a6b", "#5b1f1f", "#3d1f5b", "#6b4a12", "#111111", "#e8ece9", "#b3261e"];
-export const defaultBackdrop = (studio: string) => (studio === "news" ? "mizan-media" : studio === "panel" ? "mizan-live" : "");
+export const defaultBackdrop = (studio: string) => (studio === "news" ? "mizan-3d" : studio === "panel" ? "mizan-live" : "");
 /** The live Mizan Media studio with both anchors seated at the desk (used for two-anchor news and the intro/outro). */
 export const LIVE_STUDIO_URL = "./backdrops/mizan-live.jpg";
 export const MIZAN_LOGO_URL = "./brand/mizan-media-logo.png";
@@ -202,7 +203,7 @@ export const DESKS = [
   { id: "none", label: "ጠረጴዛ የለም" },
 ];
 export const deskOf = (d: { desk?: string; studio: string; backdrop?: string }) =>
-  d.desk || (["mizan-studio", "mizan-media", "mizan-live", "mizan-anchor-m", "mizan-anchor-f"].includes(d.backdrop ?? defaultBackdrop(d.studio)) ? "none" : d.backdrop === "cultural" ? "cultural" : d.backdrop === "office" ? "office" : d.studio === "panel" ? "podcast" : d.studio === "news" ? "news" : "office");
+  d.desk || (["mizan-3d", "mizan-studio", "mizan-media", "mizan-live", "mizan-anchor-m", "mizan-anchor-f"].includes(d.backdrop ?? defaultBackdrop(d.studio)) ? "none" : d.backdrop === "cultural" ? "cultural" : d.backdrop === "office" ? "office" : d.studio === "panel" ? "podcast" : d.studio === "news" ? "news" : "office");
 export const MIZAN_CATEGORIES = [
   { id: "news", label: "ዜና", en: "News", color: "#b3261e" },
   { id: "sport", label: "ስፖርት", en: "Sport", color: "#1f8a4c" },
@@ -385,7 +386,10 @@ export function sanitizeProject<T extends { duration: any; segments: any[]; scri
   const segs = Array.isArray(d.segments) ? d.segments : [];
   const broken = segs.some((g) => !Number.isFinite(Number(g?.start)) || !Number.isFinite(Number(g?.end)) || g?.start === null || g?.end === null);
   const segments = broken && d.script ? buildSegments(d.script, duration) : segs;
-  return { ...d, duration, segments };
+  // once: news projects on the older Mizan studio photo move to the 3D studio with the animated walls
+  const x: any = d;
+  if (!x.studio3d && (x.studio ?? "news") === "news" && (x.backdrop === "mizan-media" || x.backdrop === "mizan-desk")) return { ...d, duration, segments, backdrop: "mizan-3d", studio3d: true };
+  return { ...d, duration, segments, ...(x.studio === "news" || x.studio === undefined ? { studio3d: true } : {}) };
 }
 
 /** Ordered script lines with kind and (for panel) speaker. */
