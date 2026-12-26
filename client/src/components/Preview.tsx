@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Avatar, ProjectData, Clip } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose, type Shot } from "./studioScene";
-import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, keyPhrase, type ShotKind } from "@/lib/studio";
+import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, keyPhrase, keyFact, type ShotKind } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import { useBumper } from "./BumperPlayer";
@@ -399,9 +399,15 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     // full, uncropped studio for the first and the last STUDIO_HOLD seconds (cameras, lights, overhead logo, desk)
     const tot = duration();
     const field = (!!d.fieldReport || (d as any).scope === "network") && !!d.bgVideoUrl && d.camera !== true; // Mizan Network field report: own video stays on screen
-    const hold = !field && tot > STUDIO_HOLD * 3 && (t < STUDIO_HOLD || t > tot - STUDIO_HOLD);
+    // the wide studio at the end only once the sign-off has been said — the anchor stays on screen while she closes
+    const closeEnd = Math.max(...d.segments.filter((g) => g.kind === "cta").map((g) => g.end), 0);
+    const hold = !field && tot > STUDIO_HOLD * 3 && (t < STUDIO_HOLD || t > Math.max(tot - STUDIO_HOLD, closeEnd - 0.05));
     // camera plan for the main part (wide -> anchor + news screen -> full-frame picture -> anchor, 5-7 s each)
-    const cyc = !hold && !field && d.camera !== false ? shotCycle(t - STUDIO_HOLD) : null;
+    // the closing part (question + "እኔ … ነበርኩ፤ …" sign-off) is always on the anchor herself — no picture or key-fact card
+    const ctaSeg = d.segments.find((g) => g.kind === "cta");
+    const inClose = !!ctaSeg && t >= ctaSeg.start - 0.15;
+    const cyc0 = !hold && !field && d.camera !== false ? shotCycle(t - STUDIO_HOLD) : null;
+    const cyc = cyc0 && inClose && cyc0.kind !== "wide" ? { ...cyc0, kind: "anchor" as ShotKind } : cyc0;
     if (inset.current) {
       const iv = inset.current.v;
       ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
@@ -711,7 +717,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     }
 
     // full-frame news picture (evidence photo or B-roll) for the "full" shot of the camera plan, cross-faded
-    let fullOn = false;
+    let fullOn = false, keyCardOn = false;
     if (cyc?.kind === "full") {
       const evI = evList.map((e) => e.img).filter(Boolean) as HTMLImageElement[];
       const brI = imgs.current.broll || [];
@@ -740,18 +746,22 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         const lab = bi(d, "ቁልፍ መረጃ", "KEY FACT"), lw = ctx.measureText(lab).width + 50;
         ctx.fillStyle = "#b3261e"; roundRect(ctx, W / 2 - lw / 2, H * 0.175 - 28 - 40 * (1 - e), lw, 56, 10); ctx.fill();
         ctx.fillStyle = "#fff"; ctx.fillText(lab, W / 2, H * 0.175 - 40 * (1 - e));
-        ctx.font = `800 50px ${FONT}`;
-        let kl = wrap(ctx, keyPhrase(d.segments[si].text), W - 130);  // two lines at most, kept above the subtitles
-        if (kl.length > 2) kl = [kl[0], kl[1].replace(/\s*\S*$/, "") + "…"];
-        kl.forEach((l, k) => { ctx.fillStyle = "#fff"; ctx.fillText(l, W / 2, H * 0.245 + k * 62 + 30 * (1 - e)); });
-        ctx.fillStyle = accentC; ctx.fillRect(W / 2 - 90, H * 0.245 + kl.length * 62 - 14, 180 * e, 6);
+        // the whole sentence with the key fact — font shrinks until it all fits (never cut in the middle)
+        const kt = keyFact(d.segments[si], t);
+        let kfs = 50, kl: string[] = [];
+        for (kfs = 50; kfs >= 26; kfs -= 2) { ctx.font = `800 ${kfs}px ${FONT}`; kl = wrap(ctx, kt, W - 120); if (kl.length * kfs * 1.3 <= H * 0.36) break; }
+        const klh = Math.round(kfs * 1.3);
+        kl.forEach((l, k) => { ctx.fillStyle = "#fff"; ctx.fillText(l, W / 2, H * 0.245 + k * klh + 30 * (1 - e)); });
+        ctx.fillStyle = accentC; ctx.fillRect(W / 2 - 90, H * 0.245 + kl.length * klh - 14, 180 * e, 6);
+        keyCardOn = al > 0.3;
         ctx.textAlign = "left"; ctx.restore();
         fullOn = al > 0.05;
       }
     }
     // keyword lower-third on the "over the shoulder" shot: the sentence's key phrase slides in for a few seconds
     if (d.smartCuts !== false && cyc?.kind === "ots" && d.segments.length) {
-      const si2 = d.segments.findIndex((g) => t >= g.start && t < g.end), kp = si2 >= 0 ? keyPhrase(d.segments[si2].text) : "";
+      // only a real key figure (a number) — otherwise the strip would just repeat the subtitle under it
+      const si2 = d.segments.findIndex((g) => t >= g.start && t < g.end), kp = si2 >= 0 && /\d|[፩-፼]/.test(d.segments[si2].text) ? keyPhrase(d.segments[si2].text) : "";
       const u = t - STUDIO_HOLD - cyc.start;
       if (kp && u > 0.8 && u < 4.4) {
         const k = Math.min(1, (u - 0.8) / 0.4, (4.4 - u) / 0.4), e = 1 - Math.pow(1 - k, 3);
@@ -817,7 +827,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const stackBottom = ov.ticker || ov.weather ? g0.top - 12 : H - (d.studio === "news" ? 110 : 80) - g0.lift;
     /** Broadcast lower-third (red tab + white headline panel + optional photo), stacked above the ticker. Returns its height. */
     const lowerThird = (o: { main: string; sub?: string; pic?: Drawable | null; label: string; al: number; e: number; zoom?: number; tabColor?: string }) => {
-      const picW = o.pic ? 200 : 0, picGap = o.pic ? 16 : 0, padX = 22;
+      const picW = o.pic ? 150 : 0, picGap = o.pic ? 14 : 0, padX = 20;   // slim: keeps the anchor in view
       const maxW = x1 - x0 - padX * 2 - 8 - picW - picGap;
       // shrink the font until the WHOLE text fits (never cut a sentence off)
       const fit = (txt: string, sizes: number[], maxL: number, weight: number) => {
@@ -825,16 +835,16 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         for (f of sizes) { ctx.font = `${weight} ${f}px ${FONT}`; ls = wrap(ctx, txt, maxW); if (ls.length <= maxL) break; }
         return { ls, f };
       };
-      const A = fit(o.main, [40, 36, 33, 30, 27, 25], 3, 800);
-      const B = o.sub ? fit(o.sub, [26, 24, 22, 20, 18], 2, 600) : { ls: [] as string[], f: 0 };
-      const lh = Math.round(A.f * 1.28), lh2 = Math.round(B.f * 1.32), pad = 16;
+      const A = fit(o.main, [34, 31, 29, 27, 25, 23, 21], 2, 800);
+      const B = o.sub ? fit(o.sub, [22, 20, 18, 17], 1, 600) : { ls: [] as string[], f: 0 };
+      const lh = Math.round(A.f * 1.24), lh2 = Math.round(B.f * 1.3), pad = 11;
       const textH = A.ls.length * lh + B.ls.length * lh2 + (B.ls.length ? 6 : 0);
-      const bh = Math.max(textH + pad * 2, o.pic ? 150 : 0);
-      const tabH = 36;
+      const bh = Math.max(textH + pad * 2, o.pic ? 104 : 0);
+      const tabH = 30;
       const hy = stackBottom - hookH - bh;
       const { al, e } = o;
       ctx.save(); ctx.globalAlpha = al; ctx.textBaseline = "middle"; ctx.textAlign = "left";
-      ctx.font = `800 21px ${FONT}`; const lw = ctx.measureText(o.label).width + 52;
+      ctx.font = `800 19px ${FONT}`; const lw = ctx.measureText(o.label).width + 48;
       const tw = lw * e;
       ctx.fillStyle = o.tabColor || "#c4161c"; ctx.fillRect(x0, hy - tabH, tw, tabH);
       ctx.beginPath(); ctx.moveTo(x0 + tw, hy - tabH); ctx.lineTo(x0 + tw + 14, hy - tabH); ctx.lineTo(x0 + tw, hy); ctx.closePath(); ctx.fill();
@@ -857,7 +867,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       if (B.ls.length) { ctx.fillStyle = "#3d4450"; ctx.font = `600 ${B.f}px "Inter", ${FONT}`; B.ls.forEach((l, i) => ctx.fillText(l, tx, ty0 + A.ls.length * lh + 6 + lh2 / 2 + i * lh2)); }
       ctx.restore();
       ctx.restore(); ctx.textAlign = "left";
-      return bh + tabH + 12;
+      return bh + tabH + 8;
     };
     // opening hook headline (default 10 s): BREAKING NEWS lower-third over the live studio, already on the first frame
     const hookOn = !!hookDur && t < hookDur;
@@ -954,7 +964,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     // subtitles
     const hookShown = !!hookDur && t < hookDur;
-    if (seg && !hookShown && !outroOn) { // the BREAKING lower-third already carries the text while it shows
+    if (seg && !hookShown && !outroOn && !keyCardOn) { // the BREAKING lower-third / key-fact card already carries the text while it shows
       const anim = d.style.textAnim || "none";
       const into = t - seg.start, span = Math.max(0.1, seg.end - seg.start);
       const pop = anim === "pop" ? Math.min(1, 0.6 + into / 0.2 * 0.4) : 1;
@@ -967,7 +977,11 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const pieces = textPieces(d, seg.text, i18nOk(d) && segI >= 0 ? d.i18n!.segments[segI] : undefined);
       const allLines = wrap(ctx, pieces[0], avail);
       const pages = Math.max(1, Math.ceil(allLines.length / 2));
-      const pg = Math.min(pages - 1, Math.floor((into / span) * pages));
+      // exact: the page holding the word being spoken right now (word times come from the voice itself)
+      const wt = pieces[0] === seg.text && seg.words && seg.words.length ? seg.words : null;
+      const wordNow = wt ? Math.max(0, wt.findIndex((w, i) => t < (wt[i + 1]?.[0] ?? Infinity))) : -1;
+      const lineOfWord = (wi0: number) => { let c = 0; for (let li = 0; li < allLines.length; li++) { c += allLines[li].split(/\s+/).filter(Boolean).length; if (wi0 < c) return li; } return allLines.length - 1; };
+      const pg = wt ? Math.min(pages - 1, Math.floor(lineOfWord(wordNow) / 2)) : Math.min(pages - 1, Math.floor((into / span) * pages));
       const lines = allLines.slice(pg * 2, pg * 2 + 2);
       const lh = fs * 1.35;
       // second language (smaller, under the main text) when both are shown
@@ -996,7 +1010,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const pageText = lines.join(" ");
       const totalWords = pageText.split(/\s+/).filter(Boolean).length || 1;
       const pInto = (into / span) * pages - pg;
-      const spoken = anim === "karaoke" ? Math.floor(pInto * totalWords) + 1 : totalWords;
+      const before = wt ? allLines.slice(0, pg * 2).join(" ").split(/\s+/).filter(Boolean).length : 0;
+      const spoken = anim === "karaoke" ? (wt ? (t < wt[0][0] ? 0 : wordNow - before + 1) : Math.floor(pInto * totalWords) + 1) : totalWords;
       let wi = 0;
       lines.forEach((l, i) => {
         const y = baseY + i * lh;

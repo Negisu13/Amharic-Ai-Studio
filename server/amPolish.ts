@@ -44,10 +44,11 @@ function probeDur(f: string): Promise<number> {
 }
 /** Broadcast mastering in place-of: writes `<file>.m.mp3`, returns its path and the length ratio (new / old) for timings.
  *  On any failure the original is returned unchanged (ratio 1). */
-export async function masterVoice(file: string): Promise<{ file: string; ratio: number }> {
+export async function masterVoice(file: string, opts: { keepTempo?: boolean } = {}): Promise<{ file: string; ratio: number }> {
   const out = file.replace(/\.[a-z0-9]+$/i, "") + "-m.mp3";
+  const chain = opts.keepTempo ? MASTER.replace(",atempo=0.985", "") : MASTER; // keepTempo: the pace was already set in the voice itself
   const ok = await new Promise<boolean>((res) => {
-    const p = spawn("ffmpeg", ["-y", "-v", "error", "-i", file, "-af", MASTER, "-ar", "44100", "-ac", "1", "-b:a", "160k", out]);
+    const p = spawn("ffmpeg", ["-y", "-v", "error", "-i", file, "-af", chain, "-ar", "44100", "-ac", "1", "-b:a", "160k", out]);
     p.on("close", (c) => res(c === 0)); p.on("error", () => res(false));
   });
   if (!ok || !fs.existsSync(out) || fs.statSync(out).size < 1000) return { file, ratio: 1 };

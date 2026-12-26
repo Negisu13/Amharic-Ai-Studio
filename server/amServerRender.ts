@@ -21,7 +21,7 @@ const F = "MizanEthiopic, MizanLatin";   // Ge'ez letters + a Latin/digits compa
 const ENC = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "25", "-pix_fmt", "yuv420p", "-r", String(FPS), "-g", String(FPS * 2), "-threads", "0"];
 const SHOTS: { kind: "wide" | "ots" | "full" | "anchor"; len: number }[] = [{ kind: "wide", len: 6 }, { kind: "ots", len: 5 }, { kind: "full", len: 7 }, { kind: "anchor", len: 6 }];
 
-type Seg = { text: string; start: number; end: number; speaker?: "A" | "B" };
+type Seg = { text: string; start: number; end: number; speaker?: "A" | "B"; kind?: "hook" | "body" | "cta"; words?: [number, number][] };
 type Req = {
   segments: Seg[]; duration: number; audioUrl: string;
   headline: string; tag?: string; live?: string; tickerLabel?: string; ticker?: string[]; brand?: string;
@@ -66,6 +66,18 @@ function keyPhrase(text: string) {
   const w = String(text || "").replace(/[“”"«»()]/g, "").split(/\s+/).filter(Boolean);
   const n = w.findIndex((x) => /\d|[፩-፼]/.test(x));
   return (n >= 0 ? w.slice(Math.max(0, n - 2), n + 5) : w.slice(0, 7)).join(" ").replace(/[።፣፤,;:.!?]+$/, "");
+}
+/** key-fact card text: the whole sentence being spoken (same rule as the preview) */
+function keyFactOf(seg: Seg, t: number): string {
+  const text = String(seg.text || "").replace(/[“”"«»]/g, "").trim();
+  const sents = text.split(/(?<=[።?!፧])\s+/).filter(Boolean);
+  if (sents.length <= 1) return text;
+  const ws = seg.words;
+  if (ws && ws.length === text.split(/\s+/).filter(Boolean).length) {
+    let wi = ws.findIndex((w, i) => t < (ws[i + 1]?.[0] ?? Infinity)); if (wi < 0) wi = 0;
+    let c = 0; for (const x of sents) { c += x.split(/\s+/).filter(Boolean).length; if (wi < c) return x; }
+  }
+  return sents.find((x) => /\d|[፩-፼]/.test(x)) || sents[0];
 }
 /** voice loudness → mouth open per frame */
 async function mouthTrack(audio: string, t0: number, frames: number): Promise<boolean[]> {
@@ -192,14 +204,16 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       x.font = `700 22px ${F}`; const lw = x.measureText(live).width + 30; x.fillStyle = "rgba(0,0,0,0.85)"; rr(x, 22 + tw + 8, 34, lw, 46, 8); x.fill(); x.fillStyle = "#fff"; x.fillText(live, 22 + tw + 23, 58);
       if (b.logo !== false) { const lp = path.join(PUB, "brand", "mizan-media-logo.png"); if (fs.existsSync(lp)) { const li = await loadImage(lp); x.shadowColor = "rgba(0,0,0,.5)"; x.shadowBlur = 16; x.drawImage(li, W - 150, 24, 128, 128); x.shadowBlur = 0; } }
       // headline
-      x.font = `800 40px ${F}`; x.textBaseline = "alphabetic";
-      const hl = clip(wrap(x, b.headline || "", 560), 3), lh = 50, boxH = 26 + hl.length * lh, by = 862 - boxH;
+      // slim lower-third: the font shrinks until the whole headline fits on 2 lines (keeps the anchor in view)
+      let hf = 32, hl: string[] = []; for (; hf >= 22; hf -= 2) { x.font = `800 ${hf}px ${F}`; hl = wrap(x, b.headline || "", 560); if (hl.length <= 2) break; }
+      hl = clip(hl, 2); x.textBaseline = "alphabetic";
+      const lh = Math.round(hf * 1.25), boxH = 16 + hl.length * lh, by = 862 - boxH;
       x.font = `700 20px ${F}`; const t2 = `• ${b.tag || "ዜና"}`, t2w = x.measureText(t2).width + 30;
-      x.fillStyle = "#c8102e"; x.beginPath(); x.moveTo(36, by - 34); x.lineTo(36 + t2w + 16, by - 34); x.lineTo(36 + t2w, by); x.lineTo(36, by); x.fill();
-      x.fillStyle = "#fff"; x.textBaseline = "middle"; x.fillText(t2, 48, by - 16);
+      x.fillStyle = "#c8102e"; x.beginPath(); x.moveTo(36, by - 28); x.lineTo(36 + t2w + 14, by - 28); x.lineTo(36 + t2w, by); x.lineTo(36, by); x.fill();
+      x.fillStyle = "#fff"; x.textBaseline = "middle"; x.fillText(t2, 48, by - 13);
       x.shadowColor = "rgba(0,0,0,.4)"; x.shadowBlur = 20; x.fillStyle = "#fff"; x.fillRect(36, by, 600, boxH); x.shadowBlur = 0;
       x.fillStyle = accent; x.fillRect(36, by, 9, boxH);
-      x.fillStyle = "#111"; x.font = `800 40px ${F}`; x.textBaseline = "alphabetic"; hl.forEach((l, i) => x.fillText(l, 66, by + 12 + (i + 1) * lh - 10));
+      x.fillStyle = "#111"; x.font = `800 ${hf}px ${F}`; x.textBaseline = "alphabetic"; hl.forEach((l, i) => x.fillText(l, 62, by + 8 + (i + 1) * lh - Math.round(hf * 0.28)));
       // brand bar + ticker label
       x.fillStyle = "rgba(6,14,24,0.92)"; x.fillRect(0, 872, W, 36); x.fillStyle = "#1d4ed8"; x.fillRect(0, 872, 120, 36);
       x.fillStyle = "#fff"; x.font = `700 18px ${F}`; x.textBaseline = "middle"; x.fillText(b.brand || "ሚዛን ሚዲያ", 14, 890);
@@ -218,15 +232,25 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       const c = createCanvas(tickerW, 52), x = c.getContext("2d"); x.font = `700 24px ${F}`; x.fillStyle = "#111"; x.textBaseline = "middle"; x.fillText(tickerTxt, 0, 27); save(c, tickerPng); }
     // subtitles, one strip per line
     const segs = b.segments.map((s) => ({ ...s, start: Math.max(0, Number(s.start) || 0), end: Math.max(0, Number(s.end) || 0) })).filter((s) => s.end > s.start && s.text);
-    const subs: string[] = segs.map((s, i) => {
-      const c = createCanvas(W, 200), x = c.getContext("2d");
+    // caption pages of 2 lines each — the same paging as the phone preview; a page starts at the exact second its
+    // first word is heard (word times from the voice), else by its share of the words
+    type Page = { file: string; start: number; end: number };
+    const subs: Page[][] = segs.map((s, i) => {
+      const m = createCanvas(10, 10).getContext("2d");
       let size = 36, lines: string[] = [];
-      for (; size >= 26; size -= 2) { x.font = `800 ${size}px ${F}`; lines = wrap(x, s.text, 640); if (lines.length <= 3) break; }
-      lines = clip(lines, 3);
-      const lh = size * 1.3, h = lines.length * lh + 22, y = (200 - h) / 2;
-      x.fillStyle = "rgba(0,0,0,0.6)"; rr(x, 30, y, 660, h, 16); x.fill();
-      x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; lines.forEach((l, k) => x.fillText(l, W / 2, y + 11 + lh * (k + 0.5)));
-      const f = path.join(dir, `sub${i}.png`); save(c, f); return f;
+      for (; size >= 30; size -= 2) { m.font = `800 ${size}px ${F}`; lines = wrap(m, s.text, 640); if (lines.length <= 2) break; }
+      const words = s.text.split(/\s+/).filter(Boolean), wt = s.words && s.words.length === words.length ? s.words : null;
+      const pages: string[][] = []; for (let k = 0; k < lines.length; k += 2) pages.push(lines.slice(k, k + 2));
+      let wi = 0;
+      const starts = pages.map((pg) => { const st = wt ? wt[Math.min(wi, wt.length - 1)][0] : s.start + (wi / Math.max(1, words.length)) * (s.end - s.start); wi += pg.join(" ").split(/\s+/).filter(Boolean).length; return st; });
+      return pages.map((pg, k) => {
+        const c = createCanvas(W, 200), x = c.getContext("2d"); x.font = `800 ${size}px ${F}`;
+        const lh = size * 1.3, h = pg.length * lh + 22, y = (200 - h) / 2;
+        x.fillStyle = "rgba(0,0,0,0.6)"; rr(x, 30, y, 660, h, 16); x.fill();
+        x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; pg.forEach((l, j) => x.fillText(l, W / 2, y + 11 + lh * (j + 0.5)));
+        const f = path.join(dir, `sub${i}_${k}.png`); save(c, f);
+        return { file: f, start: k === 0 ? s.start : Math.max(s.start, starts[k]), end: k < pages.length - 1 ? Math.max(s.start, starts[k + 1]) : s.end };
+      });
     });
     const segAt = (t: number) => segs.findIndex((s) => t >= s.start && t < s.end);
     // pictures, fitted on a blurred fill
@@ -244,8 +268,10 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       x.strokeStyle = "rgba(224,181,58,0.18)"; x.lineWidth = 2; for (let k = 0; k < 9; k++) { x.beginPath(); x.arc(W / 2, H * 0.30, 80 + k * 46, 0, Math.PI * 2); x.stroke(); }
       x.font = `700 22px ${F}`; x.textAlign = "center"; x.textBaseline = "middle"; const lab = "ቁልፍ መረጃ", lw = x.measureText(lab).width + 40;
       x.fillStyle = "#b3261e"; rr(x, W / 2 - lw / 2, H * 0.175 - 22, lw, 44, 8); x.fill(); x.fillStyle = "#fff"; x.fillText(lab, W / 2, H * 0.175);
-      x.font = `800 38px ${F}`; const kl = clip(wrap(x, text, W - 100), 2); kl.forEach((l, k) => x.fillText(l, W / 2, H * 0.245 + k * 48));
-      x.fillStyle = accent; x.fillRect(W / 2 - 60, H * 0.245 + kl.length * 48 - 12, 120, 5);
+      // the whole sentence, font shrinks until it fits — never cut off
+      let fs2 = 40, kl: string[] = []; for (; fs2 >= 22; fs2 -= 2) { x.font = `800 ${fs2}px ${F}`; kl = wrap(x, text, W - 90); if (kl.length * fs2 * 1.3 <= H * 0.36) break; }
+      const klh = Math.round(fs2 * 1.3); kl.forEach((l, k) => x.fillText(l, W / 2, H * 0.245 + k * klh));
+      x.fillStyle = accent; x.fillRect(W / 2 - 60, H * 0.245 + kl.length * klh - 12, 120, 5);
       const f = path.join(dir, `card${n}.png`); save(c, f); return f;
     };
     const kwStrip = (text: string, n: number) => {
@@ -262,6 +288,8 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
     { let t = 0, k = 0; const cams = b.camera !== false && !bgVid;
       while (t < total - 0.05) { const s = cams ? SHOTS[k % SHOTS.length] : { kind: "wide" as const, len: 8 }; const len = Math.min(s.len, total - t); shots.push({ t0: t, len, kind: s.kind }); t += len; k++; }
       if (shots.length > 1 && shots[shots.length - 1].len < 1.2) { const l = shots.pop()!; shots[shots.length - 1].len += l.len; } }
+    // the closing part (question + sign-off) stays on the anchor: no picture / key-fact / keyword shot there
+    { const cta = segs.find((g) => g.kind === "cta"); if (cta) for (const sh of shots) if (sh.t0 + sh.len > cta.start + 0.2 && (sh.kind === "full" || sh.kind === "ots")) sh.kind = "anchor"; }
     job.pct = 8; job.stage = "ቪዲዮው እየተሠራ ነው…";
 
     let picI = 0;
@@ -270,12 +298,14 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       const si = segAt(s.t0 + Math.min(1, s.len / 2));
       const kp = si >= 0 ? keyPhrase(segs[si].text) : "";
       const full = s.kind === "full" && (pics.length > 0 || (b.smartCuts !== false && !!kp));
+      const cardShot = full && !pics.length; // the key-fact card carries the sentence, so no subtitle strip over it
+      const kf = si >= 0 ? keyFactOf(segs[si], s.t0 + Math.min(1, s.len / 2)) : "";
       const ins: string[] = [], fl: string[] = []; let v = "";
       const inp = (args: string[]) => { ins.push(...args); return ins.filter((a) => a === "-i").length - 1; };
       let still = 0;
       const img = (file: string) => { const k = inp(["-i", file]); const lab = `st${still++}`; fl.push(`[${k}:v]loop=loop=-1:size=1:start=0,setpts=N/(${FPS}*TB),trim=end_frame=${n},format=rgba[${lab}]`); return lab; };
       if (full) {
-        const pf = pics.length ? pics[picI++ % pics.length] : factCard(kp, i);
+        const pf = pics.length ? pics[picI++ % pics.length] : factCard(kf || kp, i);
         v = img(pf);
       } else if (bgVid) {
         const k = inp(["-stream_loop", "-1", "-ss", s.t0.toFixed(3), "-t", d, "-i", bgVid]);
@@ -304,14 +334,14 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       }
       // subtitles overlapping this shot
       let sIdx = 0;
-      segs.forEach((g, gi) => {
+      if (!cardShot) subs.forEach((pgs) => pgs.forEach((g) => {
         const a = Math.max(g.start, s.t0) - s.t0, z = Math.min(g.end, s.t0 + s.len) - s.t0;
         if (z - a < 0.05) return;
-        const sl = img(subs[gi]);
+        const sl = img(g.file);
         fl.push(`[${v}][${sl}]overlay=0:470:enable='gte(t,${a.toFixed(3)})*lt(t,${z.toFixed(3)})'[s${sIdx}]`); v = `s${sIdx++}`;
-      });
+      }));
       // keyword lower-third on the over-the-shoulder shot
-      if (s.kind === "ots" && b.smartCuts !== false && kp && s.len > 3) {
+      if (s.kind === "ots" && b.smartCuts !== false && kp && /\d|[፩-፼]/.test(segs[si]?.text || "") && s.len > 3) { // a key figure only (no repeat of the subtitle)
         const kl = img(kwStrip(kp, i));
         fl.push(`[${v}][${kl}]overlay=x='-W+min(W,(t-0.8)*2400)':y=168:enable='between(t,0.8,${Math.min(4.4, s.len - 0.3).toFixed(2)})'[kw]`); v = "kw";
       }

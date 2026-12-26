@@ -3,7 +3,9 @@ import { API_BASE, setToken, authHeaders } from "./queryClient";
 /** what the Amharic "ጻፍ" reader pulled from the source(s) */
 export type AmRead = { full: boolean; pulledWords: number; primaryWords: number; scriptWords: number; unverifiedRemoved: number; figuresMissing?: string[]; unitWarnings?: string[]; repairedLines?: number; verified?: { sources: number; errors: number; fixed: number; notes?: string[] }; notice: string; sources: { name: string; badge?: string; url: string; words: number; method: string; status: string; error?: string; role: string }[] };
 export type Script = { title: string; hook: string; body: string[]; cta: string; altHooks?: string[]; speakers?: ("A" | "B")[]; ctaCustom?: boolean };
-export type Segment = { text: string; start: number; end: number; kind: "hook" | "body" | "cta"; speaker?: "A" | "B" };
+export type Segment = { text: string; start: number; end: number; kind: "hook" | "body" | "cta"; speaker?: "A" | "B";
+  /** exact [start, end] of every written word (whitespace split of `text`), from the voice itself */
+  words?: [number, number][] };
 export type CheckItem = { rule: string; ok: boolean; note: string };
 export type Check = {
   status: "green" | "yellow" | "red"; summary: string; items: CheckItem[];
@@ -126,9 +128,10 @@ export function anchorFull(d: any, k: "A" | "B") {
   return own ? "" : stockOf((k === "A" ? d.stockA : d.stockB) || (k === "A" ? DEFAULT_A : DEFAULT_B))?.fullName || "";
 }
 /** Mizan Media sign-off read by the anchor at the very end of every script. */
-export const SIGN_TAIL = "ለተጨማሪ ትኩስና ሚዛናዊ ዜናዎች ሚዛን ሚዲያን መከተል አይርሱ!";
-export const signOff = (fullName: string) => (fullName ? `እኔ ${fullName} ነበርኩ። ${SIGN_TAIL}` : SIGN_TAIL);
-const SIGN_RE = /(እኔ\s+[^።]{1,60}?\s+ነበርኩ።\s*)?ለተጨማሪ ትኩስና ሚዛናዊ ዜናዎች ሚዛን ሚዲያን መከተል አይርሱ!/;
+export const SIGN_TAIL = "ለተጨማሪ ትኩስና ሚዛናዊ ዜናዎች ሚዛን ሚዲያን ይከተሉ።";
+export const signOff = (fullName: string) => (fullName ? `እኔ ${fullName} ነበርኩ፤ ${SIGN_TAIL}` : SIGN_TAIL);
+// matches the current sign-off and the older "… ነበርኩ። … መከተል አይርሱ!" one, so old scripts are updated too
+const SIGN_RE = /(እኔ\s+[^።፤]{1,60}?\s+ነበርኩ[።፤]\s*)?ለተጨማሪ ትኩስና ሚዛናዊ ዜናዎች ሚዛን ሚዲያን (?:መከተል አይርሱ!|ይከተሉ።)/;
 /** The CTA with the current anchor's sign-off: replaces an earlier sign-off, or ends the creator's own CTA with it. */
 export function ctaWithSignOff(cta: string, fullName: string, custom?: boolean) {
   const want = signOff(fullName);
@@ -459,6 +462,18 @@ export function personalModel(metrics: Metric[], current: Record<string, number>
 export const FEATURE_LABELS: Record<string, string> = { hook: "የHook ጥንካሬ", len: "ርዝመት", news: "የዜና ስቱዲዮ", panel: "የውይይት ስቱዲዮ", broll: "B-roll ምስሎች", music: "የጀርባ ሙዚቃ", video: "የቪዲዮ ዳራ", ownVoice: "የራስ ድምጽ" };
 
 /** The key phrase of a sentence for a fact card: the words around the first number, else its opening words. */
+/** The key-fact card text: the WHOLE sentence being spoken (from the voice's word times), else the sentence with the
+ *  first number, else the first sentence — never a cut-off fragment and never the paragraph twice. */
+export function keyFact(seg: { text: string; words?: [number, number][] } | undefined, t?: number): string {
+  const text = String(seg?.text || "").replace(/[“”"«»]/g, "").trim();
+  const sents = text.split(/(?<=[።?!፧])\s+/).filter(Boolean);
+  if (sents.length <= 1) return text;
+  if (seg?.words && t != null && seg.words.length === text.split(/\s+/).filter(Boolean).length) {
+    let wi = seg.words.findIndex((w, i) => t < (seg.words![i + 1]?.[0] ?? Infinity)); if (wi < 0) wi = 0;
+    let c = 0; for (const s of sents) { c += s.split(/\s+/).filter(Boolean).length; if (wi < c) return s; }
+  }
+  return sents.find((s) => /\d|[፩-፼]/.test(s)) || sents[0];
+}
 export function keyPhrase(text: string): string {
   const w = String(text || "").replace(/[“”"«»()]/g, "").split(/\s+/).filter(Boolean);
   if (!w.length) return "";

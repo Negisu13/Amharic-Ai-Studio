@@ -20,6 +20,7 @@ import { registerNetworkVideo } from "./networkVideo";
 import { polishAm, masterVoice } from "./amPolish";
 import { registerAmFastExport } from "./amFastExport";
 import { registerAmServerRender } from "./amServerRender";
+import { registerAmVoice } from "./amVoice";
 import { registerSite, setSiteAI } from "./site";
 import { registerNewsroom } from "./newsroom";
 import { registerAmNewsroom } from "./amNewsroom";
@@ -199,6 +200,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerNetworkVideo(app, MEDIA, PUB, runAI); // "ሚዛን ኔትወርክ" tab: one-tap anchor news video (separate module)
   registerAmFastExport(app, MEDIA, PUB, requireCompliance("amharic_page")); // Amharic page fast export (separate module)
   registerAmServerRender(app, MEDIA, PUB, requireCompliance("amharic_page")); // Amharic page server render: JSON in, finished MP4 out
+  registerAmVoice(app, MEDIA, audioDuration); // Amharic page voice: whole parts at -8 %, sample-exact caption timing (separate module)
   registerNetworkFeed(app); // "ሚዛን ኔትወርክ" tab: published stories from network.mmizanmedia.com (separate module, read-only)
   registerReward(app, { fail }); // "Mizan Reward / ሚዛን ሪዋርድ" giveaway: /reward + hidden admin (separate routes + reward.db)
 
