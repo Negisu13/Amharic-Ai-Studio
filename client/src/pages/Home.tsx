@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { speakAm } from "@shared/amSpeak";
 import { ComplianceGate, type GatePayload } from "@/components/ComplianceGate";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, apiRequest, API_BASE, authHeaders } from "@/lib/queryClient";
@@ -346,10 +347,12 @@ export default function Home() {
     !sc || (d.language && d.language !== "am") ? sc : ({ ...sc, cta: ctaWithSignOff(sc.cta, anchorFull(d, ctaSpeaker(sc)), sc.ctaCustom) } as T);
   const genVoice = (d = data, s0 = d.script) => run("tts", async () => {
     const s = signScript(d, s0);
+    // Full Mode (Amharic): only the text the voice reads is normalised — script, subtitles and lower-thirds stay as written
+    const say = (t: string) => (d.fullMode && (d.language || "am") === "am" ? speakAm(t) : t);
     if (!s) throw new Error("መጀመሪያ ስክሪፕት ፍጠር");
     if (d.studio === "panel") {
       const sp = normalizeSpeakers(s, "panel");
-      const lines = scriptParts(sp).map((p) => ({ speaker: p.speaker || "A", text: p.text }));
+      const lines = scriptParts(sp).map((p) => ({ speaker: p.speaker || "A", text: say(p.text) }));
       const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] | null }>("/api/dialogue", { lines, voices: { A: d.voice, B: d.voiceB || "charon" }, engine: d.ttsEngine || "edge", polish: true });
       const dur = Number(r.duration) || 0;
       setData((x) => ({ ...x, script: sp, audioUrl: r.url, duration: dur, ownVoice: false, segments: r.timings ? segmentsFromTimings(sp, r.timings) : buildSegments(sp, dur), ...invalidateApproval(x) }));
@@ -357,12 +360,12 @@ export default function Home() {
     }
     if (d.seconds > 60 || scriptText(s).length > 2400) {
       const parts = scriptParts(s);
-      const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] }>("/api/tts-long", { lines: parts.map((p) => p.text), voice: d.voice, engine: d.ttsEngine || "edge", polish: true });
+      const r = await postJSON<{ url: string; duration: number; timings: { start: number; end: number }[] }>("/api/tts-long", { lines: parts.map((p) => say(p.text)), voice: d.voice, engine: d.ttsEngine || "edge", polish: true });
       const dur = Number(r.duration) || 0;
       setData((x) => ({ ...x, script: s, audioUrl: r.url, duration: dur, ownVoice: false, segments: r.timings?.length === parts.length ? segmentsFromTimings(s, r.timings) : buildSegments(s, dur), ...invalidateApproval(x) }));
       return r.url;
     }
-    const r = await postJSON<{ url: string; duration?: number }>("/api/tts", { text: scriptText(s), voice: d.voice, engine: d.ttsEngine || "edge", polish: true });
+    const r = await postJSON<{ url: string; duration?: number }>("/api/tts", { text: say(scriptText(s)), voice: d.voice, engine: d.ttsEngine || "edge", polish: true });
     const measured = await new Promise<number>((res) => {
       const a = new Audio(); a.crossOrigin = "anonymous"; a.preload = "metadata";
       const t = setTimeout(() => res(0), 8000);
