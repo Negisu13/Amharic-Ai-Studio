@@ -1,22 +1,25 @@
 // Seamless virtual-studio renderer: background-removed presenters seated behind a desk,
 // audio-driven mouth, blinking, head motion, hand-gesture poses and multi-camera cuts.
 import { useEffect, useState } from "react";
+import { mouthTarget, mouthStep, blinkAt, headPose } from "@shared/presenterMotion";
 import { canvasUrl } from "@/lib/studio";
 
 export type PoseMeta = { mouth: [number, number]; eyes: [number, number] };
 export type PresenterMeta = { w: number; h: number; poses: { base: PoseMeta; gest: PoseMeta; point?: PoseMeta }; neck: number; headTop: number; cx: number; mouthC: [number, number];
   /** waist-up photo with real arms and clasped hands (rests them on the desk); sway: head-motion factor */
-  hands?: boolean; sway?: number };
+  hands?: boolean; sway?: number;
+  /** jaw-drop strip (…-mouth-strip.webp): `levels` patches of height `h`, from slightly to fully open */
+  jaw?: { levels: number; h: number } };
 export type Pose = "base" | "gest" | "point";
 export type DeskMeta = { w: number; h: number; top: number };
 export type StudioMeta = Record<string, PresenterMeta> & { _desks?: Record<string, DeskMeta> };
 
-export type PresenterAssets = { id: string; meta: PresenterMeta; base: HTMLImageElement; gest: HTMLImageElement; mouthBase: HTMLImageElement; mouthGest: HTMLImageElement; blink: HTMLImageElement; point?: HTMLImageElement; mouthPoint?: HTMLImageElement };
+export type PresenterAssets = { id: string; meta: PresenterMeta; base: HTMLImageElement; gest: HTMLImageElement; mouthBase: HTMLImageElement; mouthGest: HTMLImageElement; blink: HTMLImageElement; point?: HTMLImageElement; mouthPoint?: HTMLImageElement ; mouthStrip?: HTMLImageElement };
 export type DeskAssets = { id: string; meta: DeskMeta; img: HTMLImageElement };
 
 let metaPromise: Promise<StudioMeta> | null = null;
 function loadMeta() {
-  if (!metaPromise) metaPromise = fetch(canvasUrl("./studio/meta.json") + "?v=14", { cache: "no-cache" }).then((r) => r.json()).catch(() => { metaPromise = null; return {} as StudioMeta; });
+  if (!metaPromise) metaPromise = fetch(canvasUrl("./studio/meta.json") + "?v=15", { cache: "no-cache" }).then((r) => r.json()).catch(() => { metaPromise = null; return {} as StudioMeta; });
   return metaPromise;
 }
 const imgCache = new Map<string, Promise<HTMLImageElement>>();
@@ -44,7 +47,9 @@ export function usePresenterAssets(id: string | undefined) {
       const m = meta[id] as PresenterMeta | undefined; if (!m) { if (!dead) setA(null); return; }
       const f = (s: string) => loadImg(`./studio/${id}-${s}.webp`);
       const [base, gest, mouthBase, mouthGest, blink] = await Promise.all([f("base"), f("gest"), f("base-mouth"), f("gest-mouth"), f("blink")]);
-      if (!dead) setA({ id, meta: m, base, gest, mouthBase, mouthGest, blink });
+      let mouthStrip: HTMLImageElement | undefined;
+      if (m.jaw) mouthStrip = await f("mouth-strip").catch(() => undefined);
+      if (!dead) setA({ id, meta: m, base, gest, mouthBase, mouthGest, blink, mouthStrip });
       // pointing pose (for evidence photos) loads after the core set
       if (m.poses.point) Promise.all([f("point"), f("point-mouth")]).then(([point, mouthPoint]) => { if (!dead) setA({ id, meta: m, base, gest, mouthBase, mouthGest, blink, point, mouthPoint }); }).catch(() => {});
     }).catch(() => { if (!dead) setA(null); });
@@ -81,6 +86,7 @@ export type SceneLayout = {
 };
 
 const scratch: { c: HTMLCanvasElement | null; p?: HTMLCanvasElement } = { c: null };
+const lastT = new Map<string, number>();
 const mouthState = new Map<string, number>();
 
 /** Compose a presenter (pose + mouth + blink) into an offscreen canvas. */
@@ -92,7 +98,11 @@ function composePresenter(a: PresenterAssets, pose0: Pose, mouth: number, blink:
   const x = c.getContext("2d")!;
   x.clearRect(0, 0, m.w, m.h);
   x.drawImage(pose === "point" ? a.point! : pose === "gest" ? a.gest : a.base, 0, 0);
-  if (mouth > 0.02) { x.globalAlpha = Math.min(1, mouth); const p = m.poses[pose]!.mouth; x.drawImage(pose === "point" ? a.mouthPoint! : pose === "gest" ? a.mouthGest : a.mouthBase, p[0], p[1]); x.globalAlpha = 1; }
+  if (a.mouthStrip && m.jaw && pose !== "point") {
+    // real jaw drop: pick the opening level (no cross-fade, so no double lips)
+    const lv = Math.min(m.jaw.levels, Math.round(mouth * m.jaw.levels));
+    if (lv > 0) { const p = m.poses[pose]!.mouth, sw = a.mouthStrip.width, h = m.jaw.h; x.drawImage(a.mouthStrip, 0, (lv - 1) * h, sw, h, p[0], p[1], sw, h); }
+  } else if (mouth > 0.02) { x.globalAlpha = Math.min(1, mouth); const p = m.poses[pose]!.mouth; x.drawImage(pose === "point" ? a.mouthPoint! : pose === "gest" ? a.mouthGest : a.mouthBase, p[0], p[1]); x.globalAlpha = 1; }
   if (blink && pose !== "point") { const e = m.poses[pose]!.eyes; x.drawImage(a.blink, e[0], e[1]); }
   return c;
 }
@@ -159,19 +169,24 @@ export function drawStudioPeople(ctx: CanvasRenderingContext2D, W: number, t: nu
     let target = 0;
     if (sl.speaking && playing) target = voice >= 0 ? Math.min(1, Math.max(0, (voice - 0.12) / 0.55)) : 0.5 + 0.5 * Math.sin(t * 15 + Math.sin(t * 4) * 2);
     const prev = mouthState.get(key) ?? 0;
-    const mv = prev + (target - prev) * (target > prev ? 0.75 : 0.5);
+    // photo presenters (real hands): shared, damped lip motion + irregular blinks — the server export uses the same maths
+    const real = !!m.hands;
+    if (real && sl.speaking && playing) target = voice >= 0 ? mouthTarget(voice) : target;
+    const lt = lastT.get(key) ?? t, fps = 1 / Math.min(0.1, Math.max(1 / 120, t - lt || 1 / 60)); lastT.set(key, t);
+    const mv = real ? mouthStep(prev, sl.speaking && playing ? target : 0, fps) : prev + (target - prev) * (target > prev ? 0.75 : 0.5);
     mouthState.set(key, mv);
     const period = 3.6 + sl.phase * 0.9;
-    const blink = playing && ((t + sl.phase * 1.3) % period) < 0.13;
+    const blink = real ? blinkAt(t, sl.phase) : playing && ((t + sl.phase * 1.3) % period) < 0.13;
     const off = composePresenter(a, sl.pose, mv, blink);
     const k = sl.ph / m.h, pw = m.w * k;
     const x = sl.cx - m.cx * k, top = FRONT_Y + 18 - sl.ph;
     const neckY = m.neck;
     // head motion: talking = gentle sway + emphasis; listening = slow nods
     const vv = Math.max(0, voice);
-    const ang = (m.sway ?? 1) * ((sl.speaking ? Math.sin(t * 1.9 + sl.phase) * 1.4 + Math.sin(t * 5.1) * vv * 2.6 : Math.sin(t * 0.9 + sl.phase) * 0.6) + (sl.look || 0)) * (Math.PI / 180);
-    const nod = sl.listening ? Math.max(0, Math.sin(t * 2.2 + sl.phase)) * 5 : sl.speaking ? Math.sin(t * 3.3) * vv * 7 : 0;
-    const br = Math.sin(t * 1.4 + sl.phase) * 1.2;
+    const hp = real ? headPose(t, sl.speaking && playing ? voice : 0, sl.phase, sl.speaking && playing, m.sway ?? 1) : null;
+    const ang = hp ? hp.ang * (Math.PI / 180) : (m.sway ?? 1) * ((sl.speaking ? Math.sin(t * 1.9 + sl.phase) * 1.4 + Math.sin(t * 5.1) * vv * 2.6 : Math.sin(t * 0.9 + sl.phase) * 0.6) + (sl.look || 0)) * (Math.PI / 180);
+    const nod = hp ? hp.nod : sl.listening ? Math.max(0, Math.sin(t * 2.2 + sl.phase)) * 5 : sl.speaking ? Math.sin(t * 3.3) * vv * 7 : 0;
+    const br = hp ? 0 : Math.sin(t * 1.4 + sl.phase) * 1.2;
     // build the posed person in local pixels (body static, head rotated around the neck pivot)
     if (!scratch.p) scratch.p = document.createElement("canvas");
     const pc = scratch.p; if (pc.width !== m.w || pc.height !== m.h) { pc.width = m.w; pc.height = m.h; }
@@ -187,6 +202,11 @@ export function drawStudioPeople(ctx: CanvasRenderingContext2D, W: number, t: nu
     ctx.beginPath(); ctx.rect(x - 400, -2000, pw + 800, FRONT_Y + 2000); ctx.clip();
     if (sl.flip) { ctx.translate(sl.cx, 0); ctx.scale(-1, 1); ctx.translate(-sl.cx, 0); }
     ctx.shadowColor = "rgba(0,0,0,0.45)"; ctx.shadowBlur = 40; ctx.shadowOffsetY = 12;
+    if (hp) {
+      // breathing: the upper body rises a hair, the clasped hands stay on the desk (scaled about the hands' line)
+      const by = top + ((m as any).handsBottom ?? m.h) * k, sy = 1 + hp.breathe;
+      ctx.translate(0, by); ctx.scale(1, sy); ctx.translate(0, -by);
+    }
     ctx.drawImage(pc, x, top, pw, sl.ph);
     ctx.restore();
   }

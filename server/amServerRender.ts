@@ -16,6 +16,7 @@ const loadImage = (f: string) => NC!.loadImage(f);
 import { bumperFile } from "./bumpers";
 import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreens";
 import { drawDeskProps } from "@shared/deskProps";
+import { mouthTarget, mouthStep, blinkAt, headPose } from "@shared/presenterMotion";
 
 const W = 720, H = 1280, FPS = 24;
 const PAD = 1.08, BW = Math.round(W * PAD / 2) * 2, BH = Math.round(H * PAD / 2) * 2;   // base stills are a bit larger: slow camera drift by cropping
@@ -54,6 +55,31 @@ function rawClip(out: string, n: number, draw: (f: number) => Buffer): Promise<v
     p.stdin.on("error", () => {});
     (async () => { for (let f = 0; f < n; f++) { if (!p.stdin.write(draw(f))) await new Promise((r) => p.stdin.once("drain", r)); } p.stdin.end(); })().catch(bad);
   });
+}
+/** A transparent, lossless clip (rgba frames of w×h) — the moving presenter laid over the still studio base. */
+function rawAlphaClip(out: string, w: number, h: number, n: number, draw: (f: number) => Buffer): Promise<void> {
+  return new Promise((ok, bad) => {
+    const p = spawn("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${w}x${h}`, "-r", String(FPS), "-i", "pipe:0",
+      "-c:v", "ffv1", "-pix_fmt", "bgra", out]);
+    let e = ""; p.stderr.on("data", (d) => (e += d)); p.on("error", bad);
+    p.on("close", (c) => (c === 0 ? ok() : bad(new Error(e.slice(-300) || `ffmpeg ${c}`))));
+    p.stdin.on("error", () => {});
+    (async () => { for (let f = 0; f < n; f++) { if (!p.stdin.write(draw(f))) await new Promise((r) => p.stdin.once("drain", r)); } p.stdin.end(); })().catch(bad);
+  });
+}
+/** Voice loudness per frame, normalised by a slowly decaying peak — the same envelope the phone's fast export uses. */
+async function voiceEnvelope(audio: string, frames: number): Promise<number[]> {
+  if (!audio) return Array(frames).fill(0);
+  const pcm: Buffer = await new Promise((ok) => execFile("ffmpeg", ["-v", "error", "-i", audio, "-ac", "1", "-ar", "24000", "-f", "s16le", "-"],
+    { encoding: "buffer", maxBuffer: 512 << 20 }, (_e, o) => ok((o as Buffer) || Buffer.alloc(0))));
+  const per = 24000 / FPS, out: number[] = [], dec = Math.pow(0.99, 30 / FPS); let peak = 0.02;
+  for (let f = 0; f < frames; f++) {
+    const a0 = Math.round(f * per), a1 = Math.min(pcm.length / 2, Math.round((f + 1) * per)); let s = 0;
+    for (let i = a0; i < a1; i++) { const v = pcm.readInt16LE(i * 2) / 32768; s += v * v; }
+    const rms = a1 > a0 ? Math.sqrt(s / (a1 - a0)) : 0; peak = Math.max(rms, peak * dec, 0.02);
+    out.push(rms < 0.004 ? 0 : Math.min(1, rms / peak));
+  }
+  return out;
 }
 function probe(f: string): Promise<{ dur: number; video: boolean; audio: boolean; profile: string }> {
   return new Promise((ok) => {
@@ -178,7 +204,9 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
     const LOCK = studioV ? { w: 1080, h: 1920, dur: (await probe(studioV)).dur || 44.482 } : null;
     const bdImg = !LOCK && fs.existsSync(backdrop) ? await loadImage(backdrop) : null;
     const SY = LOCK ? 138 : 0, SEAT = { deskY: 795, ph: 500 }; // same numbers as STUDIO_VIDEO.seat in the client
-    type Frame = { base: string; mouth: Record<string, { on: string; off: string; x: number; y: number }>; blink: Record<string, { on: string; off: string; x: number; y: number }> };
+    // photo presenters (real hands) in the locked studio move like in the phone preview: lips, blinks, breathing, head
+    type Live = { pid: string; m: any; sc: number; ax: number; ay: number; sw: number; sh: number };
+    type Frame = { live?: Live; base: string; mouth: Record<string, { on: string; off: string; x: number; y: number }>; blink: Record<string, { on: string; off: string; x: number; y: number }> };
     const frames: Record<"wide" | "close", Frame> = {} as any;
     for (const fr of ["wide", "close"] as const) {
       const c = createCanvas(BW, BH), x = c.getContext("2d");
@@ -211,6 +239,8 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
         // script pages on the desk (under her hands) and the thin desk mic — the same drawing as the phone preview
         const props = (part: "papers" | "mic" | "all") => { x.save(); x.translate(offX, offY); drawDeskProps(x, { cx: W / 2, deskY: SEAT.deskY, part }); x.restore(); };
         if (hands) props("papers");
+        const liveOk = hands && fs.existsSync(path.join(PUB, "studio", `${pid}-mouth-strip.webp`)) && !!m.jaw;
+        if (liveOk) { fx.live = { pid, m, sc, ax: ax - offX, ay: ay - offY, sw, sh }; continue; } // drawn per frame (with the mic) in chunk()
         x.drawImage(tmp, ax, ay);
         if (seat) props(hands ? "mic" : "all");
         const key = k === 0 ? "A" : "B";
@@ -374,6 +404,52 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       if (fs.existsSync(src)) { logoFile = path.join(dir, "logo-master.png"); await ff(["-i", src, "-vf", `scale=${LOGO_PX}:${LOGO_PX}:flags=lanczos`, "-frames:v", "1", logoFile]); }
     }
 
+    // ---------- the moving presenter (locked studio, photo presenters) ----------
+    const liveSpec = frames.wide.live || frames.close.live;
+    let liveMotion: { mouth: number[]; voice: number[] } | null = null;
+    const liveImgs = liveSpec ? {
+      base: await loadImage(path.join(PUB, "studio", `${liveSpec.pid}-base.webp`)),
+      strip: await loadImage(path.join(PUB, "studio", `${liveSpec.pid}-mouth-strip.webp`)),
+      blink: await loadImage(path.join(PUB, "studio", `${liveSpec.pid}-blink.webp`)),
+    } : null;
+    if (liveSpec) {
+      const nAll = Math.ceil(total * FPS) + 2, vo = await voiceEnvelope(voice, nAll), mo: number[] = []; let mv = 0;
+      for (let f = 0; f < nAll; f++) { mv = mouthStep(mv, mouthTarget(vo[f]), FPS); mo.push(mv); }
+      liveMotion = { mouth: mo, voice: vo };
+    }
+    /** one transparent clip of the presenter for a shot: same compose / head pivot / breathing as studioScene.ts */
+    const liveClip = async (L: Live, t0: number, n: number, i: number) => {
+      const m = L.m, k = L.sc, PADX = 40, PADT = 30;
+      const lx = Math.floor(L.ax - PADX), ly = Math.floor(L.ay - PADT), lw = Math.ceil(L.sw + PADX * 2) & ~1, lh = Math.ceil(Math.max(L.sh + PADT, 820 - ly)) & ~1;
+      const c = createCanvas(lw, lh), x = c.getContext("2d"), I = liveImgs!, f0 = Math.round(t0 * FPS);
+      const neck = m.neck, jaw = m.jaw, mp = m.poses.base.mouth, ep = m.poses.base.eyes, hb = m.handsBottom ?? m.h;
+      const out = path.join(dir, `live${i}.mkv`);
+      await rawAlphaClip(out, lw, lh, n, (f) => {
+        const t = t0 + f / FPS, g = Math.min(liveMotion!.mouth.length - 1, f0 + f);
+        const v = liveMotion!.voice[g], speaking = t < total - 0.05;
+        const hp = headPose(t, speaking ? v : 0, 0, speaking, m.sway ?? 1);
+        const lv = Math.min(jaw.levels, Math.round(liveMotion!.mouth[g] * jaw.levels)), blink = blinkAt(t, 0);
+        x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, lw, lh);
+        // sprite space → layer: offset, then breathing about the hands line
+        const ox = L.ax - lx, oy = L.ay - ly, by = oy + hb * k;
+        x.translate(0, by); x.scale(1, 1 + hp.breathe); x.translate(0, -by);
+        x.translate(ox, oy); x.scale(k, k);
+        x.drawImage(I.base, 0, neck, m.w, m.h - neck, 0, neck, m.w, m.h - neck);           // body (still)
+        x.save();                                                                           // head turns about the neck
+        x.translate(m.cx, neck); x.rotate(hp.ang * Math.PI / 180); x.translate(-m.cx, -neck);
+        x.translate(0, hp.nod / k * 0.5);
+        x.beginPath(); x.rect(0, 0, m.w, neck + 10); x.clip();
+        x.drawImage(I.base, 0, 0, m.w, neck + 10, 0, 0, m.w, neck + 10);
+        if (lv > 0) x.drawImage(I.strip, 0, (lv - 1) * jaw.h, I.strip.width, jaw.h, mp[0], mp[1], I.strip.width, jaw.h);
+        if (blink) x.drawImage(I.blink, ep[0], ep[1]);
+        x.restore();
+        // the thin desk mic stands in front of her (same drawing as the preview)
+        x.setTransform(1, 0, 0, 1, -lx, -ly); drawDeskProps(x as any, { cx: W / 2, deskY: SEAT.deskY, part: "mic" });
+        return (c as any).data() as Buffer;
+      });
+      return { file: out, x: lx, y: ly };
+    };
+
     // ---------- timeline of camera shots ----------
     type Shot = { t0: number; len: number; kind: "wide" | "ots" | "full" | "anchor" };
     const shots: Shot[] = [];
@@ -425,6 +501,10 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
         // slow camera drift (cheap crop instead of a zoom)
         const dx = BW - W, dy = BH - H, dir2 = i % 2 ? 1 : -1;
         fl.push(LOCK ? `[${cur}]crop=${W}:${H}:${dx / 2}:${Math.round(dy * 0.35)}[v0]` : `[${cur}]crop=${W}:${H}:x='${dx / 2}+${dir2}*${dx / 2}*(t/${d}-0.5)':y='${dy * 0.35}'[v0]`); v = "v0";
+        if (fr.live && liveMotion) {
+          const lc = await liveClip(fr.live, s.t0, n, i), lk = inp(["-i", lc.file]);
+          fl.push(`[${lk}:v]format=rgba[lv]`, `[v0][lv]overlay=${lc.x}:${lc.y}:eof_action=pass[v0l]`); v = "v0l";
+        }
       }
       // subtitles overlapping this shot
       let sIdx = 0;
