@@ -15,6 +15,10 @@ const T = (id: string) => `${API_BASE}/api/assets/global/anchors/${id}-thumb.jpg
 
 /** English-page anchors (the Amharic page keeps its own nine anchors and names). */
 export const GLOBAL_ANCHORS: GlobalAnchor[] = [
+  { id: "rahwa", name: "Rahwa Abdu", title: "Senior Anchor", gender: "f", voice: "en-US-MichelleNeural", photo: P("rahwa"), thumb: T("rahwa"), focus: [0.5, 0.289, 0.183] },
+  { id: "selam", name: "Selam Fisha", title: "News Anchor", gender: "f", voice: "en-US-EmmaNeural", photo: P("selam"), thumb: T("selam"), focus: [0.498, 0.306, 0.172] },
+  { id: "tariku", name: "Tariku Yirsaw", title: "News Anchor", gender: "m", voice: "en-US-SteffanNeural", photo: P("tariku"), thumb: T("tariku"), focus: [0.501, 0.292, 0.185] },
+  { id: "kiya", name: "Kiya Hayle", title: "News Anchor", gender: "f", voice: "en-US-AvaNeural", photo: P("kiya"), thumb: T("kiya"), focus: [0.501, 0.284, 0.174] },
   { id: "bereket", name: "Bereket Tesfaye", title: "News Anchor", gender: "m", voice: "en-US-AndrewMultilingualNeural", photo: P("bereket"), thumb: T("bereket"), focus: [0.503, 0.273, 0.186], set: { photo: B("mizan-anchor-m.jpg"), focus: [0.627, 0.439, 0.074], key: "set-m" } },
   { id: "emily", name: "Emily Carter", title: "Senior Anchor", gender: "f", voice: "en-US-EmmaMultilingualNeural", photo: P("emily"), thumb: T("emily"), focus: [0.49, 0.287, 0.182] },
   { id: "daniel", name: "Daniel Brooks", title: "Chief Anchor", gender: "m", voice: "en-US-BrianMultilingualNeural", photo: P("daniel"), thumb: T("daniel"), focus: [0.503, 0.273, 0.186] },

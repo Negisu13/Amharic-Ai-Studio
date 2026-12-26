@@ -14,7 +14,7 @@ export type Rig = {
 };
 
 let metaP: Promise<Record<string, LiveMeta>> | null = null;
-const loadMeta = () => (metaP ||= fetch(`${LIVE}meta.json`).then((r) => r.json()).catch(() => { metaP = null; return {}; }));
+const loadMeta = () => (metaP ||= fetch(`${LIVE}meta.json?v=2`).then((r) => r.json()).catch(() => { metaP = null; return {}; }));
 const loadImg = (src: string) => new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => ok(i); i.onerror = bad; i.src = src; });
 const rigs = new Map<string, Promise<Rig | null>>();
 
