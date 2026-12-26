@@ -566,7 +566,7 @@ export function fullScript(text: string, cta: string): Script {
   const head = paras.find((x) => x.length <= 140 && !/[።?!]\s*$/.test(x) && x.split(/\s+/).length >= 2);
   const title = (head || paras[0] || "").replace(/[።.!?]+$/, "").slice(0, 120);
   // every line break ends a sentence too (a headline line has no ።), then each paragraph is split into its sentences
-  paras.forEach((pa) => pa.replace(/\s+/g, " ").split(/(?<=[።?!፧])\s*|(?<=\.)\s+(?=\S)/).map((x) => x.trim()).filter((x) => x.length > 1).forEach(cut));
+  paras.forEach((pa) => pa.replace(/\s+/g, " ").split(/(?<=[።?!፧])\s*|(?<=[^\u1200-\u137F.]\.)\s+(?=\S)/).map((x) => x.trim()).filter((x) => x.length > 1).forEach(cut));
   // no repeated sentences (pasted text sometimes holds a paragraph twice) and a single ። at the end
   const seenS = new Set<string>();
   for (let i = 0; i < out.length; i++) {

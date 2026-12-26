@@ -389,7 +389,7 @@ export default function Home() {
   const longTextToScript = () => run("longtext", async () => {
     if (data.fullMode) {
       // Full / No-Cut: every sentence of the text is read — no AI shortening; the video length follows the text
-      const s0 = fullScript(longText, (data.language || "am") === "am" ? "ለተጨማሪ ዜናዎች ሚዛን ሚዲያን ይከታተሉ።" : "Follow Mizan Media for more news.");
+      const s0 = fullScript(longText, (data.language || "am") === "am" ? "" : "Follow Mizan Media for more news."); // Amharic: the presenter's sign-off alone (no doubled "ለተጨማሪ ዜናዎች…")
       const s1 = signScript(data, normalizeSpeakers(s0, data.studio));
       const secs = Math.max(30, readSecs(s1));
       const src = detectSource(longText); // the story's own source → Heal Patrol rule 14 (one tap "ምንጩን በራስ-ሰር ጨምር")
