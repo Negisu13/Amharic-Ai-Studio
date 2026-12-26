@@ -265,7 +265,8 @@ const SRC_TAIL = new RegExp(`\\s*(?:[-–—|•]\\s*|\\(\\s*|\\[\\s*)(?:${SOURC
 export function stripSource(text: string): string {
   let t = String(text || "");
   for (let k = 0; k < 2; k++) t = t.replace(SRC_HEAD, "").replace(SRC_BRACKET, "");
-  t = t.replace(/^\s*[^\s:]{1,18}(?:\s[^\s:]{1,18})?\s*:\s*[-–—]+\s*/, ""); // any "Name:-" tag
+  // any short lead-in tag ending in a colon — "የኢትዮጵያ:- ", "ሰበር: ", "BBC፡-", "ዜና፦ " (ASCII, full-width or Ethiopic colon)
+  for (let k = 0; k < 2; k++) t = t.replace(/^\s*[^\s:：፡፦።]{1,24}(?:\s+[^\s:：፡፦።]{1,24}){0,2}\s*[:：፡፦]+(?!\d)\s*[-–—]*\s*(?=\S)/, "");
   return t.replace(SRC_TAIL, "").trim();
 }
 export function textPieces(d: { textLang?: string; i18n?: I18n }, main: string, other?: string): string[] {
