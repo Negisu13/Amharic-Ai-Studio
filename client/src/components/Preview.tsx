@@ -7,7 +7,7 @@ import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreens";
 import { useBumper } from "./BumperPlayer";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
-import { presenterId, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, LIVE_SEATS, PHOTO_DESKS, photoDeskName } from "@/lib/studio";
+import { presenterId, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, STUDIO_VIDEO, isLockedStudio, LIVE_SEATS, PHOTO_DESKS, photoDeskName } from "@/lib/studio";
 
 export type FastRender = { video: Blob; audioUrl: string; music: { url?: string; wav?: Blob; gain: number } | null; ad: { at: number; len: number; url?: string } | null };
 export type PreviewHandle = { play: () => Promise<void>; stop: () => void; record: (onProgress?: (p: number) => void) => Promise<{ blob: Blob; ext: string }>;
@@ -275,6 +275,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const canvas = useRef<HTMLCanvasElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const studioVid = useRef<HTMLVideoElement>(null); // LOCKED 9:16 studio film (drawn exactly as delivered)
   const actx = useRef<AudioContext | null>(null);
   const analyser = useRef<AnalyserNode | null>(null);
   const offVoice = useRef<{ voice: number; level: number } | null>(null);
@@ -359,7 +360,14 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const kb = d.kenBurns !== false;
     const zoomAt = (tt: number, span: number) => (kb ? 1 + 0.08 * Math.min(1, Math.max(0, tt / Math.max(span, 1))) : 1);
     const base = () => {
-      if (v && d.bgVideoUrl && v.readyState >= 2) cover(ctx, v, 0, 0, W, H);
+      const sv = studioVid.current;
+      if (isLockedStudio(d) && sv && sv.readyState >= 2) {
+        // LOCKED studio film: full frame, pixel for pixel (1080×1920 on a 1080×1920 canvas) — no camera zoom, crop or blur
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high"; ctx.filter = "none";
+        ctx.drawImage(sv, 0, 0, ctx.canvas.width, ctx.canvas.height); ctx.restore();
+      }
+      else if (v && d.bgVideoUrl && v.readyState >= 2) cover(ctx, v, 0, 0, W, H);
       else if (bg && !framed && (d.backdrop ?? defaultBackdrop(d.studio)) === STUDIO3D.id) {
         // 3D studio behind the seated anchor: the photo's own desk lines up with the anchor's desk edge (FRONT_Y)
         const z = zoomAt(t, total), k = z / STUDIO3D.desk.k;
@@ -403,6 +411,11 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const FONT = fontOf(d.style.font);
     const { presenter, presenterB, logo } = imgs.current;
     const accent = d.style.accent || "#E0B53A";
+    // locked 9:16 studio: draw at native 1080×1920 (everything below is laid out in 720×1280 units and scaled ×1.5)
+    const SC = isLockedStudio(d) ? STUDIO_VIDEO.w / W : 1;
+    if (c.width !== W * SC) { c.width = W * SC; c.height = H * SC; }
+    ctx.setTransform(SC, 0, 0, SC, 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
     ctx.clearRect(0, 0, W, H);
     // full, uncropped studio for the first and the last STUDIO_HOLD seconds (cameras, lights, overhead logo, desk)
     const tot = duration();
@@ -472,7 +485,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     // seated anchor (scene view) sits at the desk; with the photo-card anchor the wide shot is a studio establishing shot
     // (voice over), and the closing part never cuts away from her
     const wide3d = !!bg3d && !field && (hold || (cyc?.kind === "wide" && (sceneOk || !inClose)));
-    const liveHold = hold && !!deskImg && !bg3d;
+    const liveHold = hold && !!deskImg && !bg3d && !isLockedStudio(d);
     const scene = integ && !!sA && (d.studio !== "panel" || !!sB) && pmode !== "avatar" && pmode !== "wave" && pmode !== "none" && !liveDesk && !liveHold && !photoDesk && !wide3d;
     let liveMap: { x: number; y: number; k: number } | null = null;
     if (wide3d) {
@@ -1245,6 +1258,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     clock.current.running = false;
     if (audio.current) { audio.current.pause(); }
     if (video.current) { video.current.pause(); }
+    if (studioVid.current) { studioVid.current.pause(); }
     if (inset.current) { try { inset.current.v.pause(); } catch {} inset.current = null; }
     if (adBreak.current) { try { adBreak.current.v?.pause(); } catch {} adBreak.current = null; }
     if (music.current) { music.current.stop(); music.current = null; }
@@ -1265,6 +1279,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     (d.clips || []).forEach((c) => c.url && clipEl(c.url)); // preload so the cut-in is instant
     const spn = sponsorOf(d); if (spn?.isVideo && spn.url) clipEl(spn.url);
     if (video.current && d.bgVideoUrl) { video.current.currentTime = 0; video.current.play().catch(() => {}); }
+    if (studioVid.current && isLockedStudio(d)) { studioVid.current.currentTime = 0; studioVid.current.play().catch(() => {}); }
     if (d.audioUrl && audio.current) {
       audio.current.currentTime = 0;
       await audio.current.play();
@@ -1281,8 +1296,9 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const d = dataRef.current;
     if (!VE || !VF || (d.clips || []).some((c) => c.url)) return null;      // cut-in clips need real-time playback
     let cfg: any = null;
-    for (const codec of ["avc1.4d0028", "avc1.42001f", "avc1.640028", "avc1.42002a"]) {
-      const c = { codec, width: W, height: H, bitrate: 3_500_000, framerate: 30, avc: { format: "avc" as const } };
+    const SC = isLockedStudio(d) ? STUDIO_VIDEO.w / W : 1, OW = W * SC, OH = H * SC; // locked studio: native 1080×1920, high bitrate
+    for (const codec of SC > 1 ? ["avc1.640028", "avc1.4d0028", "avc1.640032", "avc1.4d0032"] : ["avc1.4d0028", "avc1.42001f", "avc1.640028", "avc1.42002a"]) {
+      const c = { codec, width: OW, height: OH, bitrate: SC > 1 ? 12_000_000 : 3_500_000, framerate: 30, avc: { format: "avc" as const } };
       try { if ((await VE.isConfigSupported(c)).supported) { cfg = c; break; } } catch { /* next */ }
     }
     if (!cfg) return null;
@@ -1310,8 +1326,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const aT = adAt(), sp = sponsorOf(d), adLen = aT >= 0 ? Math.max(3, Math.min(8, Number(sp?.secs) || 4)) : 0;
     const adV = aT >= 0 && sp?.isVideo && sp.url ? clipEl(sp.url) : null;
     const story = Math.ceil(total * fps), adFrames = Math.round(adLen * fps), frames = story + adFrames;
-    const off = document.createElement("canvas"); off.width = W; off.height = H;
-    const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: fps }, fastStart: "in-memory" });
+    const off = document.createElement("canvas"); off.width = OW; off.height = OH;
+    const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width: OW, height: OH, frameRate: fps }, fastStart: "in-memory" });
     let err: any = null;
     const enc = new VE({ output: (chunk: any, meta: any) => muxer.addVideoChunk(chunk, meta), error: (e: any) => { err = e; } });
     enc.configure(cfg);
@@ -1336,7 +1352,9 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         } else {
           adBreak.current = null;
           const t = f / fps; f++;
-          await Promise.all([seek(bg, t), seek(imgs.current.vidA, t), seek(imgs.current.vidB, t)]);
+          // the studio film runs at its own frame rate: seek only when its frame changes
+          const sv = SC > 1 ? studioVid.current : null, st = Math.floor(t * STUDIO_VIDEO.fps) / STUDIO_VIDEO.fps;
+          await Promise.all([seek(bg, t), seek(imgs.current.vidA, t), seek(imgs.current.vidB, t), seek(sv, st)]);
           const v = env[Math.min(env.length - 1, Math.round(t * fps))] ?? 0;
           offVoice.current = { voice: env.length ? v : -1, level: v * 0.6 };
           draw(t, off);
@@ -1387,7 +1405,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const types = ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
       const mime = types.find((m) => (window as any).MediaRecorder?.isTypeSupported?.(m)) || "video/webm";
       const ext = mime.startsWith("video/mp4") ? "mp4" : "webm";
-      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: duration() > 120 ? 3_000_000 : 5_000_000 });
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: isLockedStudio(d) ? 12_000_000 : duration() > 120 ? 3_000_000 : 5_000_000 });
       const chunks: BlobPart[] = [];
       rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
       const done = new Promise<Blob>((res) => (rec.onstop = () => res(new Blob(chunks, { type: mime }))));
@@ -1410,10 +1428,11 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   return (
     <div className="relative mx-auto w-full max-w-[300px]">
       <div className="relative overflow-hidden rounded-2xl border border-border bg-black shadow-sm" style={{ aspectRatio: "9 / 16" }}>
-        <canvas ref={canvas} width={W} height={H} className="h-full w-full" data-testid="canvas-preview" />
+        <canvas ref={canvas} width={W * (isLockedStudio(data) ? STUDIO_VIDEO.w / W : 1)} height={H * (isLockedStudio(data) ? STUDIO_VIDEO.w / W : 1)} className="h-full w-full" style={{ aspectRatio: "9 / 16" }} data-testid="canvas-preview" />
         {bumper.el}
       </div>
       <audio ref={audio} src={data.audioUrl ? media(data.audioUrl) : undefined} crossOrigin="anonymous" preload="auto" onLoadedMetadata={() => draw(0)} />
+      {isLockedStudio(data) ? <video ref={studioVid} src={STUDIO_VIDEO.url} muted loop playsInline preload="auto" className="hidden" onLoadedData={() => draw(0)} /> : null}
       {data.bgVideoUrl ? <video ref={video} src={media(data.bgVideoUrl)} crossOrigin="anonymous" muted loop playsInline preload="auto" className="hidden" onLoadedData={() => draw(0)} /> : null}
       <div className="mt-3 flex justify-center gap-2">
         <button

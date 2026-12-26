@@ -148,7 +148,11 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     if (logo && logo.width) {
       const lw = Math.min(150 * sc, (logo.width / logo.height) * 74 * sc), lh = (logo.height / logo.width) * lw;
       ctx.globalAlpha = 0.97;
-      if (Math.abs(logo.width / logo.height - 1) < 0.12) { // square emblem → round medallion (no black box)
+      if (/mizan-logo-master/.test((logo as any).src || "")) { // LOCKED master emblem: whole image, 1:1, never cropped or clipped
+        const sz = 104 * sc;
+        ctx.globalAlpha = 1; ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+        ctx.shadowColor = "rgba(0,0,0,0.45)"; ctx.shadowBlur = 10; ctx.drawImage(logo, xR - sz, yT, sz, sz); ctx.restore(); logoBottom = yT + sz;
+      } else if (Math.abs(logo.width / logo.height - 1) < 0.12) { // square emblem → round medallion (no black box)
         const sz = 104 * sc, cx = xR - sz / 2, cy = yT + sz / 2, cw = logo.width * 0.84, ch = logo.height * 0.84;
         ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, sz / 2, 0, Math.PI * 2); ctx.clip();
         ctx.drawImage(logo, (logo.width - cw) / 2, (logo.height - ch) / 2, cw, ch, cx - sz / 2, cy - sz / 2, sz, sz); ctx.restore();

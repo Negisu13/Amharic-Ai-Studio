@@ -151,8 +151,12 @@ export function anchorName(d: any, k: "A" | "B") {
 }
 export const stockUrl = (id?: string) => stockOf(id)?.url || "";
 export const isStock = (url?: string) => !!url && url.includes("presenters/");
-export type Backdrop = { id: string; url: string; label: string; swatch: string };
+export type Backdrop = { id: string; url: string; label: string; swatch: string; thumb?: string };
+/** LOCKED studio asset: the 9:16 3D studio film, used exactly as delivered (1080×1920, looped, never cropped, blurred or re-encoded). */
+export const STUDIO_VIDEO = { id: "mizan-studio-9x16", url: "./backdrops/mizan-studio-9x16.webm", poster: "./backdrops/mizan-studio-9x16-poster.jpg", w: 1080, h: 1920, dur: 44.482, fps: 479 / 44.482 };
+export const isLockedStudio = (d: { backdrop?: string; studio: string; bgVideoUrl?: string }) => (d.backdrop ?? defaultBackdrop(d.studio)) === STUDIO_VIDEO.id && !d.bgVideoUrl;
 export const BACKDROPS: Backdrop[] = [
+  { id: STUDIO_VIDEO.id, url: STUDIO_VIDEO.url, thumb: STUDIO_VIDEO.poster, label: "ሚዛን ሚዲያ — 9:16 3D ስቱዲዮ (ቪዲዮ)", swatch: "#0c2a5c" },
   { id: "mizan-3d", url: "./backdrops/mizan-3d.jpg", label: "ሚዛን ሚዲያ — 3D ስቱዲዮ (አኒሜሽን ስክሪኖች)", swatch: "#0c2a5c" },
   { id: "mizan-live", url: "./backdrops/mizan-live.jpg", label: "ሚዛን ሚዲያ — ሁለት አቅራቢዎች (ቀጥታ)", swatch: "#d4a72c" },
   { id: "mizan-media", url: "./backdrops/mizan-media.jpg", label: "ሚዛን ሚዲያ ስቱዲዮ", swatch: "#e0b53a" },
@@ -170,10 +174,11 @@ export const BACKDROPS: Backdrop[] = [
   { id: "office", url: "./backdrops/office.jpg", label: "ሚኒማሊስት ቢሮ", swatch: "#c9ccd0" },
 ];
 export const BG_COLORS = ["#0f3d30", "#123a6b", "#5b1f1f", "#3d1f5b", "#6b4a12", "#111111", "#e8ece9", "#b3261e"];
-export const defaultBackdrop = (studio: string) => (studio === "news" ? "mizan-3d" : studio === "panel" ? "mizan-live" : "");
+export const defaultBackdrop = (studio: string) => (studio === "news" ? "mizan-studio-9x16" : studio === "panel" ? "mizan-live" : "");
 /** The live Mizan Media studio with both anchors seated at the desk (used for two-anchor news and the intro/outro). */
 export const LIVE_STUDIO_URL = "./backdrops/mizan-live.jpg";
-export const MIZAN_LOGO_URL = "./brand/mizan-media-logo.png";
+/** LOCKED logo asset: the full circular master emblem (1:1, drawn whole — never cropped) */
+export const MIZAN_LOGO_URL = "./brand/mizan-logo-master.webp";
 /** Where the two seated anchors are in the live studio photo (fractions of width/height). */
 export const LIVE_SEATS = { A: { x: 0.388, y: 0.36 }, B: { x: 0.6, y: 0.37 } };
 /** Mizan Media studio photos with one anchor already seated at the desk (camera moves over the photo, no overlay presenter). */
@@ -388,8 +393,9 @@ export function sanitizeProject<T extends { duration: any; segments: any[]; scri
   const segments = broken && d.script ? buildSegments(d.script, duration) : segs;
   // once: news projects on the older Mizan studio photo move to the 3D studio with the animated walls
   const x: any = d;
-  if (!x.studio3d && (x.studio ?? "news") === "news" && (x.backdrop === "mizan-media" || x.backdrop === "mizan-desk")) return { ...d, duration, segments, backdrop: "mizan-3d", studio3d: true };
-  return { ...d, duration, segments, ...(x.studio === "news" || x.studio === undefined ? { studio3d: true } : {}) };
+  // once: news projects on an older Mizan studio picture move to the locked 9:16 3D studio film
+  if (!x.studio9x16 && (x.studio ?? "news") === "news" && ["mizan-media", "mizan-desk", "mizan-3d"].includes(x.backdrop)) return { ...d, duration, segments, backdrop: STUDIO_VIDEO.id, studio3d: true, studio9x16: true };
+  return { ...d, duration, segments, ...(x.studio === "news" || x.studio === undefined ? { studio3d: true, studio9x16: true } : {}) };
 }
 
 /** Ordered script lines with kind and (for panel) speaker. */

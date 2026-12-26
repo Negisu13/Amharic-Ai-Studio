@@ -1301,7 +1301,7 @@ export default function Home() {
               const on = (data.backdrop ?? defaultBackdrop(data.studio)) === b.id;
               return (
                 <button key={b.id} type="button" onClick={() => up({ backdrop: b.id, bgVideoUrl: "" })} className={`overflow-hidden rounded-lg border-2 ${on ? "border-primary" : "border-transparent"}`} title={b.label} data-testid={`button-backdrop-${b.id}`}>
-                  <img src={b.url} alt={b.label} className="aspect-[9/16] w-full object-cover" />
+                  <img src={b.thumb || b.url} alt={b.label} className="aspect-[9/16] w-full object-cover" />
                 </button>
               );
             })}

@@ -30,16 +30,17 @@ function probe(f: string): Promise<{ dur: number; profile: string; w: number; h:
 
 export function registerAmFastExport(app: Express, MEDIA: string, PUB: string, gate: RequestHandler) {
   const cache = new Map<string, Promise<string | null>>();
-  function bumperTs(profile: string): Promise<string | null> {
-    const prof = /baseline/i.test(profile) ? "baseline" : /high/i.test(profile) ? "high" : "main";
+  // intro/outro at the picture's own size: 720×1280, or native 1080×1920 for the locked 9:16 studio (Lanczos)
+  function bumperTs(profile: string, w = 720, h = 1280): Promise<string | null> {
+    const prof0 = /baseline/i.test(profile) ? "baseline" : /high/i.test(profile) ? "high" : "main", prof = `${prof0}-${w}x${h}`;
     if (!cache.has(prof)) cache.set(prof, (async () => {
-      const f = path.join(MEDIA, `am-bumper-${prof}-720x1280.ts`);
+      const f = path.join(MEDIA, `am-bumper-${prof0}-${w}x${h}.ts`);
       if (fs.existsSync(f) && fs.statSync(f).size > 10000) return f;
-      const ok = await ffmpeg(["-i", bumperFile(PUB), "-an", "-c:v", "libx264", "-profile:v", prof, "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", "30",
-        "-vf", "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1", "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", f]);
+      const ok = await ffmpeg(["-i", bumperFile(PUB), "-an", "-c:v", "libx264", "-profile:v", prof0, "-preset", "veryfast", "-crf", w > 720 ? "18" : "21", "-pix_fmt", "yuv420p", "-r", "30",
+        "-vf", `scale=${w}:${h}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`, "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", f]);
       if (!ok) { cache.delete(prof); return null; } return f;
     })());
-    return cache.get(prof)!.then((f) => (f && fs.existsSync(f) ? f : (cache.delete(prof), bumperTs(prof))));
+    return cache.get(prof)!.then((f) => (f && fs.existsSync(f) ? f : (cache.delete(prof), bumperTs(profile, w, h))));
   }
   const local = (u: unknown) => { const n = path.basename(String(u || "").split("?")[0]); const f = n ? path.join(MEDIA, n) : ""; return f && fs.existsSync(f) ? f : ""; };
 
@@ -77,8 +78,8 @@ export function registerAmFastExport(app: Express, MEDIA: string, PUB: string, g
       // ---- Mizan intro + outro by stream copy (cached per H.264 profile); fallback: no intro rather than a failed export
       let joined = false;
       const bfile = bumperFile(PUB);
-      if (req.query.bumpers === "1" && fs.existsSync(bfile) && v.w === 720 && v.h === 1280) {
-        const bts = await bumperTs(v.profile);
+      if (req.query.bumpers === "1" && fs.existsSync(bfile) && ((v.w === 720 && v.h === 1280) || (v.w === 1080 && v.h === 1920))) {
+        const bts = await bumperTs(v.profile, v.w, v.h);
         if (bts && (await ffmpeg(["-i", src, "-an", "-c:v", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", mts]))) {
           joined = await ffmpeg(["-i", `concat:${bts}|${mts}|${bts}`, "-i", bfile, "-i", mix, "-i", bfile,
             "-filter_complex", `[1:a]${A}[ia];[2:a]${A}[ma];[3:a]${A}[oa];[ia][ma][oa]concat=n=3:v=0:a=1[a]`,

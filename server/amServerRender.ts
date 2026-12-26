@@ -20,6 +20,8 @@ const W = 720, H = 1280, FPS = 24;
 const PAD = 1.08, BW = Math.round(W * PAD / 2) * 2, BH = Math.round(H * PAD / 2) * 2;   // base stills are a bit larger: slow camera drift by cropping
 const F = "MizanEthiopic, MizanLatin";   // Ge'ez letters + a Latin/digits companion (the Ethiopic font has no 0-9)
 const ENC = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "25", "-pix_fmt", "yuv420p", "-r", String(FPS), "-g", String(FPS * 2), "-threads", "0"];
+/** locked studio export: near-lossless 1080×1920 so the studio lights, walls and text stay sharp */
+const ENC_HQ = ["-c:v", "libx264", "-preset", "superfast", "-crf", "16", "-pix_fmt", "yuv420p", "-r", String(FPS), "-g", String(FPS * 2), "-threads", "0"];
 const SHOTS: { kind: "wide" | "ots" | "full" | "anchor"; len: number }[] = [{ kind: "wide", len: 6 }, { kind: "ots", len: 5 }, { kind: "full", len: 7 }, { kind: "anchor", len: 6 }];
 
 type Seg = { text: string; start: number; end: number; speaker?: "A" | "B"; kind?: "hook" | "body" | "cta"; words?: [number, number][] };
@@ -125,12 +127,12 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
     if (/\/api\/(media|download)\//.test(s)) { const f = path.join(MEDIA, n); return fs.existsSync(f) ? f : ""; }
     const rel = s.replace(/^\.?\//, ""); const f = path.join(PUB, rel); return !rel.includes("..") && fs.existsSync(f) ? f : ""; };
   const cacheTs = new Map<string, Promise<string>>();
-  function bumperTs(profile: string): Promise<string> {
+  function bumperTs(profile: string, OW = W, OH = H): Promise<string> {
     const prof = /baseline/i.test(profile) ? "baseline" : /high/i.test(profile) ? "high" : "main";
-    const f = path.join(MEDIA, `am-srv-bumper-${prof}-${W}x${H}-${FPS}.ts`);
+    const f = path.join(MEDIA, `am-srv-bumper-${prof}-${OW}x${OH}-${FPS}.ts`);
     if (fs.existsSync(f) && fs.statSync(f).size > 10000) return Promise.resolve(f);
     if (!cacheTs.has(f)) cacheTs.set(f, ff(["-i", bumperFile(PUB), "-an", "-c:v", "libx264", "-profile:v", prof, "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", String(FPS), "-g", String(FPS * 2),
-      "-vf", `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`, "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", f]).then(() => f).finally(() => cacheTs.delete(f)));
+      "-vf", `scale=${OW}:${OH}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${OW}:${OH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`, "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", f]).then(() => f).finally(() => cacheTs.delete(f)));
     return cacheTs.get(f)!;
   }
 
@@ -169,7 +171,11 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
 
     // ---------- stills: studio base for each framing, sprites, chrome, subtitles, cards ----------
     const backdrop = local(b.backdrop) || path.join(PUB, "backdrops", "mizan-desk.jpg");
-    const bdImg = fs.existsSync(backdrop) ? await loadImage(backdrop) : null;
+    // LOCKED 9:16 studio film: used as delivered at native 1080×1920 (no re-encode before compositing, no crop, no blur);
+    // the graphics layer is built at 720×1280 on a transparent base and scaled to 1080×1920 with Lanczos on top of it
+    const studioV = !bgVid && /\.webm$/i.test(backdrop) && fs.existsSync(backdrop) ? backdrop : "";
+    const LOCK = studioV ? { w: 1080, h: 1920, dur: (await probe(studioV)).dur || 44.482 } : null;
+    const bdImg = !LOCK && fs.existsSync(backdrop) ? await loadImage(backdrop) : null;
     type Frame = { base: string; mouth: Record<string, { on: string; off: string; x: number; y: number }>; blink: Record<string, { on: string; off: string; x: number; y: number }> };
     const frames: Record<"wide" | "close", Frame> = {} as any;
     for (const fr of ["wide", "close"] as const) {
@@ -177,7 +183,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       if (bdImg) {
         if (fr === "wide") { x.filter = "blur(18px)"; cover(x, bdImg, BW, BH); x.filter = "none"; const s = BW / bdImg.width, h = bdImg.height * s; x.drawImage(bdImg, 0, (BH - h) / 2 - 40, BW, h); if (h < BH * 0.7) { x.fillStyle = "rgba(0,0,0,0.25)"; x.fillRect(0, 0, BW, BH); } }
         else cover(x, bdImg, BW, BH, b.seated ? 0.5 : 0.5);
-      } else { const g = x.createLinearGradient(0, 0, 0, BH); g.addColorStop(0, "#10261f"); g.addColorStop(1, "#050d0a"); x.fillStyle = g; x.fillRect(0, 0, BW, BH); }
+      } else if (!LOCK) { const g = x.createLinearGradient(0, 0, 0, BH); g.addColorStop(0, "#10261f"); g.addColorStop(1, "#050d0a"); x.fillStyle = g; x.fillRect(0, 0, BW, BH); }
       const fx: Frame = { base: path.join(dir, `base-${fr}.png`), mouth: {}, blink: {} };
       const people = [A, B].filter(Boolean);
       for (let k = 0; k < people.length; k++) {
@@ -214,7 +220,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       const tag = b.tag || "ዜና", live = b.live || "ቀጥታ ዘገባ", tw = x.measureText(tag).width + 36;
       x.fillStyle = "#c8102e"; rr(x, 22, 34, tw, 46, 8); x.fill(); x.fillStyle = "#fff"; x.fillText(tag, 40, 58);
       x.font = `700 22px ${F}`; const lw = x.measureText(live).width + 30; x.fillStyle = "rgba(0,0,0,0.85)"; rr(x, 22 + tw + 8, 34, lw, 46, 8); x.fill(); x.fillStyle = "#fff"; x.fillText(live, 22 + tw + 23, 58);
-      if (b.logo !== false) { const lp = path.join(PUB, "brand", "mizan-media-logo.png"); if (fs.existsSync(lp)) { const li = await loadImage(lp); x.shadowColor = "rgba(0,0,0,.5)"; x.shadowBlur = 16; x.drawImage(li, W - 150, 24, 128, 128); x.shadowBlur = 0; } }
+      if (b.logo !== false && !LOCK) { const lp = path.join(PUB, "brand", "mizan-logo-master.webp"); if (fs.existsSync(lp)) { const li = await loadImage(lp); x.shadowColor = "rgba(0,0,0,.5)"; x.shadowBlur = 16; x.drawImage(li, W - 150, 24, 128, 128); x.shadowBlur = 0; } }
       // headline
       // slim lower-third: the font shrinks until the whole headline fits on 2 lines (keeps the anchor in view)
       let hf = 32, hl: string[] = []; for (; hf >= 22; hf -= 2) { x.font = `800 ${hf}px ${F}`; hl = wrap(x, b.headline || "", 560); if (hl.length <= 2) break; }
@@ -334,6 +340,14 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       return out;
     };
 
+    // LOCKED master emblem for the native 1080×1920 export: scaled once with Lanczos to its final size, drawn whole (1:1)
+    const LOGO_PX = 156;
+    let logoFile = "";
+    if (LOCK && b.logo !== false) {
+      const src = path.join(PUB, "brand", "mizan-logo-master.webp");
+      if (fs.existsSync(src)) { logoFile = path.join(dir, "logo-master.png"); await ff(["-i", src, "-vf", `scale=${LOGO_PX}:${LOGO_PX}:flags=lanczos`, "-frames:v", "1", logoFile]); }
+    }
+
     // ---------- timeline of camera shots ----------
     type Shot = { t0: number; len: number; kind: "wide" | "ots" | "full" | "anchor" };
     const shots: Shot[] = [];
@@ -401,6 +415,16 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       }
       const kc = img(chrome), kt = img(tickerPng);
       const speed = 70, span = tickerW + (W - tickerX);
+      if (LOCK) {
+        fl.push(`[${v}][${kc}]overlay=0:0[ch]`, `[ch][${kt}]overlay=x='${W}-mod((t+${s.t0.toFixed(3)})*${speed},${span})':y=908[gfx]`);
+        const sk = inp(["-stream_loop", "-1", "-ss", (s.t0 % LOCK.dur).toFixed(3), "-i", studioV]);
+        const lk = logoFile ? inp(["-i", logoFile]) : -1;
+        fl.push(`[${sk}:v]fps=${FPS},setsar=1,trim=end_frame=${n},setpts=PTS-STARTPTS[stu]`, `[gfx]scale=${LOCK.w}:${LOCK.h}:flags=lanczos[g2]`, `[stu][g2]overlay=0:0[cmp]`);
+        if (lk >= 0) fl.push(`[${lk}:v]loop=loop=-1:size=1:start=0,setpts=N/(${FPS}*TB),trim=end_frame=${n},format=rgba[lg]`, `[cmp][lg]overlay=${LOCK.w - 36 - LOGO_PX}:36,format=yuv420p[v]`);
+        else fl.push(`[cmp]format=yuv420p[v]`);
+        await ff([...ins, "-filter_complex", fl.join(";"), "-map", "[v]", "-frames:v", String(n), "-an", ...ENC_HQ, "-profile:v", "high", out]);
+        return out;
+      }
       fl.push(`[${v}][${kc}]overlay=0:0[ch]`, `[ch][${kt}]overlay=x='${W}-mod((t+${s.t0.toFixed(3)})*${speed},${span})':y=908,format=yuv420p[v]`);
       await ff([...ins, "-filter_complex", fl.join(";"), "-map", "[v]", "-frames:v", String(n), "-an", ...ENC, "-profile:v", "main", out]);
       return out;
@@ -441,7 +465,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
     let joined = false;
     if (b.bumpers !== false && fs.existsSync(bumperFile(PUB))) {
       try {
-        const bts = await bumperTs((await probe(pic)).profile), mts = path.join(dir, "main.ts");
+        const bts = await bumperTs((await probe(pic)).profile, LOCK ? LOCK.w : W, LOCK ? LOCK.h : H), mts = path.join(dir, "main.ts");
         await ff(["-i", pic, "-c:v", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", mts]);
         await ff(["-i", `concat:${bts}|${mts}|${bts}`, "-i", bumperFile(PUB), "-i", mix, "-i", bumperFile(PUB),
           "-filter_complex", `[1:a]${A2}[ia];[2:a]${A2}[ma];[3:a]${A2}[oa];[ia][ma][oa]concat=n=3:v=0:a=1[a]`,
