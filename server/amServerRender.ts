@@ -515,7 +515,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
         fl.push(`[${v}][${sl}]overlay=0:${LOCK ? 765 : is3d && s.kind === "wide" ? 560 : 470}:enable='gte(t,${a.toFixed(3)})*lt(t,${z.toFixed(3)})'[s${sIdx}]`); v = `s${sIdx++}`;
       }));
       // keyword lower-third on the over-the-shoulder shot
-      if (s.kind === "ots" && b.smartCuts !== false && kp && /\d|[፩-፼]/.test(segs[si]?.text || "") && s.len > 3) { // a key figure only (no repeat of the subtitle)
+      if (!LOCK && s.kind === "ots" && b.smartCuts !== false && kp && /\d|[፩-፼]/.test(segs[si]?.text || "") && s.len > 3) { // a key figure only (no repeat of the subtitle)
         const kl = img(kwStrip(kp, i));
         fl.push(`[${v}][${kl}]overlay=x='-W+min(W,(t-0.8)*2400)':y=168:enable='between(t,0.8,${Math.min(4.4, s.len - 0.3).toFixed(2)})'[kw]`); v = "kw";
       }

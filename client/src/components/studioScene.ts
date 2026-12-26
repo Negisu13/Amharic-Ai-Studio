@@ -19,7 +19,7 @@ export type DeskAssets = { id: string; meta: DeskMeta; img: HTMLImageElement };
 
 let metaPromise: Promise<StudioMeta> | null = null;
 function loadMeta() {
-  if (!metaPromise) metaPromise = fetch(canvasUrl("./studio/meta.json") + "?v=15", { cache: "no-cache" }).then((r) => r.json()).catch(() => { metaPromise = null; return {} as StudioMeta; });
+  if (!metaPromise) metaPromise = fetch(canvasUrl("./studio/meta.json") + "?v=16", { cache: "no-cache" }).then((r) => r.json()).catch(() => { metaPromise = null; return {} as StudioMeta; });
   return metaPromise;
 }
 const imgCache = new Map<string, Promise<HTMLImageElement>>();
@@ -45,7 +45,7 @@ export function usePresenterAssets(id: string | undefined) {
     if (!id) { setA(null); return; }
     loadMeta().then(async (meta) => {
       const m = meta[id] as PresenterMeta | undefined; if (!m) { if (!dead) setA(null); return; }
-      const f = (s: string) => loadImg(`./studio/${id}-${s}.webp`);
+      const f = (s: string) => loadImg(`./studio/${id}-${s}.webp?v=16`);
       const [base, gest, mouthBase, mouthGest, blink] = await Promise.all([f("base"), f("gest"), f("base-mouth"), f("gest-mouth"), f("blink")]);
       let mouthStrip: HTMLImageElement | undefined;
       if (m.jaw) mouthStrip = await f("mouth-strip").catch(() => undefined);

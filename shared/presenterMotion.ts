@@ -5,7 +5,7 @@ const clamp = (x: number) => Math.max(0, Math.min(1, x));
 const rnd = (i: number) => { const s = Math.sin(i * 91.17 + 17.3) * 43758.5453; return s - Math.floor(s); };
 
 /** 0..1 mouth opening wanted for a voice loudness (0..1, normalised to its recent peak); quiet = closed. */
-export const mouthTarget = (voice: number) => (voice <= 0 ? 0 : clamp((voice - 0.1) / 0.5));
+export const mouthTarget = (voice: number) => (voice <= 0 ? 0 : clamp((voice - 0.08) / 0.42));
 
 /** Damped follow (per frame at `fps`): opens quickly, closes a little slower — no jitter, closes cleanly in pauses. */
 export function mouthStep(prev: number, target: number, fps: number) {

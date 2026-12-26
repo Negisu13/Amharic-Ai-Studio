@@ -216,7 +216,9 @@ ${outlet ? `SOURCE NAME: the first body sentence must name the outlet that repor
 LISTS (strict): payments, taxes, deductions and contributions are summarized in AT MOST 2 sentences naming the 3–4 most important examples${totals.length ? ` plus the total the material states (${totals.join(", ")}, e.g. "${totals[0]} የሚጠጉ የገቢ ምንጮች")` : ""} — never spread such a list over 3 or more sentences.
 NO ADDED CONCEPTS: never add an economic/political term the material does not contain (e.g. "የዋጋ ንረት", "እገዳ", "ማዕቀብ", "አመፅ") — if the source says "የተባባሰ የምግብ ቀውስ", write exactly that, not "የዋጋ ንረትና ቀውስ".
 STYLE: formal national-broadcast Amharic only (e.g. "ቀርበው ማብራሪያ እንደሚሰጡ", never colloquial "ብቅ እንደሚሉ"). The first sentence names the country or main actor explicitly ("ኢትዮጵያ", the ministry, the region) — never opens with a vague "ሀገሪቱ". Never start 3 sentences in a row with the same word or organisation ("ዩኒሴፍ… ዩኒሴፍ… ዩኒሴፍ…") — merge them into 1–2 flowing sentences. Every sentence has one clear subject; no self-referring or contradictory phrases ("በደንብ ቁጥር … መሠረት የተቋቋመው ይህ ደንብ").
-${zones.length ? `ZONES: the material limits this to: ${zones.join(", ")} zone(s) — name them exactly; never turn it into a whole-region figure.\n` : ""}${laws.length ? `LAWS: mention the law/regulation numbers the material gives (${laws.join(", ")}) in the background.\n` : ""}YEARS: an Ethiopian-calendar year always carries "ዓ.ም." (2019 ዓ.ም.); a Gregorian year in Amharic text always carries "እ.ኤ.አ." ("በእ.ኤ.አ. 2027").
+${zones.length ? `ZONES: the material limits this to: ${zones.join(", ")} zone(s) — name them exactly; never turn it into a whole-region figure.\n` : ""}${laws.length ? `LAWS: mention the law/regulation numbers the material gives (${laws.join(", ")}) in the background.\n` : ""}WORDING (broadcast-grade Amharic): write like an ETV/EBC/Fana news reader. Gregorian year = "እ.ኤ.አ. በ2019" (never "በፈረንጅ አመታት 2019", "በፈረንጆቹ አቆጣጠር"); "የወጣው ሪፖርት" (never "የተወጣው"); "ያወጣው መግለጫ", "የተሰጠው መግለጫ". Diplomacy = standard terms ("ዲፕሎማሲያዊ ግንኙነት", "ውይይት", "ስምምነት", "ውጥረት", "ተቃውሞ", "ማስጠንቀቂያ", "ጥሪ አቀረበ") — never a literal word-for-word rendering or an invented word; if you are not sure a word is real standard Amharic, use a plain, common one instead.
+NO LEAD-IN TAGS: "title" and "hook" start directly with the sentence itself — never with a tag ending in ":" "፦" or ":-" ("የኢትዮጵያ፦ …", "BBC:- …", "ሰበር፦ …").
+YEARS: an Ethiopian-calendar year always carries "ዓ.ም." (2019 ዓ.ም.); a Gregorian year in Amharic text always carries "እ.ኤ.አ." ("በእ.ኤ.አ. 2027").
 DATES: write dates in the Ethiopian calendar exactly as in the DATE TABLE ("ታኅሣሥ 13 ቀን 2019 ዓ.ም."). Never put an Ethiopian month name with a Gregorian year, never write Gregorian month names, and write a weekday only if the DATE TABLE gives it for that date.
 NAMES: write every person's name and title exactly as in the material — never add, guess or offer alternative names.
 INSTITUTIONS: use full official Amharic names — the National Bank of Ethiopia / the central bank = የኢትዮጵያ ብሔራዊ ባንክ (never "ማዕከላዊ ባንክ"); Ministry of Finance = የገንዘብ ሚኒስቴር.
@@ -351,6 +353,14 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
       const remaining = left.length;
       const notes = left.flatMap((x) => x.problems.map((p) => `${x.at === "hook" ? "Hook" : x.at === "title" ? "ርዕስ" : /^body/.test(x.at) ? `መስመር ${x.at.replace("body ", "")}` : "ጠቅላላ"}፦ ${problemLabel(p)}`)).slice(0, 8);
       const scriptWords = wordCount([script.hook, ...script.body].join(" "));
+      // last wording pass: lead-in tags and known unnatural phrasings never reach the screen or the voice
+      const leadIn = (x: string) => { let t = String(x || ""); for (let k = 0; k < 2; k++) t = t.replace(/^\s*[^\s:：፡፦።]{1,24}(?:\s+[^\s:：፡፦።]{1,24}){0,2}\s*[:：፡፦]+(?!\d)\s*[-–—]*\s*(?=\S)/, ""); return t; };
+      const tidy = (x: string) => String(x || "")
+        .replace(/በፈረንጅ\s*(?:አመታት|ዓመታት|አመት|ዓመት|አቆጣጠር)\s*(?:በ)?(\d{4})/g, "እ.ኤ.አ. በ$1")
+        .replace(/በፈረንጆ(?:ቹ|ች)\s*(?:አቆጣጠር|ዘመን\s*አቆጣጠር)\s*(?:በ)?(\d{4})/g, "እ.ኤ.አ. በ$1")
+        .replace(/የተወጣው/g, "የወጣው").replace(/የተወጣ(ውን|ው|ዉ)?(?=\s|$)/g, (_m, e) => "የወጣ" + (e || ""));
+      script.title = tidy(leadIn(script.title)); script.hook = tidy(leadIn(script.hook));
+      script.body = script.body.map(tidy); script.cta = tidy(script.cta);
       res.json({
         script,
         seconds: Math.max(20, Math.round((scriptWords / 1.9) / 5) * 5), // ≈1.9 spoken Amharic words per second

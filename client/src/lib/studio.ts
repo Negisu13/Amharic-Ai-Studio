@@ -328,7 +328,7 @@ export const canvasUrl = (u: string) => {
 
 export function scriptText(s: Script | null) {
   if (!s) return "";
-  return [s.hook, ...s.body, s.cta].filter(Boolean).join(" ");
+  return [stripSource(s.hook || ""), ...s.body, s.cta].filter(Boolean).join(" ");
 }
 
 /** Distribute segment times proportional to character length across the audio duration. */
@@ -423,7 +423,7 @@ export function sanitizeProject<T extends { duration: any; segments: any[]; scri
 /** Ordered script lines with kind and (for panel) speaker. */
 export function scriptParts(s: Script): { text: string; kind: Segment["kind"]; speaker?: "A" | "B" }[] {
   const raw = [
-    { text: s.hook, kind: "hook" as const }, ...s.body.map((t) => ({ text: t, kind: "body" as const })), { text: s.cta, kind: "cta" as const },
+    { text: stripSource(s.hook || ""), kind: "hook" as const }, ...s.body.map((t) => ({ text: t, kind: "body" as const })), { text: s.cta, kind: "cta" as const },
   ];
   const sp = s.speakers && s.speakers.length ? s.speakers : undefined;
   return raw.map((p, i) => ({ ...p, ...(sp ? { speaker: (sp[i] === "B" ? "B" : "A") as "A" | "B" } : {}) })).filter((p) => p.text && p.text.trim());

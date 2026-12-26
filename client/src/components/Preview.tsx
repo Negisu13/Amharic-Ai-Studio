@@ -825,7 +825,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       }
     }
     // keyword lower-third on the "over the shoulder" shot: the sentence's key phrase slides in for a few seconds
-    if (d.smartCuts !== false && cyc?.kind === "ots" && d.segments.length) {
+    if (!isLockedStudio(d) && d.smartCuts !== false && cyc?.kind === "ots" && d.segments.length) { // locked studio: no floating keyword strip
       // only a real key figure (a number) — otherwise the strip would just repeat the subtitle under it
       const si2 = d.segments.findIndex((g) => t >= g.start && t < g.end), kp = si2 >= 0 && /\d|[፩-፼]/.test(d.segments[si2].text) ? keyPhrase(d.segments[si2].text) : "";
       const u = t - STUDIO_HOLD - cyc.start;
