@@ -47,14 +47,14 @@ function withPauses(text: string): string {
 }
 
 type Spoken = { audio: Buffer; words: string[] | null };
-async function once(text: string, voice: string, timeoutMs = 45000, pauses = true): Promise<Spoken> {
+async function once(text: string, voice: string, timeoutMs = 45000, pauses = true, rate = "-6%"): Promise<Spoken> {
   const tts = new MsEdgeTTS();
   try {
     await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3, { wordBoundaryEnabled: true });
     // calm, authoritative anchor delivery: a touch slower than default, steady pitch.
     // A closing pause after the last word stops the final syllables being clipped.
     const body = (pauses ? withPauses(text) : xmlEscape(text)) + '<break time="600ms"/>';
-    const { audioStream, metadataStream } = tts.toStream(body, { rate: "-6%", pitch: "-2Hz" });
+    const { audioStream, metadataStream } = tts.toStream(body, { rate, pitch: "-2Hz" });
     const words: string[] = [];
     metadataStream?.on("data", (b: Buffer) => {
       try {
@@ -95,19 +95,20 @@ export function missingTail(text: string, spoken: string[] | null): string | nul
 }
 
 /** Free TTS -> MP3 buffer. Retries each chunk once, and re-reads any words the voice skipped at the end. */
-export async function edgeTTS(text: string, voice: string): Promise<Buffer> {
+/** `rate`: Edge speaking rate (default "-6%"; Full Mode asks for a calmer "-11%"). */
+export async function edgeTTS(text: string, voice: string, rate = "-6%"): Promise<Buffer> {
   const v = edgeVoiceFor(voice, text);
   const out: Buffer[] = [];
   for (const c of chunks(String(text || "").trim())) {
     let r: Spoken;
-    try { r = await once(c, v); }
-    catch { await new Promise((res) => setTimeout(res, 800)); r = await once(c, v, 45000, false); } // retry without SSML pauses
+    try { r = await once(c, v, 45000, true, rate); }
+    catch { await new Promise((res) => setTimeout(res, 800)); r = await once(c, v, 45000, false, rate); } // retry without SSML pauses
     out.push(r.audio);
     // safety net: Edge sometimes stops before the last sentence (e.g. the sign-off) — read the missing words on their own
     const tail = missingTail(c, r.words);
     if (tail) {
       console.warn("edge tts: re-reading skipped tail:", tail.slice(0, 80));
-      try { out.push((await once(tail, v)).audio); } catch { try { out.push((await once(tail, v, 45000, false)).audio); } catch { /* keep what we have */ } }
+      try { out.push((await once(tail, v, 45000, true, rate)).audio); } catch { try { out.push((await once(tail, v, 45000, false, rate)).audio); } catch { /* keep what we have */ } }
     }
   }
   if (!out.length) throw new Error("ድምጽ የሚነበብ ጽሑፍ የለም");

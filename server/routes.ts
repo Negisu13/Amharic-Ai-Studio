@@ -378,11 +378,11 @@ Return ONE JSON object: {"topic":"...","script":${sb.shape},"check":${cb.shape},
 
   app.post("/api/tts", async (req, res) => {
     try {
-      const { text, voice = "kore", engine, polish } = req.body || {};
+      const { text, voice = "kore", engine, polish, calm } = req.body || {};
       if (!text) return res.status(400).json({ message: "text required" });
       const id = crypto.randomBytes(6).toString("hex");
       // polish = Amharic page only: clean text before the voice, broadcast mastering after it
-      const r = await speak((polish ? polishAm(String(text)) : String(text)).slice(0, 3000), voice, engine, path.join(MEDIA, `tts-${id}`), runAI);
+      const r = await speak((polish ? polishAm(String(text)) : String(text)).slice(0, 3000), voice, engine, path.join(MEDIA, `tts-${id}`), runAI, calm ? "-11%" : undefined); // calm: Full Mode, 5 % slower than the usual -6 %
       if (polish) r.file = (await masterVoice(r.file)).file;
       const name = path.basename(r.file);
       const duration = await audioDuration(path.join(MEDIA, name));

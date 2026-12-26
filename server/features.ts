@@ -173,10 +173,10 @@ async function pool<T, R>(items: T[], n: number, fn: (x: T, i: number) => Promis
  *  "gemini" = Gemini TTS preview (counts against the Gemini quota). Each falls back to the other on failure. */
 export type TtsEngine = "edge" | "gemini";
 export const defaultEngine = (): TtsEngine => (process.env.TTS_ENGINE === "gemini" ? "gemini" : "edge");
-export async function speak(text: string, voice: string, engine: TtsEngine | undefined, outBase: string, runAI: (req: any, timeoutMs?: number) => Promise<any>): Promise<{ file: string; engine: string }> {
+export async function speak(text: string, voice: string, engine: TtsEngine | undefined, outBase: string, runAI: (req: any, timeoutMs?: number) => Promise<any>, rate?: string): Promise<{ file: string; engine: string }> {
   const eng = engine === "gemini" || engine === "edge" ? engine : defaultEngine();
   text = speakableAmharic(text); // numbers, %, currency, ordinals, abbreviations -> spoken Amharic words
-  const viaEdge = async () => { const f = `${outBase}.mp3`; fs.writeFileSync(f, await edgeTTS(text, voice)); return { file: f, engine: "edge" }; };
+  const viaEdge = async () => { const f = `${outBase}.mp3`; fs.writeFileSync(f, await edgeTTS(text, voice, rate)); return { file: f, engine: "edge" }; };
   const viaGemini = async () => { const f = `${outBase}.wav`; fs.writeFileSync(f, await geminiTTS(text, voice)); return { file: f, engine: "gemini" }; };
   const viaPy = async () => { const f = `${outBase}.mp3`; await runAI({ mode: "tts", text, voice, out: f }); return { file: f, engine: "python" }; };
   const order = eng === "gemini" ? [viaGemini, viaEdge] : [viaEdge, ...(geminiEnabled() ? [viaGemini] : [viaPy])];
@@ -193,8 +193,8 @@ export function registerFeatures(app: Express, d: Deps) {
   const mp = (n: string) => path.join(MEDIA, n);
   const fromUrl = (u: string) => mp(path.basename(String(u || "")));
 
-  async function tts(text: string, voice: string, engine?: TtsEngine): Promise<string> {
-    const r = await speak(text, voice, engine, mp(`tts-${rid()}`), runAI);
+  async function tts(text: string, voice: string, engine?: TtsEngine, rate?: string): Promise<string> {
+    const r = await speak(text, voice, engine, mp(`tts-${rid()}`), runAI, rate);
     return path.basename(r.file);
   }
   async function image(prompt: string, src?: { file: string; mime: string }): Promise<string> {
@@ -420,10 +420,11 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
   // Panel / debate: per-line TTS with two voices, concatenated => exact timings
   app.post("/api/dialogue", async (req, res) => {
     try {
-      const { lines = [], voices = { A: "kore", B: "charon" }, engine, polish } = req.body || {};
+      const { lines = [], voices = { A: "kore", B: "charon" }, engine, polish, calm } = req.body || {};
+      const rate = calm ? "-11%" : undefined; // Full Mode: 5 % calmer than the usual -6 %
       const L = (lines as any[]).filter((l) => l?.text?.trim()).slice(0, 140).map((l) => (polish ? { ...l, text: polishAm(String(l.text)) } : l));
       if (!L.length) return res.status(400).json({ message: "lines required" });
-      const files = await pool(L, 4, (l) => tts(String(l.text).slice(0, 600), voices[l.speaker] || voices.A, engine));
+      const files = await pool(L, 4, (l) => tts(String(l.text).slice(0, 600), voices[l.speaker] || voices.A, engine, rate));
       const out = `dialogue-${rid()}.mp3`;
       const list = mp(`list-${rid()}.txt`);
       // normalise each file then concat
@@ -452,13 +453,14 @@ Return JSON: {"title":"...","hook":"...","body":["..."],"cta":"...","altHooks":[
   // Long-form solo narration (up to 6 minutes): chunk lines, TTS in parallel, concat, per-line timings
   app.post("/api/tts-long", async (req, res) => {
     try {
-      const { lines = [], voice = "kore", engine, polish } = req.body || {};
+      const { lines = [], voice = "kore", engine, polish, calm } = req.body || {};
+      const rate = calm ? "-11%" : undefined; // Full Mode: 5 % calmer than the usual -6 %
       const L: string[] = (lines as any[]).map((l) => String(typeof l === "string" ? l : l?.text || "").trim()).filter(Boolean).slice(0, 160).map((t) => (polish ? polishAm(t) : t));
       if (!L.length) return res.status(400).json({ message: "lines required" });
       const chunks: number[][] = []; let cur: number[] = [], len = 0;
       L.forEach((t, i) => { if (cur.length && len + t.length > 1100) { chunks.push(cur); cur = []; len = 0; } cur.push(i); len += t.length + 1; });
       if (cur.length) chunks.push(cur);
-      const files = await pool(chunks, 4, (c) => tts(c.map((i) => L[i]).join(" "), voice, engine));
+      const files = await pool(chunks, 4, (c) => tts(c.map((i) => L[i]).join(" "), voice, engine, rate));
       const norm = await pool(files, 4, async (n) => { const o = `n-${rid()}.mp3`; const ok = await ff(["-i", mp(n), "-ac", "1", "-ar", "44100", "-b:a", "128k", mp(o)]); return ok ? o : n; });
       const out = `tts-long-${rid()}.mp3`;
       const list = mp(`list-${rid()}.txt`);
