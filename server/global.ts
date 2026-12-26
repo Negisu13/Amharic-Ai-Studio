@@ -250,6 +250,7 @@ Editorial standards (non-negotiable):
 - Attribution like a real newsroom: name the main source ONCE near the start (at most twice in the whole script, e.g. when a second outlet or an official statement comes in). After that report the facts directly. Attribute again only a contested claim, a quote or an opinion ("officials said", "the minister said") — never repeat "according to…", "the report states…", "the agency said…" sentence after sentence. Well-known facts (history, dates, UNESCO status, geography) need no attribution at all.
 - Neutral, fair framing; no opinion on contested political questions; present each side's stated position when relevant.
 - Original value: summarize in your own words and add brief context/analysis (why it matters, what happens next). Never copy source sentences.
+- Broadcast-grade copy (strict): (1) RECONCILE every fact before writing — never say a detail, name or identity is "not yet known/released/available" and then give it (or give it elsewhere); if the source names someone or states a detail, report it; if it really does not, simply leave it out. (2) Pure audio narration for a studio anchor: never refer to video, images, footage, photos or the screen ("in this video", "images from the scene show", "footage shared by", "as seen here", "pictured above"). (3) No filler or padding: never write generic lines such as "further specifics remain unconfirmed at this hour", "authorities have not yet announced what steps will follow", "observers are assessing the broader impact", "it remains to be seen", "details are still emerging" unless the source itself says exactly that. Every sentence delivers a distinct, concrete fact from the source (who, what, where, when, why/context).
 - Platform safety: no sensational clickbait, no fear-mongering, no graphic detail, no slurs, no medical/financial advice, avoid restricted or demonetized wording (e.g. graphic violence terms, "shocking", "you won't believe"). Sensitive topics are handled calmly and respectfully.`;
 
 /** body sentences for the chosen length (~2.5 spoken words per second, ~13 words per sentence) */
@@ -257,15 +258,15 @@ const bodyCount = (seconds: number) => { const n = Math.max(4, Math.round((secon
 type Ev = { desc?: string; note?: string; kind?: string };
 const evidenceLines = (ev: Ev[]) => ev.length ? `
 Supporting media the viewer will SEE on screen during the body (in this order): ${ev.map((e, i) => `${i + 1}) ${e.kind === "video" ? "video" : "photo"}: ${clean(e.desc) || "related footage"}${e.note ? ` (source: ${clean(e.note)})` : ""}`).join("; ")}.
-Refer to them naturally in the body ("In this video shared by …", "Images from the scene show …"), describing only what the descriptions say — never invent what is in them.` : "";
+The pictures run silently under the anchor's voice: NEVER mention them in the script — no "in this video", "images from the scene show", "footage shared by …", "as seen here", "pictured above". The descriptions only tell you which facts the viewer will see; the narration states those facts directly.` : "";
 const brief = (topic: string, src: any, anchor: string, seconds: number, cat = "breaking", ev: Ev[] = []) => `Story: ${topic}
 Category: ${CATEGORIES[cat].label}. ${CATEGORIES[cat].style}${evidenceLines(ev)}
 ${src?.title ? `Source report (${src.source || "news"}, ${src.at || ""}): "${String(src.title).slice(0, 300)}"${src.summary ? ` — ${String(src.summary).slice(0, 400)}` : ""}` : ""}
 Anchor reading it: ${anchor || "the anchor"}.
 Write a ${seconds}-second vertical news video package (about ${Math.round(seconds * 2.5)} spoken words in total).
 Structure rules:
-1. "hook": the first 3 seconds. ONE punchy, curiosity-driven sentence of 6–12 words that states the most important or surprising fact. Never start with greetings or "welcome back", never ask the viewer to "watch till the end".
-2. "body": ${bodyCount(seconds)} short broadcast sentences (8–16 words each), one sentence per array item: what happened, key facts with attribution, context, why it matters, what comes next.${seconds > 75 ? `
+1. "hook": the first 3 seconds. ONE punchy sentence of 6–14 words that states the most important fact AND naturally cites the credible source by name (e.g. "Reuters reports …", "According to the BBC, …", "In an official statement, …"). Never start with greetings or "welcome back", never ask the viewer to "watch till the end".
+2. "body": ${seconds <= 75 ? "5–7" : bodyCount(seconds)} tight broadcast sentences (15–22 words each, natural and easy for a voice to read aloud), one sentence per array item, each one a NEW concrete fact from the source: what happened, who, where, when, key figures, context and why it matters — "what comes next" only if the source says it.${seconds > 75 ? `
    This is a longer segment: write it as one flowing TV report in the style of BBC World or Al Jazeera English — the news first, then context, what officials or each side said, the wider impact and what comes next — moving from one to the next through the story itself (time, place, people, cause and effect), not through announcement lines. Never use signposting sentences such as "Here's the background.", "Here is what officials have said.", "Here is the wider impact.", "So what happens now?" or "Let's take a closer look." Never pad; if the source is thin, keep it shorter.` : ""}
    CLEAN COPY: the script is read on air exactly as written — never include notes to yourself, corrections or comments about the source ("Wait,", "let me correct that", "based on the text", "Sorry,", "Note:", "as an AI"). Write years as four digits (2027, 2019, 1636) — never shorten a year to "twenty-seven" or "'27".
    NO REPEATS: every fact, figure and name is stated once — including near the end: the closing lines must not restate a fact already given earlier. Once a fact has been said (e.g. "seven new hotels opened"), do not say it again later in other words — each sentence must add something new.
@@ -289,9 +290,9 @@ GROUNDING RULES (override everything else):
 - Name ${g.source} once near the start (for an official release: "In an official statement, …"); you may name it, or ${g.others[0]?.source || "a corroborating source"}, one more time at most. All other sentences state the reported facts directly — do NOT begin sentences with "According to…", "The report states…", "The agency said…" or similar. Attribute again only contested claims, quotes and opinions, briefly ("officials said"). Never attribute well-known historical or cultural facts.
 - Never invent or reconstruct quotes. Use quotation marks only for words that appear verbatim in the material.
 - Every number, date and amount you write must appear in the material.
-- If something is unclear or not in the material, say it is not yet known — never guess.${g.summaryOnly ? `
+- If something is not in the material, leave it out — never guess, and never announce that it is "not yet known" (and never say that about a detail the material does give).${g.summaryOnly ? `
 - Only a headline and short summary are available: keep the script short and factual — never stretch it and never add filler such as "further details are still emerging".` : ""}
-- LENGTH: there is NO time limit. Ignore the requested seconds above. The number of body sentences follows the depth of the material: cover every key fact, number, name, date, reason, background point and attributed statement it contains, skipping nothing important — a long analysis becomes a long script (2, 3, 4 minutes or more is fine), a short report stays short. Never pad and never repeat.
+- LENGTH: for a short video (≤ 75 seconds) write exactly 5–7 body sentences with the strongest facts. For a longer chosen length there is NO time limit: ignore the requested seconds above. The number of body sentences follows the depth of the material: cover every key fact, number, name, date, reason, background point and attributed statement it contains, skipping nothing important — a long analysis becomes a long script (2, 3, 4 minutes or more is fine), a short report stays short. Never pad and never repeat.
 - Never write filler sentences such as "more details are emerging", "this is a developing story" or "stay tuned".
 - "Why it matters" and "what's next" may only restate what the sources themselves say.`;
 };
@@ -597,7 +598,7 @@ Return JSON: {"title":"","hook":"","body":["",""],"cta":"","banner":"","caption"
       const bad = !p.hook || !p.body.length || /^(hello|hi|hey|welcome|good (morning|evening))/i.test(p.hook) || p.hook.split(/\s+/).length > 14 || CLICKBAIT.test([p.hook, p.banner, p.title].join(" ")) || gaps.badNums.length > 0 || gaps.badQuotes.length > 0;
       if (bad) p = tidy(await ctx.llmJSON(SYSTEM, prompt + `\nYour previous draft broke the rules. The hook MUST be 6–12 words, no greeting, no clickbait words. English only.${gaps.badNums.length ? ` These numbers are NOT in the source material — remove them: ${gaps.badNums.join(", ")}.` : ""}${gaps.badQuotes.length ? ` These quotes are NOT verbatim in the source material — remove them: ${gaps.badQuotes.map((x) => `"${x}"`).join("; ")}.` : ""}`));
       if (g) p = stripUngrounded(p, g); // last safety net: drop any sentence that still carries an unsupported number or quote
-      p = { ...p, body: dropFiller(p.body) };
+      p = { ...p, body: broadcastBody(dropFiller(p.body), g ? [g.title, g.summary, g.text, ...g.others.flatMap((o) => [o.title, o.summary, o.text])].join(" ") : `${t} ${src?.summary || ""}`) };
       const words = [p.hook, ...p.body, p.cta].join(" ").split(/\s+/).filter(Boolean).length;
       const read = g ? { primaryWords: g.text ? g.text.split(/\s+/).length : 0, corroboratingWords: g.others.reduce((n, o) => n + (o.text ? o.text.split(/\s+/).length : 0), 0), full: !g.summaryOnly } : null;
       res.json({ ...p, scriptWords: words, estSeconds: Math.round(words / 2.5), read, englishOnly: !NON_LATIN.test(JSON.stringify(p)), grounded: !!g, summaryOnly: !!g?.summaryOnly, sources: g ? [{ name: g.source, url: g.link, at: g.at }, ...g.others.map((o) => ({ name: o.source, url: o.link, at: o.at }))] : [],
@@ -612,7 +613,32 @@ Return JSON: {"title":"","hook":"","body":["",""],"cta":"","banner":"","caption"
   });
 }
 
+// ---- broadcast-grade English (English page only): no phantom video talk, no generic filler, no "not yet known" contradictions
+const PHANTOM = /\b(?:in this (?:video|clip|footage)|(?:images|pictures|photos|footage|video)(?: from the scene| shared [^,.]{0,40}| posted [^,.]{0,40})? (?:show|shows|showed|captured|reveal(?:s|ed)?)|footage (?:shared|posted|obtained|released) by|as (?:seen|shown) (?:here|above|on (?:your )?screen)|pictured (?:above|here|below)|you can see|on your screen|in the (?:images|footage|video) (?:above|here))\b/i;
+const FILLER = [
+  /\b(?:further |more )?(?:specifics|details|information) (?:remain|are|is) (?:still )?(?:unconfirmed|unclear|scarce|emerging|developing|limited)(?: at this (?:hour|time|point))?/i,
+  /\bauthorities (?:have )?not (?:yet )?announced what (?:steps|measures|actions) will follow/i,
+  /\bobservers (?:are|remain) (?:assessing|watching|weighing)/i,
+  /\bit remains to be seen\b/i, /\bthis is a developing story\b/i, /\bstay tuned\b/i,
+];
+const UNKNOWN = /\b(?:identit(?:y|ies)|names?|details?|cause|motive|number of (?:victims|casualties|people))\b[^.!?]{0,60}\b(?:(?:has|have|had) not (?:yet )?been|(?:is|are|was|were) not (?:yet )?|remains?|yet to be) ?(?:released|known|available|identified|disclosed|confirmed|made public|unknown|unclear)/i;
+function broadcastBody(body: string[], material: string): string[] {
+  const src = String(material || "").toLowerCase();
+  const said = (x: string) => src.includes(x.toLowerCase().replace(/[.!?]+$/, "").trim().slice(0, 40));
+  let out = body.filter((l) => !PHANTOM.test(l)).filter((l) => !FILLER.some((r) => { const m = l.match(r); return m && !said(m[0]); }));
+  // contradiction / padding: a "the identity/details are not yet known" line stays only when the SOURCE itself says so,
+  // and an identity line also goes when the script names the person elsewhere ("identified as …")
+  const srcUnknown = UNKNOWN.test(src);
+  out = out.filter((l, i) => {
+    if (!UNKNOWN.test(l)) return true;
+    if (!srcUnknown) return false;
+    const others = out.filter((_, j) => j !== i).join(" ");
+    return !(/\bidentit|\bnames?\b/i.test(l) && /\b(?:identified as|named as|was named|were named)\b/i.test(others));
+  });
+  return out.length >= 2 ? out : body; // never empty the script
+}
+
 /** used by tests */
-export const _globalInternals = { tidy, clean };
+export const _globalInternals = { tidy, clean, broadcastBody };
 export const globalAssetsDir = (pub: string) => path.join(pub, "global");
 export const hasGlobalAssets = (pub: string) => fs.existsSync(path.join(pub, "global", "anchors"));
