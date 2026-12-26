@@ -318,13 +318,28 @@ export default function Home() {
   const genScript = (d = data, topic = d.topic) => run("script", async () => {
     const template = library.find((t) => t.name === d.template)?.text || "";
     const s0 = await postJSON<Script>("/api/script", { topic, brand: d.brand, seconds: d.seconds, studio: d.studio, language: d.language || "am", template, category: d.category || "", source: d.newsSource || null, evidence: (d.evidence || []).map((e) => ({ desc: e.desc, note: e.note })) });
-    const s = signScript(d, normalizeSpeakers(s0, d.studio));
+    const s = signScript(d, normalizeSpeakers(await polishAm(s0, d), d.studio));
     const segs = buildSegments(s, 0);
     setData((x) => ({ ...x, script: s, segments: segs, audioUrl: "", duration: 0, ownVoice: false, prediction: null, ...invalidateApproval(x) }));
     setStatus("draft");
     return s;
   });
   // the anchor's Mizan Media sign-off must be IN the script before it is read aloud (not only after a re-render)
+  /** 2nd pass: the Amharic broadcast editor (server, free Gemini). Never blocks — on any error the script is kept as it is. */
+  const polishAm = async (sc: Script, d: ProjectData): Promise<Script> => {
+    if (d.language && d.language !== "am") return sc;
+    try { const r = await postJSON<{ script: Script }>("/api/amharic/polish", { script: sc }); return r?.script && Array.isArray(r.script.body) && r.script.body.length ? { ...sc, ...r.script } : sc; }
+    catch { return sc; }
+  };
+  /** «አማርኛውን አርም»: run only the editor on the current (possibly hand-edited) script and show the clean text */
+  const polishNow = () => run("polish", async () => {
+    const sc = data.script; if (!sc) return;
+    const r = await postJSON<{ script: Script; changed: number; ai: boolean }>("/api/amharic/polish", { script: sc });
+    if (!r?.script) return;
+    const s = { ...sc, ...r.script };
+    setData((x) => ({ ...x, script: s, segments: buildSegments(s, 0), audioUrl: "", duration: 0, ownVoice: false, ...invalidateApproval(x) }));
+    toast({ title: r.changed ? `✅ አማርኛው ታርሟል (${r.changed} መስመር)` : "✅ አማርኛው ንጹህ ነው — ምንም አልተለወጠም", description: r.ai ? "ጽሑፉን ይመልከቱ፤ ከዚያ «ድምጽ ፍጠር»ን ይጫኑ።" : "AI አርታዒው አሁን አልተገኘም፤ ቋሚ ሕጎቹ ብቻ ተተግብረዋል።" });
+  });
   const signScript = <T extends Script | null | undefined>(d: ProjectData, sc: T): T =>
     !sc || (d.language && d.language !== "am") ? sc : ({ ...sc, cta: ctaWithSignOff(sc.cta, anchorFull(d, ctaSpeaker(sc)), sc.ctaCustom) } as T);
   const genVoice = (d = data, s0 = d.script) => run("tts", async () => {
@@ -913,7 +928,7 @@ export default function Home() {
         if (/በቂ የተረጋገጠ ምንጭ/.test(String(e?.message))) { toast({ title: "⛔ በቂ የተረጋገጠ ምንጭ አልተገኘም", description: "ሌላ ዜና ይምረጡ።", variant: "destructive" }); setStep(1); return undefined; }
         throw e;
       }
-      const s = signScript(d, normalizeSpeakers(r.script, d.studio));
+      const s = signScript(d, normalizeSpeakers(await polishAm(r.script, d), d.studio));
       const segs = buildSegments(s, 0);
       setData((x) => ({ ...x, seconds: r.seconds, newsSource: x.newsSource ? { ...x.newsSource, read: r.article } : x.newsSource, script: s, segments: segs, audioUrl: "", duration: 0, ownVoice: false, prediction: null, ...invalidateApproval(x) }));
       setStatus("draft");
@@ -1168,7 +1183,7 @@ export default function Home() {
     <div className="space-y-5">
       <div className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex items-center gap-2 font-semibold"><Mic className="h-4 w-4 text-primary" /> የአማርኛ ድምጽ (TTS)</div>
-        <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+        <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end">
           <div className="space-y-1.5">
             <Label>ድምጽ ምረጥ</Label>
             <Select value={edgeOn ? edgeVoiceId(data.voice) : data.voice} onValueChange={(v) => up({ voice: v })}>
@@ -1176,6 +1191,7 @@ export default function Home() {
               <SelectContent>{(edgeOn ? EDGE_VOICES : VOICES).map((v) => <SelectItem key={v.id} value={v.id}>{v.label}</SelectItem>)}</SelectContent>
             </Select>
           </div>
+          {(!data.language || data.language === "am") && <Button variant="outline" onClick={() => polishNow()} disabled={!!busy || !s} data-testid="button-polish-amharic">{spinner("polish") || <Sparkles className="h-4 w-4" />} አማርኛውን አርም</Button>}
           <Button onClick={() => genVoice()} disabled={!!busy || !s} data-testid="button-generate-voice">{spinner("tts") || <Mic className="h-4 w-4" />} {data.studio === "panel" ? "የውይይት ድምጽ ፍጠር" : "ድምጽ ፍጠር"}</Button>
         </div>
         {data.studio === "panel" && (

@@ -25,6 +25,7 @@ import { registerSite, setSiteAI } from "./site";
 import { registerNewsroom } from "./newsroom";
 import { registerAmNewsroom } from "./amNewsroom";
 import { registerAmWrite } from "./amWrite";
+import { registerAmEditor } from "./amEditor";
 import { registerCompliance, requireCompliance, requirePublishToken, makeToken } from "./complianceGate";
 import { registerHealPatrol } from "./healPatrol";
 import { registerFeatures, LANGS, scriptJSON, sysFor, speak } from "./features";
@@ -191,6 +192,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerFeatures(app, { MEDIA, runAI, llmJSON, SYS, audioDuration, fail });
   registerMizan(app, { MEDIA, runAI, llmJSON, SYS, fail });
   registerAvatar(app, { MEDIA, fail, PUB });
+  registerAmEditor(app, { llmJSON, fail }); // Amharic page ONLY: 2nd-pass broadcast editor (before the voice, and the «አማርኛውን አርም» button)
   registerAmWrite(app, { llmJSON, SYS, fail }); // Amharic page ONLY: "ጻፍ" reads the full article and writes a script as long as the story needs
   registerAmNewsroom(app); // Amharic page ONLY: Ethiopia-only live newsroom (/api/amharic/*), isolated from the English newsroom
   registerNewsroom(app); // English page live newsroom: tiered feeds → PostgreSQL, SSE, 24 h live / 72 h history
