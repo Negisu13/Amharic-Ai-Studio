@@ -15,18 +15,12 @@ const T = (id: string) => `${API_BASE}/api/assets/global/anchors/${id}-thumb.jpg
 
 /** English-page anchors (the Amharic page keeps its own nine anchors and names). */
 export const GLOBAL_ANCHORS: GlobalAnchor[] = [
-  { id: "rahwa", name: "Rahwa Abdu", title: "Senior Anchor", gender: "f", voice: "en-US-MichelleNeural", photo: P("rahwa"), thumb: T("rahwa"), focus: [0.5, 0.289, 0.183] },
-  { id: "selam", name: "Selam Fisha", title: "News Anchor", gender: "f", voice: "en-US-EmmaNeural", photo: P("selam"), thumb: T("selam"), focus: [0.498, 0.306, 0.172] },
-  { id: "tariku", name: "Tariku Yirsaw", title: "News Anchor", gender: "m", voice: "en-US-SteffanNeural", photo: P("tariku"), thumb: T("tariku"), focus: [0.501, 0.292, 0.185] },
-  { id: "kiya", name: "Kiya Hayle", title: "News Anchor", gender: "f", voice: "en-US-AvaNeural", photo: P("kiya"), thumb: T("kiya"), focus: [0.501, 0.284, 0.174] },
-  { id: "bereket", name: "Bereket Tesfaye", title: "News Anchor", gender: "m", voice: "en-US-AndrewMultilingualNeural", photo: P("bereket"), thumb: T("bereket"), focus: [0.503, 0.273, 0.186], set: { photo: B("mizan-anchor-m.jpg"), focus: [0.627, 0.439, 0.074], key: "set-m" } },
-  { id: "emily", name: "Emily Carter", title: "Senior Anchor", gender: "f", voice: "en-US-EmmaMultilingualNeural", photo: P("emily"), thumb: T("emily"), focus: [0.49, 0.287, 0.182] },
-  { id: "daniel", name: "Daniel Brooks", title: "Chief Anchor", gender: "m", voice: "en-US-BrianMultilingualNeural", photo: P("daniel"), thumb: T("daniel"), focus: [0.503, 0.273, 0.186] },
-  { id: "liya", name: "Liya Haile", title: "News Anchor", gender: "f", voice: "en-US-AvaMultilingualNeural", photo: P("liya"), thumb: T("liya"), focus: [0.506, 0.303, 0.224], set: { photo: B("mizan-anchor-f.jpg"), focus: [0.502, 0.437, 0.089], key: "set-f" } },
-  { id: "marcus", name: "Marcus Johnson", title: "U.S. Correspondent", gender: "m", voice: "en-US-ChristopherNeural", photo: P("marcus"), thumb: T("marcus"), focus: [0.493, 0.279, 0.224] },
-  { id: "anjali", name: "Anjali Mehta", title: "World Affairs Anchor", gender: "f", voice: "en-US-AriaNeural", photo: P("anjali"), thumb: T("anjali"), focus: [0.506, 0.279, 0.224] },
-  { id: "omar", name: "Omar Haddad", title: "Middle East Correspondent", gender: "m", voice: "en-US-GuyNeural", photo: P("omar"), thumb: T("omar"), focus: [0.503, 0.273, 0.186] },
-  { id: "grace", name: "Grace Lin", title: "Asia-Pacific Correspondent", gender: "f", voice: "en-US-JennyNeural", photo: P("grace"), thumb: T("grace"), focus: [0.503, 0.294, 0.186] },
+  { id: "maya", name: "Amaya Carter", title: "US Anchor", gender: "f", voice: "en-US-AvaMultilingualNeural", photo: P("maya"), thumb: T("maya"), focus: [0.499, 0.315, 0.189] },
+  { id: "lily", name: "Rosie Evans", title: "UK Anchor", gender: "f", voice: "en-GB-SoniaNeural", photo: P("lily"), thumb: T("lily"), focus: [0.5, 0.31, 0.181] },
+  { id: "anya", name: "Mila Petrova", title: "Europe Anchor", gender: "f", voice: "en-IE-EmilyNeural", photo: P("anya"), thumb: T("anya"), focus: [0.496, 0.302, 0.176] },
+  { id: "meilin", name: "Mei Chen", title: "Asia Anchor", gender: "f", voice: "en-SG-LunaNeural", photo: P("meilin"), thumb: T("meilin"), focus: [0.489, 0.296, 0.191] },
+  { id: "sela", name: "Selam Tadesse", title: "International Anchor", gender: "f", voice: "en-KE-AsiliaNeural", photo: P("sela"), thumb: T("sela"), focus: [0.5, 0.307, 0.173] },
+  { id: "edi", name: "Eden Hailu", title: "International Anchor", gender: "f", voice: "en-ZA-LeahNeural", photo: P("edi"), thumb: T("edi"), focus: [0.498, 0.306, 0.172] },
 ];
 export const GLOBAL_BRAND = "Mizan Media Global";
 /** Same length choices as the Amharic page (30 s – 6 min). */
@@ -78,7 +72,7 @@ export type GlobalProject = {
   marks?: number[] | null; // real start time of each spoken line in the voice (last = end)
   words?: [number, number, string][][] | null; // per line: [start, end, word] in seconds — exact caption timing from the voice
 };
-export const emptyGlobal = (): GlobalProject => ({ anchorId: "bereket", topic: "", source: null, seconds: 45, studio: "newsroom", category: "breaking", motion: "live", avatar: null, evidence: [], myScript: "", goldStudio: true, backdrop: "mizan-desk", framing: "medium", pack: null, audioUrl: "", duration: 0, voiceKey: "" });
+export const emptyGlobal = (): GlobalProject => ({ anchorId: "maya", topic: "", source: null, seconds: 45, studio: "newsroom", category: "breaking", motion: "live", avatar: null, evidence: [], myScript: "", goldStudio: true, backdrop: "mizan-desk", framing: "medium", pack: null, audioUrl: "", duration: 0, voiceKey: "" });
 
 const KEY = "mizanGlobalProject";
 export const loadGlobal = (): GlobalProject => {
