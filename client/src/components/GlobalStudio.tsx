@@ -213,6 +213,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   }
 
   // ---- headline package (lower third)
+  let boxH = hlH; // height of the white headline box this frame (the logo box matches it)
   if (!endCard) {
     const hook = t < hookEnd;
     const tags = o.tags?.length ? o.tags : ["BREAKING NEWS", "DEVELOPING STORY", "WHAT WE KNOW"];
@@ -220,18 +221,17 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
     const tag = hook ? "BREAKING NEWS" : tags[n % tags.length];
     let text = (hook ? pack.banner || pack.title : n % 2 && pack.title && pack.title !== pack.banner ? pack.title : pack.banner || pack.title).toUpperCase();
     const k = o.playing && !hook ? Math.min(1, 0.15 + ease(lt / 0.8) * 0.85) : 1; // gentle fade when the headline changes
-    // hook: a taller headline (up to 2 lines, bigger type); body: one line
-    ctx.font = `600 ${hook ? 48 : 40}px ${TV}`;
+    // auto-fit: the whole headline always fits (hook: up to 3 lines from 48 px; body: one line from 40 px, else 2–3 lines)
     const tx = px + logoW + 18, tw = pw - logoW - 28;
-    let lines = hook ? wrap(ctx, text, tw).slice(0, 2) : [text];
-    if (!hook) { while (lines[0].length > 4 && ctx.measureText(lines[0]).width > tw) lines[0] = lines[0].replace(/\s*\S+…?$/, "…"); }
-    const hh = hook ? 32 + lines.length * 54 : hlH, y0 = nameY - hh;
+    const fit = hook ? (() => { const two = fitHeadline(ctx, text, tw, 48, 38, 2); return two.lines.length <= 2 && two.sz >= 38 && two.lines.every((l) => ctx.measureText(l).width <= tw) ? two : fitHeadline(ctx, text, tw, 44, 26, 3); })() : (() => { const one = fitHeadline(ctx, text, tw, 40, 32, 1); return one.lines.length === 1 ? one : fitHeadline(ctx, text, tw, 36, 24, 3); })();
+    const lines = fit.lines, LH = fit.lh; ctx.font = `600 ${fit.sz}px ${TV}`;
+    const hh = hook ? 32 + lines.length * LH : Math.max(hlH, 24 + lines.length * LH), y0 = nameY - hh; boxH = hh;
     ctx.save();
     // white headline bar
     ctx.fillStyle = "#fff"; ctx.fillRect(px, y0, pw, hh);
     ctx.save(); ctx.beginPath(); ctx.rect(tx - 6, y0, tw + 12, hh); ctx.clip();
     ctx.fillStyle = "#0a0f1a"; ctx.textBaseline = "middle";
-    ctx.globalAlpha = k; lines.forEach((l, i) => ctx.fillText(l, tx, y0 + hh / 2 + (i - (lines.length - 1) / 2) * 54 + 2)); ctx.globalAlpha = 1;
+    ctx.globalAlpha = k; lines.forEach((l, i) => { const lw = ctx.measureText(l).width; ctx.save(); if (lw > tw) { ctx.translate(tx, 0); ctx.scale(tw / lw, 1); ctx.translate(-tx, 0); } ctx.fillText(l, tx, y0 + hh / 2 + (i - (lines.length - 1) / 2) * LH + 2); ctx.restore(); }); ctx.globalAlpha = 1;
     ctx.restore();
     // red tag on top of the bar (flashing during the hook)
     ctx.font = `600 ${hook ? 30 : 24}px ${TV}`;
@@ -244,9 +244,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   nameBar(ctx, a, logo, nameY, t, !!o.playing);
   // logo box spanning headline + name (CNN-style corner box)
   if (!endCard && logo) {
-    const hook = t < hookEnd; ctx.font = `600 48px ${TV}`;
-    const hh = hook ? 32 + Math.min(2, wrap(ctx, (pack.banner || pack.title).toUpperCase(), pw - logoW - 28).length) * 54 : hlH;
-    const y0 = nameY - hh;
+    const hh = boxH, y0 = nameY - hh;
     ctx.fillStyle = NAVY; ctx.fillRect(px, y0, logoW, hh + nameH);
     const ls = Math.min(logoW - 14, hh + nameH - 14); ctx.drawImage(logo, px + (logoW - ls) / 2, y0 + (hh + nameH - ls) / 2, ls, ls);
   }
@@ -319,12 +317,29 @@ function nameBar(ctx: CanvasRenderingContext2D, a: GlobalAnchor, logo: HTMLImage
   if (playing) shine(ctx, x, y, w, nameH, t + 5.5, 9);
 }
 /** scrolling news ticker (white bar, red LATEST tab) */
+const TICKER_BRAND = "MIZAN MEDIA GLOBAL  •  mmizanmedia.com  •  contact@mmizanmedia.com";
+/** headline that always fits the white box: largest size from `max` down to `min`, wrapped to ≤ `maxLines` lines —
+ *  never cut, never "…" */
+function fitHeadline(ctx: CanvasRenderingContext2D, text: string, tw: number, max: number, min: number, maxLines: number) {
+  for (let sz = max; sz >= min; sz -= 2) {
+    ctx.font = `600 ${sz}px ${TV}`;
+    const lines = wrap(ctx, text, tw);
+    if (lines.length <= maxLines && lines.every((l) => ctx.measureText(l).width <= tw)) return { sz, lines, lh: Math.round(sz * 1.125) };
+  }
+  ctx.font = `600 ${min}px ${TV}`; // extremely long text: smallest size, every word kept (a single over-long word is squeezed)
+  return { sz: min, lines: wrap(ctx, text, tw), lh: Math.round(min * 1.125) };
+}
+
 function tickerBar(ctx: CanvasRenderingContext2D, items: string[], t: number, y: number) {
   const h = 44;
   ctx.fillStyle = "#f2f2f2"; ctx.fillRect(0, y, W, h);
   ctx.save(); ctx.beginPath(); ctx.rect(120, y, W - 120, h); ctx.clip();
   ctx.font = `500 24px ${TV}`; ctx.fillStyle = "#0a0f1a"; ctx.textBaseline = "middle";
-  const str = (items.length ? items : ["Mizan Media Global"]).map((s) => s.toUpperCase()).join("   ■   ") + "   ■   ";
+  // the channel line (website + contact) scrolls between the stories: after every 3 headlines, and at least once a loop
+  const heads = (items.length ? items : []).map((s) => s.toUpperCase()), loop: string[] = [];
+  heads.forEach((h, i) => { loop.push(h); if (i % 3 === 2) loop.push(TICKER_BRAND); });
+  if (loop[loop.length - 1] !== TICKER_BRAND) loop.push(TICKER_BRAND);
+  const str = loop.join("   ■   ") + "   ■   ";
   const sw = ctx.measureText(str).width || 1, off = (t * 85) % sw;
   for (let x = 132 - off; x < W; x += sw) ctx.fillText(str, x, y + h / 2 + 1);
   ctx.restore();
