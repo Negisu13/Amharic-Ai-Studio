@@ -26,7 +26,7 @@ export const isClosing = (v: ViralSettings, i: number) => i >= 0 && v.beats.leng
 
 // ---- the Director's own on-screen words
 const L = {
-  am: { fact: "ፋክት", live: "ቀጥታ", stock: "ምሳሌ ምስል", ai: "AI ምስል", figure: "ቁልፍ አሃዝ", point: "ዋና ነጥብ", vote: "የእርስዎ ድምጽ", comment: "በኮመንት ይመልሱ ↓", vs: "ከ", timeline: "የጊዜ ሰሌዳ", compare: "ንጽጽር", quote: "ዋና መልእክት", stat: "በአሃዝ" },
+  am: { fact: "ፋክት", live: "ቀጥታ", stock: "ምሳሌ ምስል", ai: "AI ምስል", figure: "ቁልፍ አሃዝ", point: "ዋና ነጥብ", vote: "የእርስዎ ድምጽ", comment: "በኮመንት ይመልሱ ↓", vs: "VS", timeline: "የጊዜ ሰሌዳ", compare: "ንጽጽር", quote: "ዋና መልእክት", stat: "በአሃዝ" },
   en: { fact: "FACT", live: "LIVE", stock: "ILLUSTRATIVE", ai: "AI IMAGE", figure: "KEY FIGURE", point: "KEY POINT", vote: "YOUR VOTE", comment: "Comment below ↓", vs: "VS", timeline: "TIMELINE", compare: "COMPARISON", quote: "IN THEIR WORDS", stat: "BY THE NUMBERS" },
 };
 const lab = (v: ViralSettings) => L[v.lang === "en" ? "en" : "am"];
@@ -248,8 +248,9 @@ function drawCompare(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v:
     ctx.fillStyle = col; rr(ctx, x, top, colW, 10, 5); ctx.fill();
     // value grows a bar proportional to the larger of the two numbers
     const n = (s: string) => Number(String(s).replace(/[^\d.]/g, "")) || 0, a = n(c.a.value), bb = n(c.b.value), mx = Math.max(a, bb, 1);
-    const ratio = (k ? bb : a) / mx, bh = 150 * ratio * clamp01((u - 0.4) / 0.9);
-    ctx.fillStyle = col; rr(ctx, x + colW / 2 - 40, top + colH - 30 - bh, 80, bh, 8); ctx.fill();
+    // bar grows to its share of the larger value; a small value still shows a clean minimum bar (no curled sliver)
+    const ratio = (k ? bb : a) / mx, grow = clamp01((u - 0.4) / 0.9), bh = Math.max(ratio > 0 ? 18 : 0, 170 * ratio) * grow;
+    if (bh > 0.5) { ctx.fillStyle = col; rr(ctx, x + colW / 2 - 40, top + colH - 24 - bh, 80, bh, Math.min(8, bh / 2)); ctx.fill(); }
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     const fs = fitFont(ctx, side.value, 900, 64, 30, colW - 30, FONT); ctx.font = `900 ${fs}px ${FONT}`; ctx.fillStyle = "#fff"; ctx.fillText(side.value, x + colW / 2, top + 70);
     ctx.font = `700 26px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,0.85)"; wrap(ctx, side.label, colW - 40).slice(0, 2).forEach((l: string, j: number) => ctx.fillText(l, x + colW / 2, top + 130 + j * 32));

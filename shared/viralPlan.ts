@@ -151,7 +151,7 @@ export function deriveCard(kind: ViralLayout, text: string, lang: "am" | "en" = 
     while ((mm = re.exec(t)) && ms.length < 2) { if (/\d/.test(mm[0])) ms.push(mm); if (mm[0] === "") re.lastIndex++; }
     if (ms.length < 2) return undefined;
     { const u = (x: RegExpExecArray) => x[0] + (t.slice(x.index + x[0].length).match(/^\s*(?:ብር|ዶላር|ዩሮ|ETB|USD|EUR|birr|dollars?)/i)?.[0] || ""); if (!sameUnit(u(ms[0]), u(ms[1]))) return undefined; }
-    const CUR = /^\s*(?:ብር|ዶላር|ዩሮ|ETB|USD|EUR|birr|dollars?)/i, STOP = /^(?:ሲሆን|ደግሞ|ደርሷል|ነበር|ነው|ከ|from|to|and|was|is|now|of|the|in)$/i;
+    const CUR = /^\s*(?:ብር|ዶላር|ዩሮ|ETB|USD|EUR|birr|dollars?)/i, STOP = /^(?:ሲሆን|ደግሞ|ደርሷል|ነበር|ነው|ከ|ግን|ብቻ|እና|ና|ሲል|but|only|from|to|and|was|is|now|of|the|in)$/i;
     const val = (x: RegExpExecArray) => { const after = t.slice(x.index + x[0].length), c = after.match(CUR); return { v: (x[0].trim() + (c ? " " + c[0].trim() : "")).trim(), end: x.index + x[0].length + (c ? c[0].length : 0) }; };
     const A = val(ms[0]), B = val(ms[1]);
     const ctxWords = (s2: string, last: boolean) => { const w = s2.replace(/[,.;።፣«»"]+/g, " ").split(/\s+/).filter((x) => x && !STOP.test(x)); return (last ? w.slice(-3) : w.slice(0, 3)).join(" "); };
