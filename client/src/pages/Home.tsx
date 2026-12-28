@@ -1402,7 +1402,8 @@ export default function Home() {
   const total = Math.max(Number(data.duration) || 0, Number(data.segments.at(-1)?.end) || 0, 1);
   const StepEdit = (
     <div className="space-y-5">
-      <ViralDirectorPanel data={data} up={up} upload={(f) => uploadFile(f)} projects={projects as any} pid={pid} />
+      <ViralDirectorPanel host={{ viral: data.viral, segments: data.segments, duration: data.duration, audioUrl: data.audioUrl, title: data.script?.title || data.topic, scriptText: [data.script?.hook, ...(data.script?.body || [])].filter(Boolean).join(" "), lang: "am" }}
+        onViral={(viral) => setData((x) => ({ ...x, viral }))} upload={(f) => uploadFile(f)} projects={projects as any} pid={pid} />
       <div className="rounded-xl border border-border bg-card p-4">
         <div className="mb-3 flex items-center justify-between">
           <div className="font-semibold">የጊዜ ሰሌዳ (Timeline)</div>

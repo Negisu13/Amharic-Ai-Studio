@@ -7,7 +7,7 @@ import type { Express, Request, Response } from "express";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
-import { makeBeats, rotateLayouts, clipBeats, topicKeys, overlap, NANO_COST, type ViralBeat, type ViralLayout } from "@shared/viralPlan";
+import { makeBeats, rotateLayouts, clipBeats, topicKeys, overlap, cardsFor, NANO_COST, type ViralBeat, type ViralLayout, type CardData } from "@shared/viralPlan";
 
 type Ctx = {
   llmJSON: (s: string, p: string) => Promise<any>; fail: (res: Response, e: any) => void; MEDIA: string;
@@ -15,11 +15,12 @@ type Ctx = {
   dbPool: () => Promise<any | null>;
 };
 const rid = () => crypto.randomBytes(6).toString("hex");
-const LAYOUTS: ViralLayout[] = ["studio", "full", "pip", "split", "map", "graphic"];
+const LAYOUTS: ViralLayout[] = ["studio", "full", "pip", "split", "map", "graphic", "compare", "timeline", "quote", "stat"];
 const clean = (s: any, n: number) => String(s || "").replace(/[<>"#%{}|\\^`\[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 
-const DIRECTOR = `You are the creative director of a fast, premium TV-news channel making vertical 9:16 videos for TikTok. For every beat of an Amharic news script you choose ONE layout and the B-roll that makes viewers keep watching, without ever showing anything untrue.
-Layouts: "full" = full-screen picture/clip; "pip" = full-screen picture with the anchor in a small live window; "split" = picture left / anchor right (comparisons, two places, two sides); "graphic" = animated figure card (only when the beat has a number, date, % or money); "studio" = the anchor alone; "map" = animated locator map (only the first beat, only when the story happens in a real, specific place).
+const DIRECTOR = `You are the creative director of a fast, premium TV-news channel making vertical 9:16 videos for TikTok. For every beat of a news script you choose ONE layout and the B-roll or animated card that makes viewers keep watching, without ever showing anything untrue.
+Layouts: "full" = full-screen picture/clip; "pip" = full-screen picture with the anchor in a small live window; "split" = picture left / anchor right; "studio" = the anchor alone; "map" = animated locator map (only the first beat, only when the story happens in a real, specific place).
+Animated cards (no picture needed — use them generously for local stories with few photos): "graphic" = one big figure counting up; "stat" = a percentage ring (only when the beat states a %); "compare" = two sides with their values (before/after, old/new, two places — only when the beat gives two values); "timeline" = 2–4 dated steps (only when the beat names 2+ dates or years); "quote" = a bold kinetic headline (a punchy 4–8 word summary of the beat in new words — NOT a copy of the spoken sentence, which is already in the subtitles) or a short real quote (any beat). Every card's words must come from the beat itself — never invent a number, date or quote.
 Rules: change layout every beat; stock-search phrases are 2–5 concrete, visual English words that look CURRENT and LIVE: start them with "modern" or "contemporary" and, when the story is in Ethiopia/Africa, end them with "Addis Ababa", "Ethiopia" or "Africa" (e.g. "modern office documents Africa", "contemporary Addis Ababa street"); never historical, archival, vintage, black-and-white, military, soldiers, weapons, war, Europe-only scenes, real people's names or logos; prefer "graphic" for beats built on figures and dates; image prompts describe a cinematic, photorealistic, vertical 9:16 editorial scene with no text, no logos, no watermark, no recognisable real person. Output JSON only.`;
 
 export function registerViralDirector(app: Express, ctx: Ctx) {
@@ -28,23 +29,37 @@ export function registerViralDirector(app: Express, ctx: Ctx) {
     try {
       const segs = (Array.isArray(req.body?.segments) ? req.body.segments : []).map((s: any) => ({ start: +s.start || 0, end: +s.end || 0, kind: String(s.kind || "body"), text: String(s.text || ""), words: Array.isArray(s.words) ? s.words : undefined }));
       const total = Number(req.body?.duration) || Math.max(0, ...segs.map((s: any) => s.end));
-      const title = clean(req.body?.title, 200), mapOn = req.body?.map !== false;
+      const title = clean(req.body?.title, 200), mapOn = req.body?.map !== false, lang = req.body?.lang === "en" ? "en" : "am";
+      const LANGN = lang === "en" ? "English" : "Amharic";
       const raw = makeBeats(segs, total);
       if (!raw.length) return res.status(400).json({ message: "መጀመሪያ ድምጽ ይፍጠሩ — ጊዜዎቹ ያስፈልጋሉ" });
       let ai: any = null;
       try {
-        ai = await ctx.llmJSON(DIRECTOR, `Headline: ${title}\nBeats (seconds — Amharic text):\n${raw.map((b, i) => `${i + 1}. [${b.start.toFixed(1)}–${b.end.toFixed(1)}] ${b.text.slice(0, 400)}`).join("\n")}\n\nReturn JSON: {"beats":[{"layout":"full|pip|split|graphic|studio|map","query":"2-4 English words","prompt":"cinematic 9:16 scene, no text"}], "place": {"name":"the place in Amharic","country":"English country name","lat":0,"lon":0} or null, "poll": {"q":"a short neutral Amharic question about the story (max 10 words)","a":"short Amharic option","b":"short Amharic option"}}\nThe "beats" array must have exactly ${raw.length} items in the same order.`);
+        ai = await ctx.llmJSON(DIRECTOR, `Script language: ${LANGN}\nHeadline: ${title}\nBeats (seconds — ${LANGN} text):\n${raw.map((b, i) => `${i + 1}. [${b.start.toFixed(1)}–${b.end.toFixed(1)}] ${b.text.slice(0, 400)}`).join("\n")}\n\nReturn JSON: {"beats":[{"layout":"full|pip|split|studio|map|graphic|stat|compare|timeline|quote","query":"2-5 English words","prompt":"cinematic 9:16 scene, no text","card":{"stat":{"value":80,"label":"short ${LANGN} label"}} or {"compare":{"title":"short","a":{"label":"","value":""},"b":{"label":"","value":""}}} or {"timeline":{"steps":[{"when":"","what":"max 4 words"}]}} or {"quote":{"text":"max 12 words","by":"speaker or empty"}} or null}], "place": {"name":"the place in ${LANGN}","country":"English country name","lat":0,"lon":0} or null, "poll": {"q":"a short neutral ${LANGN} question about the story (max 10 words)","a":"short ${LANGN} option","b":"short ${LANGN} option"}}
+All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats" array must have exactly ${raw.length} items in the same order.`);
       } catch { ai = null; }
       const wanted = raw.map((_, i) => { const L = String(ai?.beats?.[i]?.layout || ""); return (LAYOUTS as string[]).includes(L) ? (L as ViralLayout) : undefined; });
       const pl = ai?.place && Number.isFinite(+ai.place.lat) && Number.isFinite(+ai.place.lon) && Math.abs(+ai.place.lat) <= 85 && Math.abs(+ai.place.lon) <= 180 && (+ai.place.lat || +ai.place.lon)
         ? { name: clean(ai.place.name, 40), country: clean(ai.place.country, 60), lat: +ai.place.lat, lon: +ai.place.lon } : null;
       const layouts = rotateLayouts(raw, wanted, { map: mapOn, place: !!pl });
       const fallbackQ = ["modern Addis Ababa skyline", "contemporary African city street", "modern government building Africa", "press conference microphones", "busy market Africa", "modern road traffic Africa", "documents laptop office", "technology screen data"];
+      // card content from the director, checked against the beat's own words (numbers must appear in the text)
+      const cardOk = (L: ViralLayout, c: any, text: string): CardData | undefined => {
+        if (!c || typeof c !== "object") return undefined;
+        const has = (s: any) => { const n = String(s || "").match(/\d[\d,.]*/)?.[0]; return !n || text.replace(/,/g, "").includes(n.replace(/,/g, "")); };
+        if (L === "stat" && c.stat && Number.isFinite(+c.stat.value) && has(c.stat.value)) return { stat: { value: Math.max(0, Math.min(100, +c.stat.value)), label: clean(c.stat.label, 60), unit: "%", pct: true } };
+        if (L === "compare" && c.compare?.a && c.compare?.b && has(c.compare.a.value) && has(c.compare.b.value)) return { compare: { title: clean(c.compare.title, 40), a: { label: clean(c.compare.a.label, 40), value: clean(c.compare.a.value, 24) }, b: { label: clean(c.compare.b.label, 40), value: clean(c.compare.b.value, 24) } } };
+        if (L === "timeline" && Array.isArray(c.timeline?.steps) && c.timeline.steps.length >= 2) return { timeline: { steps: c.timeline.steps.slice(0, 4).map((s: any) => ({ when: clean(s.when, 30), what: clean(s.what, 40) })) } };
+        if (L === "quote" && c.quote?.text) return { quote: { text: clean(c.quote.text, 120), by: clean(c.quote.by, 40) } };
+        return undefined;
+      };
       const beats: ViralBeat[] = raw.map((b, i) => ({
         id: rid(), start: +b.start.toFixed(2), end: +b.end.toFixed(2), layout: layouts[i], text: b.text.slice(0, 300),
         query: clean(ai?.beats?.[i]?.query, 60) || fallbackQ[i % fallbackQ.length],
         prompt: clean(ai?.beats?.[i]?.prompt, 400) || `Cinematic photorealistic vertical 9:16 editorial news scene about: ${title}. No text, no logos, no watermark.`,
+        card: cardOk(layouts[i], ai?.beats?.[i]?.card, b.text),
       }));
+      void cardsFor;
       const clips = new Set(clipBeats(beats));
       beats.forEach((b) => { if (clips.has(b.id)) b.kind = "clip"; else if (b.layout === "full" || b.layout === "pip" || b.layout === "split") b.kind = "image"; });
       const poll = ai?.poll?.q && ai.poll.a && ai.poll.b ? { q: clean(ai.poll.q, 90), a: clean(ai.poll.a, 30), b: clean(ai.poll.b, 30) } : null;

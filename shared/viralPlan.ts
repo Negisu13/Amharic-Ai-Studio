@@ -2,13 +2,23 @@
 // Splits a finished, voiced script into 5–8 s visual beats, rotates layouts (pattern interrupts), finds the figures
 // worth a kinetic pop-up and scores visual variety for the Originality Gate.
 
-export type ViralLayout = "studio" | "full" | "pip" | "split" | "map" | "graphic";
+export type ViralLayout = "studio" | "full" | "pip" | "split" | "map" | "graphic" | "compare" | "timeline" | "quote" | "stat";
+/** animated cards drawn by the app (no picture needed) */
+export const CARD_LAYOUTS: ViralLayout[] = ["graphic", "compare", "timeline", "quote", "stat"];
+export type CardData = {
+  compare?: { title?: string; a: { label: string; value: string }; b: { label: string; value: string } };
+  timeline?: { steps: { when: string; what: string }[] };
+  quote?: { text: string; by?: string };
+  stat?: { value: number; unit?: string; label: string; pct: boolean };
+};
 export type ViralBeat = {
   id: string; start: number; end: number; layout: ViralLayout;
   /** media for full / pip / split beats */
   kind?: "image" | "clip"; url?: string; source?: "upload" | "stock" | "ai";
   /** English stock-search phrase and a cinematic image prompt for this beat (from the director) */
   query?: string; prompt?: string; text?: string;
+  /** content of an animated card (compare / timeline / quote / stat) */
+  card?: CardData;
 };
 export type ViralPlace = { name: string; country?: string; lat: number; lon: number };
 export type ViralPoll = { q: string; a: string; b: string };
@@ -18,6 +28,8 @@ export type ViralSettings = {
   place?: ViralPlace | null; pollQ?: ViralPoll | null;
   /** Nano Banana images made for this video (capped) */
   aiImages?: number;
+  /** on-screen language of the Director's own labels (Amharic page "am", English page "en") */
+  lang?: "am" | "en";
 };
 export const VIRAL_DEFAULTS: Omit<ViralSettings, "beats"> = { on: true, sfx: true, pops: true, map: true, progress: true, poll: true, loop: false, place: null, pollQ: null, aiImages: 0 };
 export const NANO_CAP = 4;            // Nano Banana images per video (paid, optional)
@@ -52,9 +64,72 @@ export function makeBeats(segs: Seg[], total: number): { start: number; end: num
 const NUM = /(\d[\d,.]*\s*(?:%|በመቶ|percent)?|[$€£]\s?\d[\d,.]*|\d[\d,.]*\s*(?:ብር|ETB|USD|ዶላር|ሚሊዮን|ቢሊዮን|million|billion))/i;
 export const hasFigure = (s: string) => NUM.test(s || "");
 
+// ---------------------------------------------------------------- animated cards: what fits a beat, and its content
+const PCT = /(\d+(?:[.,]\d+)?)\s*(?:%|በመቶ|percent)/i;
+const DATE = /\b(?:1[89]|20)\d\d\b(?:\s*(?:ዓ\.ም\.?|E\.C\.?|G\.C\.?))?|(?:መስከረም|ጥቅምት|ኅዳር|ህዳር|ታኅሣሥ|ታህሳስ|ጥር|የካቲት|መጋቢት|ሚያዝያ|ግንቦት|ሰኔ|ሐምሌ|ሀምሌ|ነሐሴ|January|February|March|April|May|June|July|August|September|October|November|December)\s*\d{0,2}/gi;
+const QUOTE = /«[^»]{8,}»|"[^"]{8,}"|“[^”]{8,}”|ብለዋል|ብሏል|ብላለች|ገልጸዋል|\bsaid\b|\bsays\b/i;
+const NUMS = /[$€£]?\d[\d,.]*\s*(?:%|በመቶ|ሺህ|ሚሊዮን|ቢሊዮን|million|billion|thousand)?/gi;
+export type CardKind = "stat" | "timeline" | "compare" | "graphic" | "quote";
+/** the card types a beat's text can honestly carry, best first */
+export function cardsFor(text: string): CardKind[] {
+  const t = String(text || ""), out: CardKind[] = [];
+  if (PCT.test(t)) out.push("stat");
+  if ((t.match(DATE) || []).length >= 2) out.push("timeline");
+  if ((t.match(NUMS) || []).filter((x) => /\d/.test(x)).length >= 2) out.push("compare");
+  if (hasFigure(t)) out.push("graphic");
+  out.push("quote"); // a bold headline / quote card fits any beat
+  return out;
+}
+const words = (s: string, n: number) => String(s || "").replace(/[«»"“”]/g, "").replace(/[።፣፤,;:!?]+/g, " ").split(/\s+/).filter(Boolean).slice(0, n).join(" ");
+/** card content from the beat's own words (used when the director gave none, so a card is never empty or invented) */
+export function deriveCard(kind: ViralLayout, text: string, lang: "am" | "en" = "am"): CardData | undefined {
+  const t = String(text || "");
+  if (kind === "stat") {
+    const m = t.match(PCT); if (!m) return undefined;
+    const after = t.slice((m.index || 0) + m[0].length);
+    return { stat: { value: Math.max(0, Math.min(100, parseFloat(m[1].replace(",", ".")))), unit: "%", pct: true, label: words(after, 5) || words(t, 5) } };
+  }
+  if (kind === "timeline") {
+    const ms: RegExpExecArray[] = []; const re = new RegExp(DATE.source, "gi"); let m: RegExpExecArray | null;
+    while ((m = re.exec(t)) && ms.length < 4) { if (m[0].trim()) ms.push(m); else re.lastIndex++; }
+    // Amharic tells the event after the date ("በ2011 ዓ.ም. ተጀመረ"), English mostly before it ("started in 2019")
+    const steps = ms.map((x, k) => {
+      const end = x.index + x[0].length;
+      const seg = lang === "en" ? t.slice(k ? ms[k - 1].index + ms[k - 1][0].length : 0, x.index) : t.slice(end, k + 1 < ms.length ? ms[k + 1].index : t.length);
+      const clean = seg.replace(/[,.;።፣]+/g, " ").replace(/\s+(?:in|on|by|at|since|from)\s*$/i, "").replace(/^\s*(?:and|then|while|ና|እና)\s+/i, "").replace(/\s*በ$/, "");
+      return { when: x[0].trim(), what: lang === "en" ? clean.trim().split(/\s+/).slice(-4).join(" ") : words(clean, 4) };
+    });
+    return steps.length >= 2 ? { timeline: { steps } } : undefined;
+  }
+  if (kind === "compare") {
+    const ms: RegExpExecArray[] = []; const re = new RegExp(NUMS.source, "gi"); let mm: RegExpExecArray | null;
+    while ((mm = re.exec(t)) && ms.length < 2) { if (/\d/.test(mm[0])) ms.push(mm); if (mm[0] === "") re.lastIndex++; }
+    if (ms.length < 2) return undefined;
+    const CUR = /^\s*(?:ብር|ዶላር|ዩሮ|ETB|USD|EUR|birr|dollars?)/i, STOP = /^(?:ሲሆን|ደግሞ|ደርሷል|ነበር|ነው|ከ|from|to|and|was|is|now|of|the|in)$/i;
+    const val = (x: RegExpExecArray) => { const after = t.slice(x.index + x[0].length), c = after.match(CUR); return { v: (x[0].trim() + (c ? " " + c[0].trim() : "")).trim(), end: x.index + x[0].length + (c ? c[0].length : 0) }; };
+    const A = val(ms[0]), B = val(ms[1]);
+    const ctxWords = (s2: string, last: boolean) => { const w = s2.replace(/[,.;።፣«»"]+/g, " ").split(/\s+/).filter((x) => x && !STOP.test(x)); return (last ? w.slice(-3) : w.slice(0, 3)).join(" "); };
+    // context: English after the figure ("3.6 billion USD last year"), Amharic before it ("ባለፈው ዓመት 3.6 ቢሊዮን")
+    const la = lang === "en" ? ctxWords(t.slice(A.end, ms[1].index), false) : ctxWords(t.slice(0, ms[0].index), true);
+    const lb = lang === "en" ? ctxWords(t.slice(B.end), false) : ctxWords(t.slice(A.end, ms[1].index), true);
+    return { compare: { a: { label: la || (lang === "en" ? "Before" : "በፊት"), value: A.v }, b: { label: lb || (lang === "en" ? "Now" : "አሁን"), value: B.v } } };
+  }
+  if (kind === "quote") {
+    const q = t.match(/«([^»]{8,})»|"([^"]{8,})"|“([^”]{8,})”/);
+    return { quote: { text: words(q ? q[1] || q[2] || q[3] : t, q ? 14 : 7) } };
+  }
+  return undefined;
+}
+
 /** Rotate layouts so the picture changes every beat and the anchor is back at least every ~15 s. */
 export function rotateLayouts(beats: { start: number; end: number; text: string; close?: boolean }[], wanted: (ViralLayout | undefined)[], o: { map: boolean; place: boolean }): ViralLayout[] {
-  const CYCLE: ViralLayout[] = ["full", "studio", "split", "full", "pip", "graphic", "studio"];
+  const CYCLE: ViralLayout[] = ["full", "studio", "split", "card" as ViralLayout, "full", "pip", "card" as ViralLayout, "studio"];
+  const usedCards: string[] = [];
+  const pickCard = (text: string, prev?: ViralLayout): ViralLayout => {
+    // rarely-used card types first, never the same card twice in a row
+    const ok = cardsFor(text).filter((k) => k !== prev);
+    return (ok.sort((a, b) => usedCards.filter((u) => u === a).length - usedCards.filter((u) => u === b).length)[0] || "quote") as ViralLayout;
+  };
   const out: ViralLayout[] = [];
   let ci = 0, sinceAnchor = 0;
   beats.forEach((b, i) => {
@@ -64,9 +139,10 @@ export function rotateLayouts(beats: { start: number; end: number; text: string;
     else {
       L = wanted[i];
       if (L === "map" && (!o.place || out.includes("map"))) L = undefined;
-      if (L === "graphic" && !hasFigure(b.text)) L = undefined;
-      if (!L) { do { L = CYCLE[ci++ % CYCLE.length]; } while ((L === "graphic" && !hasFigure(b.text)) || L === out[i - 1]); }
+      if (L && (CARD_LAYOUTS as string[]).includes(L) && !cardsFor(b.text).includes(L as CardKind)) L = undefined; // only cards the words support
+      if (!L) { do { L = CYCLE[ci++ % CYCLE.length]; if ((L as string) === "card") L = pickCard(b.text, out[i - 1]); } while (L === out[i - 1]); }
       if (L === out[i - 1]) L = L === "studio" ? "full" : "studio";
+      if ((CARD_LAYOUTS as string[]).includes(L)) usedCards.push(L);
       const anchor = (x: ViralLayout) => x === "studio" || x === "pip" || x === "split";
       if (!anchor(L) && sinceAnchor + (b.end - b.start) > 16) L = out[i - 1] === "pip" ? "split" : "pip";
     }
@@ -96,7 +172,7 @@ export function figureMoments(segs: Seg[]): { t: number; text: string }[] {
       // take the figure plus its unit word(s): "2.5 ሚሊዮን ብር", "35 በመቶ", "$12 billion"
       // the figure itself (Amharic prefixes such as "በ" / "ከ" dropped) plus its unit or noun: "2.5 ቢሊዮን ብር", "11 ክፍለ ከተሞች"
       let txt = w.replace(/^[^\d$€£]+(?=[$€£]?\d)/, ""); let j = i + 1;
-      const UNIT = /^(?:%|በመቶ|ሺህ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|ETB|USD|million|billion|thousand|percent|ዓ\.ም\.?|ኪሎ|ሜትር|ቶን)/i;
+      const UNIT = /^(?:%|በመቶ|ሺህ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|ETB|USD|birr|dollars?|million|billion|trillion|thousand|percent|ዓ\.ም\.?|ኪሎ|ሜትር|ቶን|km|kilometers?|tons?)/i;
       while (j < ws.length && j <= i + 2 && UNIT.test(ws[j])) txt += " " + ws[j++];
       const NOT_NOUN = /^(?:እና|ወይም|ደግሞ|ግን|ነው|ናቸው|ነበር|ላይ|ውስጥ|ጋር|ወደ|ብቻ|ያህል|በላይ|በታች|ገደማ|አካባቢ|ሲሆን|and|or|to|of|the|in|on)[።፣፤,;:!?]*$/i;
       if (j === i + 1 && j < ws.length && !/\d/.test(ws[j]) && !NOT_NOUN.test(ws[j]) && !/[።፣፤,;:!?]$/.test(w)) txt += " " + ws[j++]; // bare number: add its noun
@@ -115,10 +191,19 @@ export function visualVariety(v: ViralSettings | undefined | null): { distinct: 
   const urls = new Set<string>(); let drawn = 0, missing = 0;
   for (const b of v.beats) {
     if (b.layout === "map") drawn++;
-    else if (b.layout === "graphic") drawn++;
+    else if ((CARD_LAYOUTS as string[]).includes(b.layout)) drawn++;
     else if (b.layout === "full" || b.layout === "pip" || b.layout === "split") { if (b.url) urls.add(b.url); else missing++; }
   }
   return { distinct: urls.size + Math.min(drawn, 3), missing, studioOnly: urls.size + drawn === 0 };
+}
+
+/** Cut sounds: a soft whoosh where the layout changes, a pulse when the map pin lands (same for preview and export). */
+export function cutTimes(v: ViralSettings | undefined | null): { t: number; kind: "whoosh" | "pulse" }[] {
+  if (!v?.on || !v.sfx || !v.beats?.length) return [];
+  const out: { t: number; kind: "whoosh" | "pulse" }[] = [];
+  v.beats.forEach((b, i) => { if (i > 0 && b.layout !== v.beats[i - 1].layout) out.push({ t: Math.max(0, b.start - 0.12), kind: "whoosh" }); });
+  if (v.beats[0]?.layout === "map" && v.place) out.push({ t: v.beats[0].start + 3.7, kind: "pulse" });
+  return out;
 }
 
 /** Ken Burns move for a beat (deterministic, so preview and export match): scale and offset at progress p (0..1). */
