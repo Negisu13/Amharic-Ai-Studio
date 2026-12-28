@@ -41,6 +41,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { shareVideoFile, shareReadyFile, prefetchVideoFile } from "@/lib/share";
 import { ClipsPanel } from "@/components/ClipsPanel";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
+import { reportExport, useOnPageHidden } from "@/lib/exportStatus";
 import { CameraTeleprompter } from "@/components/CameraTeleprompter";
 import {
   Sparkles, TrendingUp, FileText, Mic, Film, ShieldCheck, CheckCircle2, FolderOpen, UserCog, Loader2, Wand2,
@@ -196,6 +197,9 @@ export default function Home() {
   const cancelRender = useRef(false);
   const [download, setDownload] = useState<string>("");
   const preview = useRef<PreviewHandle>(null);
+  // export progress for the floating bar shown on other pages; a plain preview pauses when this page is left (an export never does)
+  useEffect(() => { reportExport("am", renderP !== null ? { pct: Math.round(Math.max(0, Math.min(1, renderP)) * 100), label: renderStage || "ቪዲዮ እየተዘጋጀ ነው" } : null); }, [renderP, renderStage]);
+  useOnPageHidden("am", () => { if (renderP === null) preview.current?.stop(); });
   const loaded = useRef(false);
   // proposal features
   const [me, setMe] = useState<Me>(null);

@@ -18,6 +18,7 @@ import { PublishToSite, siteCategory } from "@/components/PublishToSite";
 import { ViralDirectorPanel, originalityOk } from "@/components/ViralDirectorPanel";
 import { useViralAssets, viralOn, drawViralStage, drawViralTop, viralVideoAt, sfxBed } from "@/lib/viralRender";
 import { authHeaders } from "@/lib/queryClient";
+import { reportExport, useOnPageHidden } from "@/lib/exportStatus";
 import {
   GLOBAL_ANCHORS, GLOBAL_BRAND, GLOBAL_LENGTHS, GLOBAL_BACKDROPS, GLOBAL_CATEGORIES, lengthLabel, fmtSec, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
   type GlobalAnchor, type GlobalPack, type GlobalProject, type GlobalSeg, type GlobalEvidence,
@@ -740,6 +741,11 @@ export default function GlobalStudio() {
   // ---------- fast export: frames are drawn and encoded as fast as the phone can (no real-time recording) ----------
   const [exportPct, setExportPct] = useState<number | null>(null);
   const [exportStage, setExportStage] = useState("");
+  // export progress for the floating bar on other pages; leaving the page pauses a plain preview, never an export
+  useEffect(() => {
+    reportExport("en", exportPct !== null ? { pct: exportPct, label: exportStage || "Exporting" } : playing === "rec" ? { pct: null, label: "Recording" } : null);
+  }, [exportPct, exportStage, playing]);
+  useOnPageHidden("en", () => { if (exportPct === null && playing === "play") { bSession.current = false; stop(); } if (exportPct === null && playing !== "rec" && bumper.on) { bSession.current = false; bumper.cancel(); } });
   // ---- Editorial Proof & Source Archive (built in the browser; nothing extra stored on the server)
   const [exportedAt, setExportedAt] = useState<Date | null>(null);
   const [proofCopied, setProofCopied] = useState(false);
