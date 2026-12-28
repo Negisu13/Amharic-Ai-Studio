@@ -149,7 +149,7 @@ function drawGraphic(ctx: CanvasRenderingContext2D, W: number, H: number, u: num
   const fig = (m?.[0] || "").trim();
   const e = ease(u / 0.6), cnt = clamp01(u / 1.3);
   ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = `700 28px ${FONT}`; const lab = "ቁልፍ አሃዝ", lw = ctx.measureText(lab).width + 46;
+  ctx.font = `700 28px ${FONT}`; const lab = fig ? "ቁልፍ አሃዝ" : "ዋና ነጥብ", lw = ctx.measureText(lab).width + 46;
   ctx.fillStyle = "#b3261e"; rr(ctx, W / 2 - lw / 2, H * 0.17 - 26 - 30 * (1 - e), lw, 52, 10); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(lab, W / 2, H * 0.17 - 30 * (1 - e));
   if (fig) {
     // count the leading number up (keeps its decimals/commas), units stay as written
@@ -157,6 +157,13 @@ function drawGraphic(ctx: CanvasRenderingContext2D, W: number, H: number, u: num
     const shown = Number.isFinite(raw) && raw > 0 && !/^\d{4}$/.test(nm) ? fig.replace(nm, (raw * cnt).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec })) : fig;
     let fs = 130; ctx.font = `900 ${fs}px ${FONT}`; while (ctx.measureText(shown).width > W - 80 && fs > 54) { fs -= 6; ctx.font = `900 ${fs}px ${FONT}`; }
     ctx.fillStyle = accent; ctx.fillText(shown, W / 2, H * 0.3 + 20 * (1 - e));
+  }
+  if (!fig) { // editorial card (no picture found): the beat's opening words, big, over the moving background
+    const words = String(b.text || "").replace(/[።፣፤]+/g, " ").split(/\s+/).filter(Boolean).slice(0, 6).join(" ");
+    let fs = 64, ls: string[] = []; for (; fs >= 36; fs -= 4) { ctx.font = `800 ${fs}px ${FONT}`; ls = wrap(ctx, words, W - 120); if (ls.length <= 3) break; }
+    ctx.fillStyle = "#fff"; ls.slice(0, 3).forEach((l, k) => ctx.fillText(l, W / 2, H * 0.27 + k * fs * 1.25 + 20 * (1 - e)));
+    ctx.fillStyle = accent; ctx.fillRect(W / 2 - 90, H * 0.27 + Math.min(3, ls.length) * fs * 1.25 - 10, 180 * e, 6);
+    ctx.restore(); return;
   }
   // only the words right around the figure (the full sentence is already in the subtitle — never shown twice)
   const ws = String(b.text || "").split(/\s+/), fi = ws.findIndex((w) => /\d/.test(w));

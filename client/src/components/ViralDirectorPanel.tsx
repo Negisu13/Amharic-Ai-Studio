@@ -58,27 +58,28 @@ export function ViralDirectorPanel({ data, up, upload, projects, pid }: {
       try { const r = await postJSON<{ url: string }>("/api/viral/clip", { query: b.query || "" }); if (r?.url) { patchBeat(b.id, { url: r.url, kind: "clip", source: "stock" }); return true; } }
       catch { /* no key / nothing found: fall back to a photo */ }
     }
+    const seed = Math.max(0, (latest.current?.beats || []).findIndex((x) => x.id === b.id));
     try {
-      const r = await postJSON<{ images: string[] }>("/api/stock-broll", { queries: [b.query || data.script?.title || "news"] });
-      if (r.images?.[0]) { patchBeat(b.id, { url: r.images[0], kind: "image", source: "stock" }); return true; }
-    } catch { /* ignore */ }
+      const r = await postJSON<{ url: string }>("/api/viral/photo", { query: b.query || data.script?.title || "news", seed });
+      if (r?.url) { patchBeat(b.id, { url: r.url, kind: "image", source: "stock" }); return true; }
+    } catch (e: any) { lastWhy.current = String(e?.message || e); }
     return false;
   }
+  const lastWhy = useRef("");
   async function fillAll() {
     if (!v) return; setBusy("fill");
     const need = v.beats.filter((b) => NEEDS_MEDIA(b) && !b.url);
-    let ok = 0;
-    // photos in one batch (fast), clips one by one
-    const photos = need.filter((b) => b.kind !== "clip"), clips = need.filter((b) => b.kind === "clip");
-    if (photos.length) {
-      try {
-        const r = await postJSON<{ images: string[] }>("/api/stock-broll", { queries: photos.map((b) => b.query || "news") });
-        photos.forEach((b, i) => { if (r.images?.[i]) { patchBeat(b.id, { url: r.images[i], kind: "image", source: "stock" }); ok++; } });
-      } catch { /* per-beat fallback below */ }
-    }
-    for (const b of [...clips, ...photos.filter((p) => !latest.current?.beats.find((x) => x.id === p.id)?.url)]) if (await autoOne(b)) ok++;
+    let ok = 0, cards = 0;
+    // three at a time: photo (shorter / broader words on the server), else an app-drawn editorial card — never empty
+    const queue = [...need];
+    await Promise.all([0, 1, 2].map(async () => {
+      for (let b = queue.shift(); b; b = queue.shift()) {
+        if (await autoOne(b)) ok++;
+        else { patchBeat(b.id, { layout: "graphic", url: undefined, kind: undefined, source: undefined }); cards++; }
+      }
+    }));
     setBusy("");
-    toast({ title: ok ? `✅ ${ok} ትዕይንቶች ተሞልተዋል` : "ምንም አልተገኘም", description: ok < need.length ? `${need.length - ok} ትዕይንቶች አልተሞሉም — የራስዎን ይጫኑ ወይም ቃሉን ይቀይሩ።` : "ቅድመ-እይታውን ያጫውቱ።" });
+    toast({ title: `✅ ${ok + cards} ትዕይንቶች ተሞልተዋል`, description: cards ? `${ok} በነጻ ምስል፣ ${cards} በሚንቀሳቀስ የዜና ካርድ (ምስል አልተገኘም${lastWhy.current ? ` — ${lastWhy.current.slice(0, 80)}` : ""})።` : "ቅድመ-እይታውን ያጫውቱ።" });
   }
   async function nano(b: ViralBeat) {
     if (!v || (v.aiImages || 0) >= NANO_CAP) return;

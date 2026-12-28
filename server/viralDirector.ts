@@ -52,6 +52,83 @@ export function registerViralDirector(app: Express, ctx: Ctx) {
     } catch (e) { ctx.fail(res, e); }
   });
 
+  // ---------------- free photo for one beat: never empty-handed ----------------
+  // Pexels / Pixabay (free keys) → Openverse (CC0 / public domain, no key) → Wikimedia Commons (PD / CC0 only, no key);
+  // each with the full query, then shorter, then broad words. Every failure is logged and reported, never silent.
+  const UA = "MizanMediaStudio/1.0 (https://mmizanmedia.com; contact@mmizanmedia.com)";
+  const photoSeen = new Set<string>();
+  const BROAD = ["city", "building", "office", "documents", "people", "road", "market", "landscape", "map", "meeting"];
+  async function getJSON(url: string, h: Record<string, string> = {}) {
+    const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json", ...h }, signal: AbortSignal.timeout(12000) });
+    if (!r.ok) throw new Error(`${new URL(url).host} ${r.status}`);
+    return r.json() as any;
+  }
+  async function candidates(q: string, why: string[]): Promise<{ url: string; alt?: string; from: string }[]> {
+    const out: { url: string; alt?: string; from: string }[] = [], e = encodeURIComponent(q);
+    if (process.env.PEXELS_API_KEY) {
+      try { const j = await getJSON(`https://api.pexels.com/v1/search?query=${e}&orientation=portrait&per_page=10`, { Authorization: process.env.PEXELS_API_KEY }); for (const p of j.photos || []) out.push({ url: p.src?.portrait || p.src?.large, from: "pexels" }); }
+      catch (x: any) { why.push(`pexels: ${x?.message || x}`); }
+    }
+    if (!out.length && process.env.PIXABAY_API_KEY) {
+      try { const j = await getJSON(`https://pixabay.com/api/?key=${process.env.PIXABAY_API_KEY}&q=${e}&image_type=photo&safesearch=true&per_page=12`); for (const h of j.hits || []) out.push({ url: h.largeImageURL || h.webformatURL, from: "pixabay" }); }
+      catch (x: any) { why.push(`pixabay: ${x?.message || x}`); }
+    }
+    if (!out.length) {
+      try {
+        const j = await getJSON(`https://api.openverse.org/v1/images/?q=${e}&license=cc0,pdm&mature=false&page_size=20`);
+        for (const r of j.results || []) out.push({ url: r.url, alt: r.thumbnail, from: "openverse" });
+        if (!(j.results || []).length) why.push(`openverse: 0 for "${q}"`);
+      } catch (x: any) { why.push(`openverse: ${x?.message || x}`); }
+    }
+    if (!out.length) {
+      try {
+        const j = await getJSON(`https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=20&gsrsearch=${encodeURIComponent(`filetype:bitmap ${q}`)}&prop=imageinfo&iiprop=url|extmetadata|size&iiurlwidth=1080`);
+        for (const pg of Object.values<any>(j.query?.pages || {})) {
+          const ii = pg.imageinfo?.[0]; if (!ii) continue;
+          const lic = String(ii.extmetadata?.LicenseShortName?.value || ii.extmetadata?.License?.value || "").toLowerCase();
+          if (!/public domain|^pd|cc0|cc-zero/.test(lic)) continue; // no-attribution licences only
+          if ((ii.width || 0) < 500) continue;
+          out.push({ url: ii.thumburl || ii.url, from: "wikimedia" });
+        }
+        if (!out.length) why.push(`wikimedia: 0 for "${q}"`);
+      } catch (x: any) { why.push(`wikimedia: ${x?.message || x}`); }
+    }
+    return out.filter((c) => c.url);
+  }
+  async function download(c: { url: string; alt?: string }, why: string[]): Promise<string> {
+    for (const u of [c.url, c.alt].filter(Boolean) as string[]) {
+      try {
+        const r = await fetch(u, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(15000) });
+        const type = r.headers.get("content-type") || "";
+        if (!r.ok || !type.startsWith("image/")) { why.push(`download ${new URL(u).host} ${r.status}`); continue; }
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length < 8000 || buf.length > 15_000_000) continue;
+        const n = `viral-photo-${rid()}.${type.includes("png") ? "png" : type.includes("webp") ? "webp" : "jpg"}`;
+        fs.writeFileSync(path.join(ctx.MEDIA, n), buf); return n;
+      } catch (x: any) { why.push(`download: ${x?.message || x}`); }
+    }
+    return "";
+  }
+  app.post("/api/viral/photo", async (req: Request, res: Response) => {
+    try {
+      const full = clean(req.body?.query, 60), seed = Math.abs(Number(req.body?.seed) || 0);
+      const words = full.split(" ").filter(Boolean);
+      const tries = Array.from(new Set([full, words.slice(-2).join(" "), words.slice(0, 2).join(" "), words[words.length - 1] || "", BROAD[seed % BROAD.length], BROAD[(seed + 3) % BROAD.length]].filter((x) => x && x.length > 1)));
+      const why: string[] = [];
+      for (const q of tries) {
+        const list = await candidates(q, why);
+        // rotate by seed so neighbouring beats don't get the same picture
+        const fresh = list.filter((c) => !photoSeen.has(c.url)), pick = (fresh.length ? fresh : list);
+        for (let k = 0; k < Math.min(pick.length, 5); k++) {
+          const c = pick[(seed + k) % pick.length], n = await download(c, why);
+          if (n) { photoSeen.add(c.url); if (photoSeen.size > 600) photoSeen.clear(); return res.json({ url: `/api/media/${n}`, source: c.from, query: q }); }
+        }
+      }
+      console.error("[viral/photo] nothing for", full, why.slice(-6).join(" | "));
+      res.status(404).json({ message: "ነጻ ምስል አልተገኘም", why: why.slice(-6) });
+    } catch (e) { ctx.fail(res, e); }
+  });
+
   // ---------------- free motion clip (Pexels → Pixabay video) ----------------
   const seen = new Set<string>();
   app.post("/api/viral/clip", async (req: Request, res: Response) => {
