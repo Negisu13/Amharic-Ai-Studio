@@ -365,7 +365,10 @@ export function drawViralTop(ctx: Ctx, o: StageOpts & { safeTop: number }) {
       ctx.restore();
     }
   }
-  const cta = d.segments.find((s) => s.kind === "cta") || (d.segments.length > 2 ? d.segments[d.segments.length - 1] : undefined), pt = total * 0.7;
+  const cta = d.segments.find((s) => s.kind === "cta") || (d.segments.length > 2 ? d.segments[d.segments.length - 1] : undefined);
+  // around 70 %, on a beat with no anchor window (never over her face in PiP / split)
+  const okB = v.beats.filter((x, k) => !isClosing(v, k) && x.layout !== "pip" && x.layout !== "split" && x.end - x.start >= 3 && x.start >= total * 0.5 && x.start <= total * 0.85);
+  const pb = okB.sort((p, q) => Math.abs(p.start - total * 0.7) - Math.abs(q.start - total * 0.7))[0], pt = pb ? pb.start + 0.4 : total * 0.7;
   if (v.poll && v.pollQ && total > 20 && t >= pt && t < pt + 4.5 && !(cta && t >= cta.start - 0.3)) {
     const u = t - pt, k = Math.min(ease(u / 0.4), clamp01((4.5 - u) / 0.4));
     ctx.save(); ctx.globalAlpha = k; ctx.translate(0, (1 - k) * -30);

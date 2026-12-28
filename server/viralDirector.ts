@@ -7,6 +7,7 @@ import type { Express, Request, Response } from "express";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import { spawn } from "child_process";
 import { makeBeats, rotateLayouts, clipBeats, topicKeys, overlap, cardsFor, NANO_COST, type ViralBeat, type ViralLayout, type CardData, sameUnit, deriveCard } from "@shared/viralPlan";
 
 type Ctx = {
@@ -137,6 +138,14 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
       return n > 50 && sat / n > 0.14;
     } catch { return true; } // cannot read it here: don't block
   }
+  /** one small frame (1 s in) of a downloaded clip, as PNG */
+  function clipFrame(file: string): Promise<Buffer | null> {
+    return new Promise((ok) => {
+      const p = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", "1", "-i", file, "-frames:v", "1", "-vf", "scale=64:-2", "-f", "image2pipe", "-vcodec", "png", "-"]);
+      const out: Buffer[] = []; p.stdout.on("data", (d) => out.push(d)); p.on("error", () => ok(null));
+      p.on("close", (c) => ok(c === 0 && out.length ? Buffer.concat(out) : null));
+    });
+  }
   async function download(c: { url: string; alt?: string }, why: string[]): Promise<string> {
     for (const u of [c.url, c.alt].filter(Boolean) as string[]) {
       try {
@@ -186,6 +195,7 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
           const j = await get(`https://api.pexels.com/videos/search?query=${encodeURIComponent(q)}&orientation=portrait&size=medium&per_page=8`, { Authorization: process.env.PEXELS_API_KEY });
           for (const v of j.videos || []) {
             if (v.duration && v.duration > 40) continue;
+            const slug = String(v.url || "").replace(/[-/]/g, " "); if (STALE.test(slug) || offTopic(slug, q)) continue; // "black and white", "vintage"… in the title
             const f = (v.video_files || []).filter((x: any) => x.link && /mp4/.test(x.file_type || "") && (x.height || 0) >= 640 && (x.height || 0) <= 1920 && (x.height || 0) >= (x.width || 0))
               .sort((a: any, b: any) => Math.abs((a.height || 0) - 1280) - Math.abs((b.height || 0) - 1280))[0];
             if (f) cands.push(f.link);
@@ -195,7 +205,7 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
       if (!cands.length && process.env.PIXABAY_API_KEY) {
         try {
           const j = await get(`https://pixabay.com/api/videos/?key=${process.env.PIXABAY_API_KEY}&q=${encodeURIComponent(q)}&safesearch=true&per_page=8`);
-          for (const h of j.hits || []) { const v = h.videos?.medium || h.videos?.small; if (v?.url && h.duration <= 40) cands.push(v.url); }
+          for (const h of j.hits || []) { const v = h.videos?.medium || h.videos?.small; if (v?.url && h.duration <= 40 && !STALE.test(String(h.tags || "")) && !offTopic(String(h.tags || ""), q)) cands.push(v.url); }
         } catch (e) { console.error("pixabay video", e); }
       }
       for (const u of cands) {
@@ -206,6 +216,9 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
           const buf = Buffer.from(await r.arrayBuffer());
           if (buf.length < 50_000 || buf.length > 25_000_000) continue;
           const n = `viral-clip-${rid()}.mp4`; fs.writeFileSync(path.join(ctx.MEDIA, n), buf);
+          // colour check on a frame of the clip (black-and-white / sepia footage is skipped, like photos)
+          const fr = await clipFrame(path.join(ctx.MEDIA, n));
+          if (fr && !(await colourful(fr))) { try { fs.unlinkSync(path.join(ctx.MEDIA, n)); } catch { /* ignore */ } seen.add(u); continue; }
           seen.add(u); if (seen.size > 400) seen.clear();
           return res.json({ url: `/api/media/${n}`, source: process.env.PEXELS_API_KEY ? "pexels" : "pixabay" });
         } catch { /* next */ }

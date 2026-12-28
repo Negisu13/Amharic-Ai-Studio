@@ -63,10 +63,12 @@ export function makeBeats(segs: Seg[], total: number): { start: number; end: num
 }
 
 const NUM = /(\d[\d,.]*\s*(?:%|በመቶ|percent)?|[$€£]\s?\d[\d,.]*|\d[\d,.]*\s*(?:ብር|ETB|USD|ዶላር|ሚሊዮን|ቢሊዮን|million|billion))/i;
-const MONTHS = "መስከረም|ጥቅምት|ኅዳር|ህዳር|ታኅሣሥ|ታህሳስ|ታኅሳስ|ጥር|የካቲት|መጋቢት|ሚያዝያ|ግንቦት|ሰኔ|ሐምሌ|ሀምሌ|ነሐሴ|ጳጉሜ|January|February|March|April|May|June|July|August|September|October|November|December";
+const MONTHS_AM = "መስከረም|ጥቅምት|ኅዳር|ህዳር|ታኅሣሥ|ታህሳስ|ታኅሳስ|ጥር|የካቲት|መጋቢት|ሚያዝያ|ግንቦት|ሰኔ|ሐምሌ|ሀምሌ|ነሐሴ|ጳጉሜ", MONTHS_EN = "January|February|March|April|May|June|July|August|September|October|November|December", MONTHS = `${MONTHS_AM}|${MONTHS_EN}`;
 /** dates are not "key figures": "19 ቀን", "ታኅሣሥ 19", "2019 ዓ.ም.", "in 2024" are removed before looking for a figure */
 export const stripDates = (s: string) => String(s || "")
-  .replace(new RegExp(`(?:${MONTHS})\\s*\\d{1,2}`, "gi"), " ")
+  .replace(/[^\s\d]*\b(?:1[89]|20)\d\d\b(?:\s*(?:ዓ\.ም\.?|E\.C\.?|G\.C\.?|እ\.ኤ\.አ\.?))?/gi, " ") // years first ("June 2026" is not "June 20" + 26)
+  .replace(new RegExp(`(?:${MONTHS_AM})\\s*\\d{1,2}(?!\\d)`, "gi"), " ")
+  .replace(new RegExp(`\\b(?:${MONTHS_EN})\\s*\\d{1,2}(?!\\d)`, "g"), " ")
   .replace(/[^\s\d]*\d{1,2}\s*(?:ቀን|ኛው|th\b|st\b|nd\b|rd\b)/gi, " ")
   .replace(/[^\s\d]*\b(?:1[89]|20)\d\d\b(?:\s*(?:ዓ\.ም\.?|E\.C\.?|G\.C\.?|እ\.ኤ\.አ\.?))?/gi, " ");
 export const hasFigure = (s: string) => NUM.test(stripDates(s));
@@ -84,7 +86,7 @@ const RANGE = /(\d+(?:[.,]\d+)?)\s*(?:እስከ|-|–|to)\s*(\d+(?:[.,]\d+)?)\s*
 
 // ---------------------------------------------------------------- animated cards: what fits a beat, and its content
 const PCT = /(\d+(?:[.,]\d+)?)\s*(?:%|በመቶ|percent)/i;
-const DATE = /\b(?:1[89]|20)\d\d\b(?:\s*(?:ዓ\.ም\.?|E\.C\.?|G\.C\.?))?|(?:መስከረም|ጥቅምት|ኅዳር|ህዳር|ታኅሣሥ|ታህሳስ|ጥር|የካቲት|መጋቢት|ሚያዝያ|ግንቦት|ሰኔ|ሐምሌ|ሀምሌ|ነሐሴ|January|February|March|April|May|June|July|August|September|October|November|December)\s*\d{0,2}/gi;
+const DATE = /\b(?:1[89]|20)\d\d\b(?:\s*(?:ዓ\.ም\.?|E\.C\.?|G\.C\.?))?|(?:መስከረም|ጥቅምት|ኅዳር|ህዳር|ታኅሣሥ|ታህሳስ|ጥር|የካቲት|መጋቢት|ሚያዝያ|ግንቦት|ሰኔ|ሐምሌ|ሀምሌ|ነሐሴ|January|February|March|April|May|June|July|August|September|October|November|December)\s*(?:\d{1,2}(?!\d))?/gi;
 const QUOTE = /«[^»]{8,}»|"[^"]{8,}"|“[^”]{8,}”|ብለዋል|ብሏል|ብላለች|ገልጸዋል|\bsaid\b|\bsays\b/i;
 const NUMS = /[$€£]?\d[\d,.]*\s*(?:%|በመቶ|ሺህ|ሚሊዮን|ቢሊዮን|million|billion|thousand)?/gi;
 export type CardKind = "stat" | "timeline" | "compare" | "graphic" | "quote";
@@ -93,7 +95,7 @@ export function cardsFor(text: string): CardKind[] {
   const t = String(text || ""), out: CardKind[] = [];
   if (PCT.test(t)) out.push("stat");
   // a timeline needs two different moments (two years, or two months) — "ታኅሣሥ 19 ቀን 2019 ዓ.ም." is one date
-  const years = new Set((t.match(/(?:1[89]|20)\d\d/g) || [])), months = (t.match(new RegExp(MONTHS, "gi")) || []).length;
+  const years = new Set((t.match(/(?:1[89]|20)\d\d/g) || [])), months = (t.match(new RegExp(MONTHS_AM, "g")) || []).length + (t.match(new RegExp(`\\b(?:${MONTHS_EN})\\b`, "g")) || []).length;
   if (years.size >= 2 || months >= 2) out.push("timeline");
   if ((stripDates(t).match(NUMS) || []).filter((x) => /\d/.test(x)).length >= 2 && deriveCard("compare", t)) out.push("compare");
   if (hasFigure(t)) out.push("graphic");
@@ -193,7 +195,7 @@ export function figureMoments(segs: Seg[]): { t: number; text: string }[] {
       if (!/\d/.test(w)) return;
       // dates are not figures: years, "19 ቀን", "ታኅሣሥ 19", "ዓ.ም."
       if (/^[^\d]*(?:1[89]|20)\d\d(?:[^\d]|$)/.test(w) && !/[%$€£]/.test(w) && !/^(?:%|በመቶ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|million|billion|USD|ETB)/i.test(ws[i + 1] || "")) return;
-      if (/^(?:ቀን|ኛው|ዓ\.ም)/.test(ws[i + 1] || "") || new RegExp(`^(?:${MONTHS})[።፣,]*$`, "i").test(ws[i - 1] || "")) return;
+      if (/^(?:ቀን|ኛው|ዓ\.ም)/.test(ws[i + 1] || "") || new RegExp(`^(?:${MONTHS})[።፣,]*$`).test(ws[i - 1] || "")) return;
       // take the figure plus its unit word(s): "2.5 ሚሊዮን ብር", "35 በመቶ", "$12 billion"
       // the figure itself (Amharic prefixes such as "በ" / "ከ" dropped) plus its unit or noun: "2.5 ቢሊዮን ብር", "11 ክፍለ ከተሞች"
       let txt = w.replace(/^[^\d$€£]+(?=[$€£]?\d)/, ""); let j = i + 1;
