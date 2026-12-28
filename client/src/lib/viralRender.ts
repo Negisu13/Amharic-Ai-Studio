@@ -1,14 +1,29 @@
 // Creative Viral Director — drawing layer for the Amharic page (phase 1). Everything here is drawn into the existing
 // 720×1280 layout (the locked studio scales it ×1.5); with no plan (d.viral off/empty) nothing is drawn at all.
 import { useEffect, useRef, useState } from "react";
-import { media } from "@/lib/studio";
+import { media, postJSON } from "@/lib/studio";
 import { hasFigure, cutTimes, type ViralSettings } from "@shared/viralPlan";
 import { drawViralStage as sharedStage, drawViralTop as sharedTop, buildWorld, viralOn, beatIndexAt, type ViralEnv, type WorldShape } from "@shared/viralDraw";
 export { viralOn, beatIndexAt };
 
 type Seg = { start: number; end: number; kind: string; text: string; words?: [number, number][] };
 type D = { viral?: ViralSettings; segments: Seg[]; style: { accent?: string } };
-export type ViralAssets = { img: Map<string, HTMLImageElement>; vid: Map<string, HTMLVideoElement>; world: WorldShape[] | null };
+export type ViralAssets = { img: Map<string, HTMLImageElement>; vid: Map<string, HTMLVideoElement>; world: WorldShape[] | null; sat?: ViralEnv["sat"]; satKey?: string };
+/** satellite levels for a place (server stitches + caches Esri tiles); null = keep the vector map */
+const satP = new Map<string, Promise<ViralEnv["sat"]>>();
+function loadSat(pl: { name?: string; country?: string; lat: number; lon: number }): Promise<ViralEnv["sat"]> {
+  const k = `${pl.lat.toFixed(4)},${pl.lon.toFixed(4)}|${pl.name || ""}|${pl.country || ""}`;
+  if (!satP.has(k)) satP.set(k, (async () => {
+    try {
+      const r = await postJSON<{ kind: "city" | "country"; attribution: string; levels: { z: number; url: string; cx: number; cy: number }[] }>("/api/viral/satmap", pl);
+      const levels = await Promise.all(r.levels.map((l) => new Promise<{ z: number; cx: number; cy: number; img: HTMLImageElement }>((ok, bad) => {
+        const im = new Image(); im.crossOrigin = "anonymous"; im.onload = () => ok({ z: l.z, cx: l.cx, cy: l.cy, img: im }); im.onerror = bad; im.src = media(l.url);
+      })));
+      return { kind: r.kind, attribution: r.attribution, levels };
+    } catch { satP.delete(k); return null; }
+  })());
+  return satP.get(k)!;
+}
 
 
 // ---------------------------------------------------------------- assets (images, clips, world map)
@@ -18,10 +33,11 @@ function loadWorld() {
 }
 /** Loads every picture / clip the plan uses (same-origin /api/media files, so the canvas stays exportable). */
 export function useViralAssets(d: D): React.MutableRefObject<ViralAssets> {
-  const ref = useRef<ViralAssets>({ img: new Map(), vid: new Map(), world: null });
+  const ref = useRef<ViralAssets>({ img: new Map(), vid: new Map(), world: null, sat: null });
   const [, bump] = useState(0);
   const urls = (d.viral?.on ? d.viral.beats : []).map((b) => (b.url ? `${b.kind === "clip" ? "v" : "i"}|${b.url}` : "")).filter(Boolean);
-  const key = urls.join(",") + (d.viral?.on && d.viral.map ? "|map" : "");
+  const pl = d.viral?.on && d.viral.map ? d.viral.place : null;
+  const key = urls.join(",") + (d.viral?.on && d.viral.map ? "|map" : "") + (pl ? `|${pl.lat},${pl.lon},${pl.name || ""},${pl.country || ""}` : "");
   useEffect(() => {
     const A = ref.current;
     for (const u of urls) {
@@ -30,6 +46,10 @@ export function useViralAssets(d: D): React.MutableRefObject<ViralAssets> {
       if (k === "v" && !A.vid.has(url)) { const v = document.createElement("video"); v.crossOrigin = "anonymous"; v.muted = true; v.loop = true; v.playsInline = true; v.preload = "auto"; v.oncanplay = () => bump((x) => x + 1); v.src = media(url); A.vid.set(url, v); }
     }
     if (d.viral?.on && d.viral.map && !A.world) void loadWorld().then((w) => { A.world = w; bump((x) => x + 1); });
+    if (pl && Number.isFinite(pl.lat) && Number.isFinite(pl.lon)) {
+      const sk = `${pl.lat},${pl.lon},${pl.name || ""},${pl.country || ""}`;
+      if (A.satKey !== sk) { A.satKey = sk; A.sat = null; void loadSat(pl).then((s) => { if (A.satKey === sk) { A.sat = s; bump((x) => x + 1); } }); }
+    }
   }, [key]);
   return ref;
 }
@@ -37,7 +57,7 @@ export function useViralAssets(d: D): React.MutableRefObject<ViralAssets> {
 export function viralVideoAt(d: D, t: number, A: ViralAssets): { el: HTMLVideoElement; local: number } | null {
   if (!viralOn(d)) return null;
   const v = d.viral!, i = beatIndexAt(v, t), b = v.beats[i];
-  if (!b || b.kind !== "clip" || !b.url || b.layout === "studio") return null;
+  if (!b || b.off || b.kind !== "clip" || !b.url || b.layout === "studio") return null;
   const el = A.vid.get(b.url); return el ? { el, local: t - b.start } : null;
 }
 
@@ -53,7 +73,7 @@ export type StageOpts = { W: number; H: number; t: number; total: number; d: D; 
 function envOf(ctx: CanvasRenderingContext2D, o: StageOpts): ViralEnv {
   const A = o.A;
   return {
-    mode: "client", FONT: o.FONT, world: A.world,
+    mode: "client", FONT: o.FONT, world: A.world, sat: A.sat || null,
     media: (b) => {
       if (!b.url) return null;
       if (b.kind === "clip") { const el = A.vid.get(b.url); if (!el) return null; syncClip(el, o.t - b.start, o.playing, o.exporting); return el.readyState >= 2 ? el : null; }

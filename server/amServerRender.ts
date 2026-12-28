@@ -468,7 +468,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
     if (!LOCK && b.viral?.on && b.viral.beats?.length) throw new Error("Viral Director: server layers need the locked 9:16 studio — the phone export is used.");
     if (LOCK && b.viral?.on && Array.isArray(b.viral.beats) && b.viral.beats.length) {
       job.stage = "Viral Director ትዕይንቶች እየተዘጋጁ ነው…"; job.pct = 6;
-      VK = await prepareViral({ NC: NC!, viral: b.viral, segments: segs, accent, total, PUB, dir, FONT: F, FPS, W, H, safeTop: Number(b.safeTop ?? 40), local, rawAlphaClip });
+      VK = await prepareViral({ NC: NC!, viral: b.viral, segments: segs, accent, total, PUB, dir, FONT: F, FPS, W, H, safeTop: Number(b.safeTop ?? 40), local, rawAlphaClip, MEDIA });
       shots.length = 0;
       VK.beats.forEach((bt, i) => {
         const t0 = i === 0 ? 0 : Math.max(0, bt.start), end = i === VK!.beats.length - 1 ? total : Math.min(total, VK!.beats[i + 1].start);

@@ -9,6 +9,7 @@ import path from "path";
 import { spawn } from "child_process";
 import { drawViralStage, drawViralTop, buildWorld, isClosing, PIP, SPLIT, type ViralDrawData, type ViralEnv } from "@shared/viralDraw";
 import { cutTimes, CARD_LAYOUTS, type ViralSettings, type ViralBeat } from "@shared/viralPlan";
+import { satMap } from "./viralSat";
 
 type NCmod = typeof import("@napi-rs/canvas");
 type Seg = { text: string; start: number; end: number; kind?: string; words?: [number, number][] };
@@ -37,11 +38,12 @@ function ffRun(args: string[]): Promise<void> {
 
 export async function prepareViral(o: {
   NC: NCmod; viral: ViralSettings; segments: Seg[]; accent: string; total: number; PUB: string; dir: string;
-  FONT: string; FPS: number; W: number; H: number; safeTop: number; local: (u?: string) => string;
+  FONT: string; FPS: number; W: number; H: number; safeTop: number; local: (u?: string) => string; MEDIA?: string;
   rawAlphaClip: (out: string, w: number, h: number, n: number, draw: (f: number) => Buffer) => Promise<void>;
 }): Promise<ViralKit> {
   const { NC, W, H, FPS, dir } = o;
   const v: ViralSettings = JSON.parse(JSON.stringify(o.viral));
+  for (const b of v.beats) if (b.off) { b.layout = "studio"; b.url = undefined; b.kind = undefined; } // scenes switched OFF: anchor only
   // the last beat runs to the end of the video (voice + tail)
   if (v.beats.length) v.beats[v.beats.length - 1].end = Math.max(v.beats[v.beats.length - 1].end, o.total);
   // pictures: scaled once with ffmpeg (≤1100 px) so every frame draws a small, still image (memory-safe on Railway)
@@ -62,7 +64,15 @@ export async function prepareViral(o: {
   if (v.map && v.place) {
     try { const list = JSON.parse(fs.readFileSync(path.join(o.PUB, "viral", "world-110m.json"), "utf8")); world = buildWorld(list, (NC as any).Path2D); } catch { world = null; }
   }
-  const env: ViralEnv = { mode: "server", FONT: o.FONT, media: (b) => imgs.get(b.id) || null, size: (el) => [el?.width || 0, el?.height || 0], world };
+  // satellite map card: same stitched Esri levels as the preview; any problem → the vector map
+  let sat: ViralEnv["sat"] = null;
+  if (v.map && v.place && o.MEDIA && v.beats[0]?.layout === "map") {
+    try {
+      const info = await Promise.race([satMap(o.MEDIA, v.place), new Promise<null>((r) => setTimeout(() => r(null), 45000))]);
+      if (info) sat = { kind: info.kind, attribution: info.attribution, levels: await Promise.all(info.levels.map(async (l) => ({ z: l.z, cx: l.cx, cy: l.cy, img: await NC.loadImage(l.file) }))) };
+    } catch { sat = null; }
+  }
+  const env: ViralEnv = { mode: "server", FONT: o.FONT, media: (b) => imgs.get(b.id) || null, size: (el) => [el?.width || 0, el?.height || 0], world, sat };
   const d: ViralDrawData = { viral: v, segments: o.segments.map((s) => ({ start: s.start, end: s.end, kind: s.kind || "body", text: s.text, words: s.words })), style: { accent: o.accent } };
 
   // rounded masks (white = visible) for the anchor windows and the split-panel clip

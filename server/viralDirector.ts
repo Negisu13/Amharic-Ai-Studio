@@ -8,6 +8,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { spawn } from "child_process";
+import { satMap } from "./viralSat";
 import { makeBeats, rotateLayouts, clipBeats, topicKeys, overlap, cardsFor, NANO_COST, type ViralBeat, type ViralLayout, type CardData, sameUnit, deriveCard } from "@shared/viralPlan";
 
 type Ctx = {
@@ -253,6 +254,15 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
   });
 
   // ---------------- duplicate topic check ----------------
+  // ---------------- satellite map card (Esri imagery + labels, free, no key; 404 = use the vector map) ----------------
+  app.post("/api/viral/satmap", async (req: Request, res: Response) => {
+    try {
+      const lat = Number(req.body?.lat), lon = Number(req.body?.lon);
+      const info = await satMap(ctx.MEDIA, { lat, lon, name: clean(req.body?.name, 80), country: clean(req.body?.country, 80) });
+      if (!info) return res.status(404).json({ message: "satellite tiles unavailable", fallback: true });
+      res.json({ kind: info.kind, attribution: info.attribution, levels: info.levels.map(({ file, ...l }) => l) });
+    } catch (e) { ctx.fail(res, e); }
+  });
   app.post("/api/viral/dupcheck", async (req: Request, res: Response) => {
     try {
       const title = clean(req.body?.title, 300), text = String(req.body?.text || "").slice(0, 4000), ref = String(req.body?.ref || "");

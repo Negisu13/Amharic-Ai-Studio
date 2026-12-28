@@ -168,8 +168,13 @@ export function ViralDirectorPanel({ host, onViral, upload, projects, pid }: {
 
             <ul className="space-y-2">
               {v.beats.map((b, i) => (
-                <li key={b.id} className="rounded-lg border border-border p-2" data-testid={`viral-beat-${i}`}>
-                  <div className="flex items-start gap-2">
+                <li key={b.id} className={`relative rounded-lg border p-2 ${b.off ? "border-dashed border-border bg-muted/40" : "border-border"}`} data-testid={`viral-beat-${i}`}>
+                  {/* ON / OFF: OFF shows this time as plain studio (anchor only); the chosen visual is kept for ON */}
+                  <label className="absolute right-2 top-2 z-10 flex items-center gap-1 text-[10px] font-medium text-muted-foreground">
+                    {b.off ? tr("ጠፍቷል", "Off") : tr("በርቷል", "On")}
+                    <Switch checked={!b.off} onCheckedChange={(c) => setBeat(b.id, { off: !c })} className="scale-75" data-testid={`switch-viral-beat-${i}`} />
+                  </label>
+                  <div className={`flex items-start gap-2 pr-16 transition-opacity ${b.off ? "opacity-50" : ""}`}>
                     <div className="h-16 w-10 shrink-0 overflow-hidden rounded bg-muted">
                       {b.url ? (b.kind === "clip" ? <video src={media(b.url)} muted playsInline className="h-full w-full object-cover" /> : <img src={media(b.url)} alt="" className="h-full w-full object-cover" />)
                         : <div className="flex h-full items-center justify-center text-[10px] text-muted-foreground">{b.layout === "map" ? "🗺️" : b.layout === "studio" ? "🎙️" : NEEDS_MEDIA(b) ? "—" : "📊"}</div>}

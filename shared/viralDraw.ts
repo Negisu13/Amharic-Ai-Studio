@@ -1,7 +1,7 @@
 // Creative Viral Director — ONE drawing module for the phone preview / fast export (browser canvas) and the server
 // export (@napi-rs/canvas). Everything is drawn in the 720×1280 layout. The caller supplies an environment (media
 // lookup, anchor copy) so the same pixels come out on the phone and on Railway.
-import { kenBurns, figureMoments, deriveCard, stripDates, CARD_LAYOUTS, type ViralSettings, type ViralBeat, type CardData } from "./viralPlan";
+import { kenBurns, figureMoments, deriveCard, stripDates, liveViral, CARD_LAYOUTS, type ViralSettings, type ViralBeat, type CardData } from "./viralPlan";
 
 type Ctx = any; // CanvasRenderingContext2D (browser) or SKRSContext2D (server)
 type Seg = { start: number; end: number; kind: string; text: string; words?: [number, number][] };
@@ -16,6 +16,8 @@ export type ViralEnv = {
   /** client: copy of the anchor region of the frame drawn so far (server: ffmpeg overlays the anchor itself) */
   grabAnchor?: (sx: number, sy: number, sw: number, sh: number) => any;
   world: WorldShape[] | null;
+  /** satellite map card: stitched Esri imagery per zoom level (null / missing = the vector map is drawn) */
+  sat?: { kind: "city" | "country"; levels: { z: number; cx: number; cy: number; img: any }[]; attribution: string } | null;
 };
 export const viralOn = (d: ViralDrawData) => !!d.viral?.on && !!d.viral.beats?.length;
 export const beatIndexAt = (v: ViralSettings, t: number) => v.beats.findIndex((b) => t >= b.start && t < b.end);
@@ -92,7 +94,68 @@ function cardBg(ctx: Ctx, W: number, H: number, u: number, hue: "navy" | "wine" 
 }
 
 // ---------------------------------------------------------------- locator map
+// ---------------------------------------------------------------- satellite hybrid map (Esri imagery + labels)
+function drawSat(ctx: Ctx, W: number, H: number, u: number, v: ViralSettings, env: ViralEnv, accent: string) {
+  const pl = v.place!, FONT = env.FONT, L = env.sat!.levels, cy = H * 0.4;
+  ctx.fillStyle = "#06121f"; ctx.fillRect(0, 0, W, H);
+  // smooth zoom from the widest level to the closest (0.3 → 3.7 s), then a slow push-in while the pin is shown
+  const z0 = L[0].z, z1 = L[L.length - 1].z;
+  const zt = u < 3.7 ? z0 + (z1 - z0) * easeIO((u - 0.3) / 3.4) : z1 + Math.min(0.35, (u - 3.7) * 0.06);
+  let i = 0; while (i + 1 < L.length && L[i + 1].z <= zt) i++;
+  const lay = (lv: typeof L[0], a: number) => {
+    if (a <= 0.01) return; const s = 2 ** (zt - lv.z);
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(W / 2, cy); ctx.scale(s, s); ctx.drawImage(lv.img, -lv.cx, -lv.cy); ctx.restore();
+  };
+  lay(L[i], 1);
+  const nx = L[i + 1]; if (nx && zt > nx.z - 0.3) lay(nx, clamp01((zt - (nx.z - 0.3)) / 0.3));
+  // light news grade + dark edges top and bottom only (chips, logo, captions and lower-third stay crisp)
+  ctx.fillStyle = "rgba(4,12,24,0.10)"; ctx.fillRect(0, 0, W, H);
+  let g = ctx.createLinearGradient(0, 0, 0, H * 0.2); g.addColorStop(0, "rgba(0,0,0,0.62)"); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H * 0.2);
+  g = ctx.createLinearGradient(0, H * 0.58, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.7)"); ctx.fillStyle = g; ctx.fillRect(0, H * 0.58, W, H * 0.42);
+  // viral polish: target brackets close in while the camera dives, then lock on the place
+  const px = W / 2, lock = ease((u - 3.2) / 0.5);
+  if (u > 0.4) {
+    const r = 150 - 70 * easeIO((u - 0.4) / 3.3), k = 26, a = Math.min(1, (u - 0.4) / 0.4) * (1 - 0.5 * lock);
+    ctx.save(); ctx.strokeStyle = `rgba(255,255,255,${0.85 * a})`; ctx.lineWidth = 3;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.beginPath(); ctx.moveTo(px + sx * r, cy + sy * (r - k)); ctx.lineTo(px + sx * r, cy + sy * r); ctx.lineTo(px + sx * (r - k), cy + sy * r); ctx.stroke(); }
+    ctx.restore();
+  }
+  pinAndLabel(ctx, W, H, u, pl, FONT, accent, px, cy, true);
+  // coordinates + imagery credit
+  if (u > 4.2) {
+    const a = clamp01((u - 4.2) / 0.4);
+    const ll = `${Math.abs(pl.lat).toFixed(2)}°${pl.lat >= 0 ? "N" : "S"}  ${Math.abs(pl.lon).toFixed(2)}°${pl.lon >= 0 ? "E" : "W"}`;
+    ctx.save(); ctx.globalAlpha = a; ctx.font = `700 20px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const tw = ctx.measureText(ll).width + 34; ctx.fillStyle = "rgba(4,14,28,0.72)"; rr(ctx, W / 2 - tw / 2, cy + 196, tw, 34, 17); ctx.fill();
+    ctx.fillStyle = "#ffffff"; ctx.fillText(ll, W / 2, cy + 213); ctx.restore();
+  }
+  ctx.save(); ctx.font = `600 13px ${FONT}`; ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillStyle = "rgba(255,255,255,0.7)";
+  ctx.fillText(env.sat!.attribution, W - 18, H * 0.585); ctx.restore();
+}
+/** red pin with a pulsing radar ring, then the "City / COUNTRY" label under it (upper-middle safe zone) */
+function pinAndLabel(ctx: Ctx, W: number, H: number, u: number, pl: NonNullable<ViralSettings["place"]>, FONT: string, accent: string, px: number, py: number, sat = false) {
+  const pu = u - 3.7;
+  if (pu <= 0) return;
+  const drop = ease(pu / 0.45), bounce = pu > 0.45 ? Math.sin(Math.min(1, (pu - 0.45) / 0.35) * Math.PI) * 10 : 0;
+  const y = py - (1 - drop) * 220 - bounce;
+  for (let k = 0; k < 3; k++) { const ph = (pu * 0.9 + k / 3) % 1; ctx.strokeStyle = sat ? `rgba(255,70,60,${0.7 * (1 - ph)})` : `rgba(224,181,58,${0.55 * (1 - ph)})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(px, py, 14 + ph * 70, (14 + ph * 70) * 0.45, 0, 0, Math.PI * 2); ctx.stroke(); }
+  if (sat) { ctx.save(); ctx.shadowColor = "rgba(0,0,0,0.55)"; ctx.shadowBlur = 12; ctx.shadowOffsetY = 4; }
+  ctx.fillStyle = "#d32f2f"; ctx.beginPath(); ctx.arc(px, y - 34, 20, Math.PI, 0); ctx.lineTo(px, y); ctx.closePath(); ctx.fill();
+  if (sat) ctx.restore();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(px, y - 34, 7.5, 0, Math.PI * 2); ctx.fill();
+  const k = ease((pu - 0.3) / 0.5);
+  if (k > 0) {
+    ctx.save(); ctx.globalAlpha = k; ctx.font = `800 44px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const name = pl.name || pl.country || "", tw = Math.min(W - 80, ctx.measureText(name).width + 70), ty = py + 70 + (1 - k) * 20;
+    ctx.fillStyle = "rgba(4,14,28,0.86)"; rr(ctx, W / 2 - tw / 2, ty, tw, 74, 12); ctx.fill();
+    ctx.fillStyle = accent; ctx.fillRect(W / 2 - tw / 2, ty + 70, tw * k, 4);
+    ctx.fillStyle = "#fff"; ctx.fillText(name, W / 2, ty + 38);
+    if (pl.country && pl.country !== name) { ctx.font = `600 22px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.fillText(pl.country.toUpperCase(), W / 2, ty + 100); }
+    ctx.restore();
+  }
+}
 function drawMap(ctx: Ctx, W: number, H: number, u: number, v: ViralSettings, env: ViralEnv, accent: string) {
+  if (env.sat && env.sat.levels.length >= 2) return drawSat(ctx, W, H, u, v, env, accent);
   const pl = v.place!, FONT = env.FONT, world = env.world;
   const bg = ctx.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, "#061a33"); bg.addColorStop(1, "#020a16"); ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
   const z = easeIO((u - 0.3) / 3.4);
@@ -267,7 +330,7 @@ export type StageOpts = { W: number; H: number; t: number; total: number; d: Vir
 /** Draws the beat's layout over the studio. Returns true while it covers the frame. */
 export function drawViralStage(ctx: Ctx, o: StageOpts): boolean {
   const { W, H, t, d, env } = o; if (!viralOn(d)) return false;
-  const v = d.viral!, accent = d.style.accent || "#E0B53A", FONT = env.FONT;
+  const v = liveViral(d.viral!), accent = d.style.accent || "#E0B53A", FONT = env.FONT;
   let covered = false;
   const one = (bb: ViralBeat, bi: number, at: number, alpha: number) => {
     if (alpha <= 0.01 || bb.layout === "studio") return;
@@ -324,7 +387,7 @@ function sourceBadge(ctx: Ctx, b: ViralBeat, v: ViralSettings, FONT: string) {
 const figCache = new WeakMap<object, { t: number; text: string }[]>();
 export function drawViralTop(ctx: Ctx, o: StageOpts & { safeTop: number }) {
   const { W, t, d, env, total } = o; if (!viralOn(d)) return;
-  const v = d.viral!, accent = d.style.accent || "#E0B53A", st = o.safeTop, FONT = env.FONT, T = lab(v);
+  const v = liveViral(d.viral!), accent = d.style.accent || "#E0B53A", st = o.safeTop, FONT = env.FONT, T = lab(v);
   const i = beatIndexAt(v, t), b = isClosing(v, i) ? undefined : v.beats[i];
   // server: frames, LIVE chip and source badge sit over the ffmpeg-made anchor window / clip
   if (env.mode === "server" && b) {
@@ -347,7 +410,7 @@ export function drawViralTop(ctx: Ctx, o: StageOpts & { safeTop: number }) {
       ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(tx, 50, 154 + st);
     }
   }
-  if (v.pops && (!b || (b.layout === "studio" || b.layout === "full" || b.layout === "pip" || b.layout === "split"))) {
+  if (v.pops && !d.viral!.beats[i]?.off && (!b || (b.layout === "studio" || b.layout === "full" || b.layout === "pip" || b.layout === "split"))) {
     let figs = figCache.get(d.segments); if (!figs) { figs = figureMoments(d.segments); figCache.set(d.segments, figs); }
     const f = figs.find((x) => t >= x.t && t < x.t + 2.6);
     if (f) {

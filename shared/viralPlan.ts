@@ -19,6 +19,8 @@ export type ViralBeat = {
   query?: string; prompt?: string; text?: string;
   /** content of an animated card (compare / timeline / quote / stat) */
   card?: CardData;
+  /** scene switched OFF by the creator: shown as plain studio (anchor only); its layout / media are kept for when it is switched on again */
+  off?: boolean;
 };
 export type ViralPlace = { name: string; country?: string; lat: number; lon: number };
 export type ViralPoll = { q: string; a: string; b: string };
@@ -216,7 +218,16 @@ export function figureMoments(segs: Seg[]): { t: number; text: string }[] {
 }
 
 /** Distinct visuals (pictures, clips, app-drawn map/graphics) — the Originality Gate wants ≥ 4 for 60 s+ videos. */
-export function visualVariety(v: ViralSettings | undefined | null): { distinct: number; missing: number; studioOnly: boolean } {
+/** the plan as it is drawn: scenes switched OFF become plain studio (same object when nothing is off; cached per plan) */
+const liveCache = new WeakMap<ViralSettings, ViralSettings>();
+export function liveViral<T extends ViralSettings | undefined | null>(v: T): T {
+  if (!v || !v.beats?.some((b) => b.off)) return v;
+  let c = liveCache.get(v as ViralSettings);
+  if (!c) { c = { ...(v as ViralSettings), beats: (v as ViralSettings).beats.map((b) => (b.off ? { ...b, layout: "studio" as ViralLayout } : b)) }; liveCache.set(v as ViralSettings, c); }
+  return c as T;
+}
+export function visualVariety(v0: ViralSettings | undefined | null): { distinct: number; missing: number; studioOnly: boolean } {
+  const v = liveViral(v0);
   if (!v?.on || !v.beats?.length) return { distinct: 0, missing: 0, studioOnly: true };
   const urls = new Set<string>(); let drawn = 0, missing = 0;
   for (const b of v.beats) {
@@ -228,7 +239,8 @@ export function visualVariety(v: ViralSettings | undefined | null): { distinct: 
 }
 
 /** Cut sounds: a soft whoosh where the layout changes, a pulse when the map pin lands (same for preview and export). */
-export function cutTimes(v: ViralSettings | undefined | null): { t: number; kind: "whoosh" | "pulse" }[] {
+export function cutTimes(v0: ViralSettings | undefined | null): { t: number; kind: "whoosh" | "pulse" }[] {
+  const v = liveViral(v0);
   if (!v?.on || !v.sfx || !v.beats?.length) return [];
   const out: { t: number; kind: "whoosh" | "pulse" }[] = [];
   v.beats.forEach((b, i) => { if (i > 0 && b.layout !== v.beats[i - 1].layout) out.push({ t: Math.max(0, b.start - 0.12), kind: "whoosh" }); });
