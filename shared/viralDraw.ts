@@ -225,8 +225,9 @@ function drawGraphic(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v:
 
 /** "Donald Trump said…", "…, said Defense Secretary Pete Hegseth", "according to Reuters" → the name (English) */
 export function speakerOf(t: string): string {
-  const N = "((?:[A-Z][a-zA-Z.'-]+|U\\.S\\.|UN)(?:\\s+(?:[A-Z][a-zA-Z.'-]+|al|bin|de|van)){0,3})";
-  const pats = [new RegExp(`\\b[Aa]ccording to (?:the )?${N}`), new RegExp(`\\b(?:said|says|told reporters|stated|wrote)\\s+(?:[a-z]+\\s+){0,2}${N}`), new RegExp(`${N}\\s+(?:said|says|stated|told|announced|wrote|warned|added)\\b`)];
+  // a name word is a capital + lower-case letters (F-35, B-52 are not names); "said that F-35…" is not a speaker
+  const N = "((?:[A-Z][a-z][a-zA-Z'-]*|U\\.S\\.|UN)(?:\\s+(?:[A-Z][a-z][a-zA-Z'-]*|al|bin|de|van)){0,3})";
+  const pats = [new RegExp(`${N}\\s+(?:said|says|stated|told|announced|wrote|warned|added|claimed)\\b`), new RegExp(`\\b[Aa]ccording to (?:the )?${N}`), new RegExp(`\\b(?:said|says|told reporters|stated|wrote)\\s+(?!that\\b)(?:[a-z]+\\s+){0,1}${N}`)];
   const BAD = /^(?:The|This|That|It|He|She|They|We|I|In|On|At|But|And|Meanwhile|However|Officials?|Reports?)$/;
   for (const re of pats) { const m = t.match(re); const n = m?.[1]?.trim().replace(/[.,;:]+$/, ""); if (n && !BAD.test(n.split(/\s+/)[0]) && n.length <= 40) return n; }
   return "";

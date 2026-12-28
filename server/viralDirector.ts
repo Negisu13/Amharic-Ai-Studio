@@ -79,7 +79,7 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
   const BROAD = ["modern city Africa", "modern office", "documents laptop", "Addis Ababa", "modern building", "busy street Africa", "business meeting Africa", "city skyline night", "technology screen", "government building modern"];
   // old, archival, monochrome or military pictures are never what a current news story needs
   // pictures that are mostly text / screens / graphics are never news photos
-  const JUNK = /screen.?shot|screen.?capture|\btext\b|file ?path|file ?name|quicktime|software|interface|\bcode\b|source code|font|typograph|diagram|chart|graph\b|infographic|\blogo|\bicon|clip.?art|vector|scan\b|scanned|document page|page \d|letter\b|signage|poster|banner|meme|qr code|keyboard shortcut/i;
+  const JUNK = /green.?screen|blue.?screen|chroma|screen.?shot|screen.?capture|\btext\b|file ?path|file ?name|quicktime|software|interface|\bcode\b|source code|font|typograph|diagram|chart|graph\b|infographic|\blogo|\bicon|clip.?art|vector|scan\b|scanned|document page|page \d|letter\b|signage|poster|banner|meme|qr code|keyboard shortcut/i;
   const WILD = /zebra|giraffe|lion\b|lions\b|elephant|leopard|cheetah|antelope|gazelle|wildebeest|hippo|rhino|monkey|baboon|gorilla|chimp|wildlife|safari|savanna|animal|bird\b|birds\b|cattle|cow\b|cows\b|goat|sheep|camel|donkey|horse/i;
   // computer-art backgrounds (neon globes, "digital world", 3D renders) and posed single-person shots are not news B-roll
   const STYLE = /abstract|futuristic|3d render|\brender(?:ing|ed)?\b|\bcgi\b|neon|cyber|hologra|digital art|digital world|fantasy|sci-?fi|galaxy|planet|outer space|wallpaper|background|bokeh|particles|glowing lines/i;
@@ -140,6 +140,9 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
       x.drawImage(img, 0, 0, 32, 32);
       const d = x.getImageData(0, 0, 32, 32).data; let sat = 0, n = 0;
       for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]); if (mx > 25) { sat += (mx - mn) / mx; n++; } }
+      // green-screen / blue-screen plates (a big flat chroma colour) are not news pictures
+      let key = 0; for (let i = 0; i < d.length; i += 4) { const r = d[i], g = d[i + 1], b = d[i + 2]; if ((g > 170 && g - Math.max(r, b) > 100) || (b > 170 && r < 60 && b - Math.max(r, g) > 110)) key++; }
+      if (key / (d.length / 4) > 0.22) return false;
       return n > 50 && sat / n > 0.14;
     } catch { return true; } // cannot read it here: don't block
   }

@@ -109,6 +109,23 @@ export function cardsFor(text: string): CardKind[] {
 }
 const words = (s: string, n: number) => String(s || "").replace(/[«»"“”]/g, "").replace(/[።፣፤,;:!?]+/g, " ").split(/\s+/).filter(Boolean).slice(0, n).join(" ");
 /** card content from the beat's own words (used when the director gave none, so a card is never empty or invented) */
+/** English headline card without a real quote: "X said that Y" → Y by X; otherwise the first clause, never cut mid-phrase */
+const EN_TAIL = /^(?:of|in|the|a|an|to|and|or|for|with|at|on|by|that|from|as|its|their|his|her|is|was|were|are|has|have|had|be|been|just|into|over|after|before|than|while|which|who|this|these|those|it)$/i;
+function enHeadline(t: string): { text: string; by?: string } {
+  const s = String(t || "").replace(/\s+/g, " ").trim();
+  const m = s.match(/^(.{3,60}?)\s+(?:said|says|stated|told reporters|announced|warned|claimed|added)\s+(?:that\s+)?(.+)$/);
+  let body = s, by: string | undefined;
+  if (m && /^[A-Z]/.test(m[1]) && !/^(?:The|This|It|He|She|They|We|Officials?|Reports?)\b/.test(m[1])) { body = m[2]; by = m[1].replace(/[,.;:]+$/, ""); }
+  const prot = body.replace(/\b(?:[A-Z]\.){2,}|\b(?:Mr|Mrs|Ms|Dr|St|Gen|Sen|Rep|Gov|Lt|Col|No)\./g, (x) => x.replace(/\./g, "\u2024")); // U.S., Dr. … are not sentence ends
+  const clause = ((prot.split(/[,;:—–.!?](?:\s|$)/)[0] || prot).trim()).replace(/\u2024/g, ".");
+  const all = clause.split(" ").filter(Boolean), cut = all.length > 11;
+  let ws = all.slice(0, 11);
+  if (cut) { let k = -1; ws.forEach((w, j) => { if (j >= 4 && /(?:ed|ing)$/i.test(w)) k = j; }); if (k > 0) ws = ws.slice(0, k); } // stop before the last verb
+  // never end on "of / the / that…", and when the clause was cut, not on a dangling verb ("…Command targeted")
+  while (ws.length > 3 && (EN_TAIL.test(ws[ws.length - 1].replace(/[^A-Za-z]/g, "")) || (cut && /(?:ed|ing)$/i.test(ws[ws.length - 1])))) ws.pop();
+  const text = ws.join(" ").replace(/^[a-z]/, (c) => c.toUpperCase());
+  return by ? { text, by } : { text };
+}
 export function deriveCard(kind: ViralLayout, text: string, lang: "am" | "en" = "am"): CardData | undefined {
   let t = String(text || "");
   if (kind === "stat") {
@@ -145,7 +162,8 @@ export function deriveCard(kind: ViralLayout, text: string, lang: "am" | "en" = 
   }
   if (kind === "quote") {
     const q = t.match(/«([^»]{8,})»|"([^"]{8,})"|“([^”]{8,})”/);
-    return { quote: { text: words(q ? q[1] || q[2] || q[3] : t, q ? 14 : 7) } };
+    if (q || lang !== "en") return { quote: { text: words(q ? q[1] || q[2] || q[3] : t, q ? 14 : 7) } };
+    return { quote: enHeadline(t) };
   }
   return undefined;
 }
