@@ -15,6 +15,9 @@ import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import { NewsroomPanel, type NewsStory } from "@/components/NewsroomPanel";
 import { buildProof, copyProof, downloadProof, proofFilename, statusLabel } from "@/lib/globalProof";
 import { PublishToSite, siteCategory } from "@/components/PublishToSite";
+import { ViralDirectorPanel, originalityOk } from "@/components/ViralDirectorPanel";
+import { useViralAssets, viralOn, drawViralStage, drawViralTop, viralVideoAt, cutTimes, playSfx, sfxBed } from "@/lib/viralRender";
+import { authHeaders } from "@/lib/queryClient";
 import {
   GLOBAL_ANCHORS, GLOBAL_BRAND, GLOBAL_LENGTHS, GLOBAL_BACKDROPS, GLOBAL_CATEGORIES, lengthLabel, fmtSec, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
   type GlobalAnchor, type GlobalPack, type GlobalProject, type GlobalSeg, type GlobalEvidence,
@@ -134,11 +137,14 @@ function lockedTopBug(ctx: CanvasRenderingContext2D, logo: HTMLImageElement | nu
 export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   t: number; dur: number; logo: HTMLImageElement | null; a: GlobalAnchor; pack: GlobalPack | null; segs: GlobalSeg[]; ticker: string[]; playing: boolean;
   stage: (ctx: CanvasRenderingContext2D) => void; cutaway?: Cutaway | null; keyCard?: KeyCard | null; tags?: string[]; locked?: boolean;
+  /** Creative Viral Director: the beat over the studio, and the overlays on top (progress, pop-ups, poll) */
+  viralStage?: (ctx: CanvasRenderingContext2D) => void; viralTop?: (ctx: CanvasRenderingContext2D) => void;
 }) {
   const { t, dur, logo, a, pack, segs } = o;
   ctx.fillStyle = "#050b16"; ctx.fillRect(0, 0, W, H);
   o.stage(ctx);
   if (!o.locked) cameraLook(ctx, t); // the locked studio film is shown untouched
+  o.viralStage?.(ctx);
 
   // supporting photo / video: full-frame cutaway, or a box over the anchor's shoulder
   const cw = o.cutaway;
@@ -288,6 +294,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
   }
 
   tickerBar(ctx, o.ticker.length ? o.ticker : pack.ticker, t, tickerY);
+  o.viralTop?.(ctx);
 
   if (endCard) {
     const k = ease((t - (dur - 2.4)) / 0.4);
@@ -581,8 +588,11 @@ export default function GlobalStudio() {
       .slice(0, 8).map((h: any) => (h.source ? `${h.source}: ${h.title}` : h.title));
     return latest.length ? latest : ["Mizan Media Global — verified news, every day"];
   }, [p.pack, heads.data, liveItems, p.source]);
-  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: [] as string[], locked: LOCK });
-  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: storyTicker, locked: LOCK };
+  // Creative Viral Director (English): the same plan / drawing as the Amharic page; the sign-off counts as the closing beat
+  const vData = useMemo(() => ({ viral: p.viral, segments: segs.map((s) => ({ start: s.start, end: s.end, kind: s.kind === "signoff" ? "cta" : s.kind, text: s.text, words: s.words?.map((w) => [w[0], w[1]] as [number, number]) })), style: { accent: GOLD } }), [p.viral, segs]);
+  const vAssets = useViralAssets(vData);
+  const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: [] as string[], locked: LOCK, vData });
+  live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: storyTicker, locked: LOCK, vData };
   const tickerItems = useMemo(() => (heads.data?.items || []).slice(0, 8).map((h: any) => h.title), [heads.data]);
 
   const paint = (t: number, isPlaying: boolean, target?: HTMLCanvasElement) => {
@@ -591,7 +601,8 @@ export default function GlobalStudio() {
     c.setTransform(L.locked ? LSC : 1, 0, 0, L.locked ? LSC : 1, 0, 0);
     const motion = { t, amp: isPlaying ? ampAt(env.current, t) : 0, live: isPlaying };
     const hookEnd = Math.max(3, L.segs.find((s) => s.kind === "hook")?.end ?? 3);
-    const ca = cutawayAt(t, L), kc = keyCardAt(t, L);
+    const vOn = viralOn(L.vData); // with a plan, the beats decide every picture (no old cutaways / key-point cards)
+    const ca = vOn ? null : cutawayAt(t, L), kc = vOn ? null : keyCardAt(t, L);
     // full studio in view; the camera only drifts in very slowly (no cuts, no jumps)
     const zoom = L.locked ? 0 : L.seat ? (isPlaying && L.dur ? 0.07 * smoothstep(t / L.dur) : 0) : (() => { let z = cameraZoom(t, L.dur, ZOOM_OF[L.framing] ?? 0.5, isPlaying, hookEnd); if (ca?.mode === "box" && t >= hookEnd) z = Math.min(z, 0.55); return z; })();
     const stage = (ctx: CanvasRenderingContext2D) => {
@@ -606,7 +617,9 @@ export default function GlobalStudio() {
     };
     let cutaway: Cutaway | null = null;
     if (ca) { const e = L.evidence[ca.i], el = evEls.current.get(e.id); if (el) cutaway = { el, alpha: ca.alpha, z: 1 + 0.08 * (ca.local / ca.len), pan: (ca.i % 2 ? -1 : 1) * (ca.local / ca.len - 0.5), note: e.note, kind: e.kind, mode: ca.mode }; }
-    drawFrame(c, { t, dur: L.dur, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.ticker, playing: isPlaying, stage, cutaway, keyCard: kc, tags: L.tags, locked: L.locked });
+    const vo = { W, H, t, total: L.dur, d: L.vData, SC: L.locked ? LSC : 1, A: vAssets.current, FONT, playing: isPlaying, exporting: !!target };
+    drawFrame(c, { t, dur: L.dur, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.ticker, playing: isPlaying, stage, cutaway, keyCard: kc, tags: L.tags, locked: L.locked,
+      ...(vOn ? { viralStage: (x: CanvasRenderingContext2D) => { drawViralStage(x, vo); }, viralTop: (x: CanvasRenderingContext2D) => drawViralTop(x, { ...vo, safeTop: 40 }) } : {}) });
   };
   /** keeps the evidence clips and the AI video in step with the voice */
   function syncMedia(t: number, isPlaying: boolean) {
@@ -681,8 +694,11 @@ export default function GlobalStudio() {
     el.currentTime = 0;
     try { await el.play(); } catch (e: any) { toast({ title: "Tap Preview again to start the sound", description: String(e?.message || e) }); }
     const t0 = performance.now();
+    const cuts = record ? [] : cutTimes(live.current.vData.viral); let lastT = 0;
     const loop = () => {
       const t = el.currentTime;
+      for (const c of cuts) if (c.t > lastT && c.t <= t) { try { sfxAc.current ||= new AudioContext(); playSfx(sfxAc.current, [sfxAc.current.destination], c.kind); } catch { /* no audio */ } }
+      lastT = t;
       const end = el.ended || (performance.now() - t0 > (live.current.dur + 8) * 1000);
       syncMedia(t, true);
       paint(t, true);
@@ -692,6 +708,7 @@ export default function GlobalStudio() {
     run.current = { raf: requestAnimationFrame(loop), t0, rec };
     setPlaying(record ? "rec" : "play");
   }
+  const sfxAc = useRef<AudioContext | null>(null);
   useEffect(() => () => stop(), []);
   // Preview: Mizan intro → news → Mizan outro (export already gets the same clip from the server)
   const bumper = useBumper();
@@ -748,6 +765,7 @@ export default function GlobalStudio() {
     const seek = (v: HTMLVideoElement, to: number) => { if (!v.duration && v.readyState < 1) return; const tt = v.duration ? to % v.duration : to; if (Math.abs(v.currentTime - tt) < 0.02) return; waits.push(new Promise<void>((ok) => { const done = () => ok(); v.addEventListener("seeked", done, { once: true }); setTimeout(done, 1500); v.currentTime = tt; })); };
     if (ca) { const el = evEls.current.get(L.evidence[ca.i].id); if (el instanceof HTMLVideoElement) { el.pause(); seek(el, Math.max(0, ca.local)); } }
     const av = avatarVid.current; if (av) { av.pause(); seek(av, t); }
+    const vv = viralVideoAt(L.vData, t, vAssets.current); if (vv) { vv.el.pause(); seek(vv.el, vv.local); }
     const sv = studioVid.current; // studio film: seek to the film frame of this moment (only when it changes)
     if (sv && L.locked) { sv.pause(); const fr = Math.floor((t % STUDIO_VIDEO.dur) * STUDIO_VIDEO.fps); seek(sv, (fr + 0.5) / STUDIO_VIDEO.fps); }
     await Promise.all(waits);
@@ -783,9 +801,17 @@ export default function GlobalStudio() {
       const silent = new Blob([muxer.target.buffer], { type: "video/mp4" });
       setExportPct(90);
       let j: any = null;
+      // Viral Director: the whoosh / pulse bed is mixed with the voice on the server; a seamless loop gets no intro/outro
+      const vv = live.current.vData.viral, vOn = viralOn(live.current.vData);
+      let sfxQ = "";
+      if (vOn) {
+        try { const bed = await sfxBed(vv, total, null);
+          if (bed) { const r = await fetch(`${API_BASE}/api/upload?ext=wav`, { method: "POST", headers: { "Content-Type": "audio/wav", ...authHeaders() }, body: bed }); if (r.ok) { const u = (await r.json()).url; if (u) sfxQ = `&sfx=${encodeURIComponent(u)}`; } } } catch { /* sounds are optional */ }
+      }
+      const joinQ = vOn && vv?.loop ? "&nobump=1" : "&join=1";
       for (let attempt = 1; attempt <= 2 && !j?.converted; attempt++) { // one automatic retry before giving up on the fast path
         try {
-          j = await uploadFinish(`${API_BASE}/api/global/finish?audio=${encodeURIComponent(url)}&join=1`, silent, (f) => { setExportPct(90 + Math.round(f * 6)); setExportStage(`${t("Uploading", "በመላክ ላይ")} ${Math.round(f * 100)}% (${(silent.size / 1048576).toFixed(0)} MB)`); });
+          j = await uploadFinish(`${API_BASE}/api/global/finish?audio=${encodeURIComponent(url)}${joinQ}${sfxQ}`, silent, (f) => { setExportPct(90 + Math.round(f * 6)); setExportStage(`${t("Uploading", "በመላክ ላይ")} ${Math.round(f * 100)}% (${(silent.size / 1048576).toFixed(0)} MB)`); });
         } catch (e) { if (attempt === 2) throw e; setExportStage(t("Retrying…", "እንደገና በመሞከር ላይ…")); await new Promise((r) => setTimeout(r, 2000)); }
       }
       if (!j?.converted) throw new Error(j?.message || "Could not add the voice");
@@ -813,6 +839,8 @@ export default function GlobalStudio() {
   }
   /** Export: fast encoder where the phone supports it (most Android Chrome), otherwise real-time recording. */
   async function exportVideo() {
+    const og = originalityOk(p, "en");
+    if (!og.ok) { toast({ title: "Originality Gate", description: og.why, variant: "destructive" }); return; }
     if (!cgTok) { toast({ title: t("Blocked by the TikTok Compliance Gate", "በTikTok የሕግ ፍተሻ ታግዷል"), description: t("Run the 22-rule check below and fix every failing rule first.", "ከታች ያለውን የ22 ሕጎች ፍተሻ አስኪደው ያልተሳኩትን ያስተካክሉ።"), variant: "destructive" }); return; }
     if (!(await exportFast())) await start(true);
   }
@@ -927,6 +955,9 @@ export default function GlobalStudio() {
           </section>
 
           {/* 2c. Evidence */}
+          <ViralDirectorPanel host={{ viral: p.viral, segments: vData.segments, duration: dur, audioUrl: voiceFresh ? p.audioUrl : "", title: p.pack?.title || p.topic, scriptText: p.pack ? spokenText(p.pack, a) : "", lang: "en" }}
+            onViral={(viral) => setP((x) => ({ ...x, viral }))} upload={async (f: File) => { const r = await fetch(`${API_BASE}/api/upload?ext=${(f.name.split(".").pop() || "bin").toLowerCase()}`, { method: "POST", headers: { "Content-Type": f.type || "application/octet-stream", ...authHeaders() }, body: f }); if (!r.ok) throw new Error(`Upload failed (${r.status})`); return r.json(); }}
+            projects={[]} pid={null} />
           <section className="rounded-xl border border-border bg-card p-4 space-y-3" data-testid="panel-global-evidence">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold">{t("Supporting photos & video (evidence / B-roll)", "ደጋፊ ፎቶና ቪዲዮ (ማስረጃ / B-roll)")}</h2>

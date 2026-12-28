@@ -1,5 +1,6 @@
 // "Mizan Media Global" — English page data. Separate from the Amharic page (studio.ts is not touched).
 import { API_BASE } from "@/lib/queryClient";
+import type { ViralSettings } from "@shared/viralPlan";
 
 export type GlobalAnchor = {
   id: string; name: string; title: string; gender: "m" | "f";
@@ -71,6 +72,8 @@ export type GlobalProject = {
   audioUrl: string; duration: number; voiceKey: string;
   marks?: number[] | null; // real start time of each spoken line in the voice (last = end)
   words?: [number, number, string][][] | null; // per line: [start, end, word] in seconds — exact caption timing from the voice
+  /** Creative Viral Director plan (same engine as the Amharic page, English labels) */
+  viral?: ViralSettings;
 };
 export const emptyGlobal = (): GlobalProject => ({ anchorId: "maya", topic: "", source: null, seconds: 45, studio: "newsroom", category: "breaking", motion: "live", avatar: null, evidence: [], myScript: "", goldStudio: true, backdrop: "mizan-desk", framing: "medium", pack: null, audioUrl: "", duration: 0, voiceKey: "" });
 

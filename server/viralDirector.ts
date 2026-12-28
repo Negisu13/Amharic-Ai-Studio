@@ -62,7 +62,8 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
       void cardsFor;
       const clips = new Set(clipBeats(beats));
       beats.forEach((b) => { if (clips.has(b.id)) b.kind = "clip"; else if (b.layout === "full" || b.layout === "pip" || b.layout === "split") b.kind = "image"; });
-      const poll = ai?.poll?.q && ai.poll.a && ai.poll.b ? { q: clean(ai.poll.q, 90), a: clean(ai.poll.a, 30), b: clean(ai.poll.b, 30) } : null;
+      const poll = ai?.poll?.q && ai.poll.a && ai.poll.b ? { q: clean(ai.poll.q, 90), a: clean(ai.poll.a, 30), b: clean(ai.poll.b, 30) }
+        : lang === "en" ? { q: "What do you think about this story?", a: "Good news", b: "Concerning" } : null; // English default poll card
       res.json({ beats, place: pl, pollQ: poll, ai: !!ai });
     } catch (e) { ctx.fail(res, e); }
   });

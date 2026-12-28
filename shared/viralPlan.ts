@@ -172,9 +172,9 @@ export function figureMoments(segs: Seg[]): { t: number; text: string }[] {
       // take the figure plus its unit word(s): "2.5 ሚሊዮን ብር", "35 በመቶ", "$12 billion"
       // the figure itself (Amharic prefixes such as "በ" / "ከ" dropped) plus its unit or noun: "2.5 ቢሊዮን ብር", "11 ክፍለ ከተሞች"
       let txt = w.replace(/^[^\d$€£]+(?=[$€£]?\d)/, ""); let j = i + 1;
-      const UNIT = /^(?:%|በመቶ|ሺህ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|ETB|USD|birr|dollars?|million|billion|trillion|thousand|percent|ዓ\.ም\.?|ኪሎ|ሜትር|ቶን|km|kilometers?|tons?)/i;
+      const UNIT = /^(?:%|በመቶ|ሺህ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|ዞኖች|ወረዳዎች|ETB|USD|EUR|Br\b|birr|dollars?|euros?|million|billion|trillion|thousand|percent|per\s?cent|ዓ\.ም\.?|ኪሎ|ሜትር|ቶን|km|kilometers?|tons?|zones?|districts?|regions?|woredas?|kebeles?|households|people|residents|students|patients|hectares?)/i;
       while (j < ws.length && j <= i + 2 && UNIT.test(ws[j])) txt += " " + ws[j++];
-      const NOT_NOUN = /^(?:እና|ወይም|ደግሞ|ግን|ነው|ናቸው|ነበር|ላይ|ውስጥ|ጋር|ወደ|ብቻ|ያህል|በላይ|በታች|ገደማ|አካባቢ|ሲሆን|and|or|to|of|the|in|on)[።፣፤,;:!?]*$/i;
+      const NOT_NOUN = /^(?:እና|ወይም|ደግሞ|ግን|ነው|ናቸው|ነበር|ላይ|ውስጥ|ጋር|ወደ|ብቻ|ያህል|በላይ|በታች|ገደማ|አካባቢ|ሲሆን|and|or|to|of|the|in|on|a|an|at|by|for|from|with|is|are|was|were|has|have|had|will|this|that|as|than)[።፣፤,;:!?]*$/i;
       if (j === i + 1 && j < ws.length && !/\d/.test(ws[j]) && !NOT_NOUN.test(ws[j]) && !/[።፣፤,;:!?]$/.test(w)) txt += " " + ws[j++]; // bare number: add its noun
       txt = txt.replace(/[።፣፤,;:!?"'«»()]+$/g, "").replace(/^[«"'(]+/, "");
       if (/^\d{1,2}$/.test(txt)) return; // a lone small number ("2", "15") is rarely a key figure

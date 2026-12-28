@@ -507,7 +507,18 @@ export function registerGlobal(app: Express, ctx: Ctx) {
       const name = `mizan-media-global-${id}.mp4`, out = path.join(ctx.MEDIA, name);
       // fast export: the phone sends finished H.264 video without sound → add the anchor voice (video copied, not re-encoded)
       const voice = String(req.query.audio || "").split("?")[0];
-      const vfile = voice ? path.join(ctx.MEDIA, path.basename(voice)) : "";
+      let vfile = voice ? path.join(ctx.MEDIA, path.basename(voice)) : "";
+      // Viral Director: whoosh / news-pulse bed from the phone (WAV) mixed under the voice first; the rest is unchanged
+      const sfx = String(req.query.sfx || "").split("?")[0], sfile = sfx ? path.join(ctx.MEDIA, path.basename(sfx)) : "";
+      if (vfile && fs.existsSync(vfile) && sfile && fs.existsSync(sfile)) {
+        const mixed = path.join(ctx.MEDIA, `global-vsfx-${id}.m4a`), A = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo";
+        if (await ffmpeg(["-i", vfile, "-i", sfile, "-filter_complex", `[0:a]${A}[v];[1:a]${A}[s];[v][s]amix=inputs=2:duration=first:normalize=0[a]`, "-map", "[a]", "-c:a", "aac", "-b:a", "192k", mixed])) vfile = mixed;
+      }
+      // seamless loop (Viral Director): voice only, no intro/outro, video copied
+      if (vfile && fs.existsSync(vfile) && req.query.nobump === "1") {
+        const okL = await ffmpeg(["-i", src, "-i", vfile, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-shortest", "-movflags", "+faststart", out]);
+        if (okL) { try { fs.unlinkSync(src); } catch { /* ignore */ } return res.json({ url: `/api/media/${name}`, name, converted: true, bumpers: false }); }
+      }
       // fast path: join the ready-made Mizan intro/outro to the phone's video by STREAM COPY (no re-encode) — about a second
       if (vfile && fs.existsSync(vfile) && req.query.join === "1") {
         const joined = await quickJoin(src, vfile, out);
