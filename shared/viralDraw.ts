@@ -1,7 +1,7 @@
 // Creative Viral Director — ONE drawing module for the phone preview / fast export (browser canvas) and the server
 // export (@napi-rs/canvas). Everything is drawn in the 720×1280 layout. The caller supplies an environment (media
 // lookup, anchor copy) so the same pixels come out on the phone and on Railway.
-import { kenBurns, figureMoments, deriveCard, CARD_LAYOUTS, type ViralSettings, type ViralBeat, type CardData } from "./viralPlan";
+import { kenBurns, figureMoments, deriveCard, stripDates, CARD_LAYOUTS, type ViralSettings, type ViralBeat, type CardData } from "./viralPlan";
 
 type Ctx = any; // CanvasRenderingContext2D (browser) or SKRSContext2D (server)
 type Seg = { start: number; end: number; kind: string; text: string; words?: [number, number][] };
@@ -19,6 +19,8 @@ export type ViralEnv = {
 };
 export const viralOn = (d: ViralDrawData) => !!d.viral?.on && !!d.viral.beats?.length;
 export const beatIndexAt = (v: ViralSettings, t: number) => v.beats.findIndex((b) => t >= b.start && t < b.end);
+/** the last beat (sign-off) is always the anchor in her studio */
+export const isClosing = (v: ViralSettings, i: number) => i >= 0 && v.beats.length > 2 && i === v.beats.length - 1;
 
 // ---- the Director's own on-screen words
 const L = {
@@ -133,7 +135,7 @@ function drawMap(ctx: Ctx, W: number, H: number, u: number, v: ViralSettings, en
 // ---------------------------------------------------------------- figure card / editorial card
 function drawGraphic(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: ViralSettings, FONT: string, accent: string) {
   cardBg(ctx, W, H, u);
-  const m = (b.text || "").match(/[$€£]?\s?\d[\d,.]*\s*(?:%|በመቶ|ሚሊዮን|ቢሊዮን|million|billion)?(?:\s*(?:ብር|ዶላር|ETB|USD))?/i);
+  const m = stripDates(b.text || "").match(/[$€£]?\s?\d[\d,.]*\s*(?:%|በመቶ|ሚሊዮን|ቢሊዮን|million|billion)?(?:\s*(?:ብር|ዶላር|ETB|USD))?/i);
   const fig = (m?.[0] || "").trim();
   const e = ease(u / 0.6), cnt = clamp01(u / 1.3);
   ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -296,7 +298,7 @@ export function drawViralStage(ctx: Ctx, o: StageOpts): boolean {
     }
     ctx.restore();
   };
-  const i = beatIndexAt(v, t), b = v.beats[i];
+  const i = beatIndexAt(v, t), b = isClosing(v, i) ? undefined : v.beats[i];
   if (b) { const u = t - b.start, len = b.end - b.start; one(b, i, t, Math.max(0, Math.min(Math.min(1, u / 0.35), Math.min(1, (len - u) / 0.3)))); }
   if (v.loop && o.total > 4 && t > o.total - 1.0 && v.beats[0] && v.beats[0].layout !== "studio") one(v.beats[0], 0, v.beats[0].start, ease((t - (o.total - 1.0)) / 1.0));
   return covered;
@@ -319,7 +321,7 @@ const figCache = new WeakMap<object, { t: number; text: string }[]>();
 export function drawViralTop(ctx: Ctx, o: StageOpts & { safeTop: number }) {
   const { W, t, d, env, total } = o; if (!viralOn(d)) return;
   const v = d.viral!, accent = d.style.accent || "#E0B53A", st = o.safeTop, FONT = env.FONT, T = lab(v);
-  const i = beatIndexAt(v, t), b = v.beats[i];
+  const i = beatIndexAt(v, t), b = isClosing(v, i) ? undefined : v.beats[i];
   // server: frames, LIVE chip and source badge sit over the ffmpeg-made anchor window / clip
   if (env.mode === "server" && b) {
     const u = t - b.start, len = b.end - b.start, a = Math.max(0, Math.min(1, u / 0.35, (len - u) / 0.3));
@@ -359,7 +361,7 @@ export function drawViralTop(ctx: Ctx, o: StageOpts & { safeTop: number }) {
       ctx.restore();
     }
   }
-  const cta = d.segments.find((s) => s.kind === "cta"), pt = total * 0.7;
+  const cta = d.segments.find((s) => s.kind === "cta") || (d.segments.length > 2 ? d.segments[d.segments.length - 1] : undefined), pt = total * 0.7;
   if (v.poll && v.pollQ && total > 20 && t >= pt && t < pt + 4.5 && !(cta && t >= cta.start - 0.3)) {
     const u = t - pt, k = Math.min(ease(u / 0.4), clamp01((4.5 - u) / 0.4));
     ctx.save(); ctx.globalAlpha = k; ctx.translate(0, (1 - k) * -30);

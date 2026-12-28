@@ -7,7 +7,7 @@
 import fs from "fs";
 import path from "path";
 import { spawn } from "child_process";
-import { drawViralStage, drawViralTop, buildWorld, PIP, SPLIT, type ViralDrawData, type ViralEnv } from "@shared/viralDraw";
+import { drawViralStage, drawViralTop, buildWorld, isClosing, PIP, SPLIT, type ViralDrawData, type ViralEnv } from "@shared/viralDraw";
 import { cutTimes, CARD_LAYOUTS, type ViralSettings, type ViralBeat } from "@shared/viralPlan";
 
 type NCmod = typeof import("@napi-rs/canvas");
@@ -85,16 +85,16 @@ export async function prepareViral(o: {
   };
   return {
     beats: v.beats,
-    clipOf: (b) => clips.get(b.id) || "",
+    clipOf: (b) => (isClosing(v, v.beats.indexOf(b)) ? "" : clips.get(b.id) || ""),
     splitMask,
     anchorWin: (b) => {
-      if (!has(b)) return null;
+      if (!has(b) || isClosing(v, v.beats.indexOf(b))) return null;
       if (b.layout === "pip") return { sx: PIP.src.x, sy: PIP.src.y, sw: PIP.src.w, sh: PIP.src.h, dx: PIP.x, dy: PIP.y, dw: PIP.w, dh: PIP.h, mask: pipMask };
       if (b.layout === "split") return { sx: SPLIT.src.x, sy: SPLIT.src.y, sw: SPLIT.src.w, sh: SPLIT.src.h, dx: SPLIT.rx, dy: SPLIT.y, dw: SPLIT.lw, dh: SPLIT.h, mask: splitMask };
       return null;
     },
     under: async (t0, n, out, bi) => {
-      const b = v.beats[bi], end = t0 + n / FPS;
+      const b = isClosing(v, bi) ? undefined : v.beats[bi], end = t0 + n / FPS;
       const needs = !!b && (b.layout === "map" ? !!v.place : (CARD_LAYOUTS as string[]).includes(b.layout) || ((b.layout === "full" || b.layout === "pip" || b.layout === "split") && has(b)));
       const loopTail = !!v.loop && o.total > 4 && end > o.total - 1.0 && !!v.beats[0] && v.beats[0].layout !== "studio";
       if (!needs && !loopTail) return null;

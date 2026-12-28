@@ -41,7 +41,8 @@ type Seg = { start: number; end: number; kind: string; text: string; words?: [nu
 /** Beat boundaries: 5–8 s pieces snapped to segment (sentence) or word edges; the closing part stays with the anchor. */
 export function makeBeats(segs: Seg[], total: number): { start: number; end: number; text: string; close?: boolean }[] {
   if (!segs.length || !(total > 0)) return [];
-  const cta = segs.find((s) => s.kind === "cta");
+  // the closing part (question / sign-off) stays with the anchor; with no "cta" mark the last sentence is the sign-off
+  const cta = segs.find((s) => s.kind === "cta" || s.kind === "signoff") || (segs.length > 2 ? segs[segs.length - 1] : undefined);
   const end = cta ? Math.max(0, cta.start) : total;
   const edges = new Set<number>([0]);
   for (const s of segs) { edges.add(+s.start.toFixed(2)); edges.add(+s.end.toFixed(2)); for (const w of s.words || []) edges.add(+w[0].toFixed(2)); }
@@ -62,7 +63,13 @@ export function makeBeats(segs: Seg[], total: number): { start: number; end: num
 }
 
 const NUM = /(\d[\d,.]*\s*(?:%|በመቶ|percent)?|[$€£]\s?\d[\d,.]*|\d[\d,.]*\s*(?:ብር|ETB|USD|ዶላር|ሚሊዮን|ቢሊዮን|million|billion))/i;
-export const hasFigure = (s: string) => NUM.test(s || "");
+const MONTHS = "መስከረም|ጥቅምት|ኅዳር|ህዳር|ታኅሣሥ|ታህሳስ|ታኅሳስ|ጥር|የካቲት|መጋቢት|ሚያዝያ|ግንቦት|ሰኔ|ሐምሌ|ሀምሌ|ነሐሴ|ጳጉሜ|January|February|March|April|May|June|July|August|September|October|November|December";
+/** dates are not "key figures": "19 ቀን", "ታኅሣሥ 19", "2019 ዓ.ም.", "in 2024" are removed before looking for a figure */
+export const stripDates = (s: string) => String(s || "")
+  .replace(new RegExp(`(?:${MONTHS})\\s*\\d{1,2}`, "gi"), " ")
+  .replace(/[^\s\d]*\d{1,2}\s*(?:ቀን|ኛው|th\b|st\b|nd\b|rd\b)/gi, " ")
+  .replace(/[^\s\d]*\b(?:1[89]|20)\d\d\b(?:\s*(?:ዓ\.ም\.?|E\.C\.?|G\.C\.?|እ\.ኤ\.አ\.?))?/gi, " ");
+export const hasFigure = (s: string) => NUM.test(stripDates(s));
 
 // ---------------------------------------------------------------- animated cards: what fits a beat, and its content
 const PCT = /(\d+(?:[.,]\d+)?)\s*(?:%|በመቶ|percent)/i;
@@ -74,8 +81,10 @@ export type CardKind = "stat" | "timeline" | "compare" | "graphic" | "quote";
 export function cardsFor(text: string): CardKind[] {
   const t = String(text || ""), out: CardKind[] = [];
   if (PCT.test(t)) out.push("stat");
-  if ((t.match(DATE) || []).length >= 2) out.push("timeline");
-  if ((t.match(NUMS) || []).filter((x) => /\d/.test(x)).length >= 2) out.push("compare");
+  // a timeline needs two different moments (two years, or two months) — "ታኅሣሥ 19 ቀን 2019 ዓ.ም." is one date
+  const years = new Set((t.match(/(?:1[89]|20)\d\d/g) || [])), months = (t.match(new RegExp(MONTHS, "gi")) || []).length;
+  if (years.size >= 2 || months >= 2) out.push("timeline");
+  if ((stripDates(t).match(NUMS) || []).filter((x) => /\d/.test(x)).length >= 2) out.push("compare");
   if (hasFigure(t)) out.push("graphic");
   out.push("quote"); // a bold headline / quote card fits any beat
   return out;
@@ -83,7 +92,7 @@ export function cardsFor(text: string): CardKind[] {
 const words = (s: string, n: number) => String(s || "").replace(/[«»"“”]/g, "").replace(/[።፣፤,;:!?]+/g, " ").split(/\s+/).filter(Boolean).slice(0, n).join(" ");
 /** card content from the beat's own words (used when the director gave none, so a card is never empty or invented) */
 export function deriveCard(kind: ViralLayout, text: string, lang: "am" | "en" = "am"): CardData | undefined {
-  const t = String(text || "");
+  let t = String(text || "");
   if (kind === "stat") {
     const m = t.match(PCT); if (!m) return undefined;
     const after = t.slice((m.index || 0) + m[0].length);
@@ -102,6 +111,7 @@ export function deriveCard(kind: ViralLayout, text: string, lang: "am" | "en" = 
     return steps.length >= 2 ? { timeline: { steps } } : undefined;
   }
   if (kind === "compare") {
+    t = stripDates(t); // dates are not values to compare
     const ms: RegExpExecArray[] = []; const re = new RegExp(NUMS.source, "gi"); let mm: RegExpExecArray | null;
     while ((mm = re.exec(t)) && ms.length < 2) { if (/\d/.test(mm[0])) ms.push(mm); if (mm[0] === "") re.lastIndex++; }
     if (ms.length < 2) return undefined;
@@ -169,10 +179,13 @@ export function figureMoments(segs: Seg[]): { t: number; text: string }[] {
     const ws = String(s.text || "").split(/\s+/).filter(Boolean);
     ws.forEach((w, i) => {
       if (!/\d/.test(w)) return;
+      // dates are not figures: years, "19 ቀን", "ታኅሣሥ 19", "ዓ.ም."
+      if (/^[^\d]*(?:1[89]|20)\d\d(?:[^\d]|$)/.test(w) && !/[%$€£]/.test(w) && !/^(?:%|በመቶ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|million|billion|USD|ETB)/i.test(ws[i + 1] || "")) return;
+      if (/^(?:ቀን|ኛው|ዓ\.ም)/.test(ws[i + 1] || "") || new RegExp(`^(?:${MONTHS})[።፣,]*$`, "i").test(ws[i - 1] || "")) return;
       // take the figure plus its unit word(s): "2.5 ሚሊዮን ብር", "35 በመቶ", "$12 billion"
       // the figure itself (Amharic prefixes such as "በ" / "ከ" dropped) plus its unit or noun: "2.5 ቢሊዮን ብር", "11 ክፍለ ከተሞች"
       let txt = w.replace(/^[^\d$€£]+(?=[$€£]?\d)/, ""); let j = i + 1;
-      const UNIT = /^(?:%|በመቶ|ሺህ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|ዞኖች|ወረዳዎች|ETB|USD|EUR|Br\b|birr|dollars?|euros?|million|billion|trillion|thousand|percent|per\s?cent|ዓ\.ም\.?|ኪሎ|ሜትር|ቶን|km|kilometers?|tons?|zones?|districts?|regions?|woredas?|kebeles?|households|people|residents|students|patients|hectares?)/i;
+      const UNIT = /^(?:%|በመቶ|ሺህ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|ዞኖች|ወረዳዎች|ETB|USD|EUR|Br\b|birr|dollars?|euros?|million|billion|trillion|thousand|percent|per\s?cent|ኪሎ|ሜትር|ቶን|km|kilometers?|tons?|zones?|districts?|regions?|woredas?|kebeles?|households|people|residents|students|patients|hectares?)/i;
       while (j < ws.length && j <= i + 2 && UNIT.test(ws[j])) txt += " " + ws[j++];
       const NOT_NOUN = /^(?:እና|ወይም|ደግሞ|ግን|ነው|ናቸው|ነበር|ላይ|ውስጥ|ጋር|ወደ|ብቻ|ያህል|በላይ|በታች|ገደማ|አካባቢ|ሲሆን|and|or|to|of|the|in|on|a|an|at|by|for|from|with|is|are|was|were|has|have|had|will|this|that|as|than)[።፣፤,;:!?]*$/i;
       if (j === i + 1 && j < ws.length && !/\d/.test(ws[j]) && !NOT_NOUN.test(ws[j]) && !/[።፣፤,;:!?]$/.test(w)) txt += " " + ws[j++]; // bare number: add its noun
