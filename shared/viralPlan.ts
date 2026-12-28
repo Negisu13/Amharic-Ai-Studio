@@ -66,6 +66,7 @@ const NUM = /(\d[\d,.]*\s*(?:%|በመቶ|percent)?|[$€£]\s?\d[\d,.]*|\d[\d,.]
 const MONTHS_AM = "መስከረም|ጥቅምት|ኅዳር|ህዳር|ታኅሣሥ|ታህሳስ|ታኅሳስ|ጥር|የካቲት|መጋቢት|ሚያዝያ|ግንቦት|ሰኔ|ሐምሌ|ሀምሌ|ነሐሴ|ጳጉሜ", MONTHS_EN = "January|February|March|April|May|June|July|August|September|October|November|December", MONTHS = `${MONTHS_AM}|${MONTHS_EN}`;
 /** dates are not "key figures": "19 ቀን", "ታኅሣሥ 19", "2019 ዓ.ም.", "in 2024" are removed before looking for a figure */
 export const stripDates = (s: string) => String(s || "")
+  .replace(/\b[A-Za-z]{1,6}-?\d+[A-Za-z]?\b/g, " ") // model names are not figures: F-35, B-52, MiG-29, G20, COVID-19
   .replace(/[^\s\d]*\b(?:1[89]|20)\d\d\b(?:\s*(?:ዓ\.ም\.?|E\.C\.?|G\.C\.?|እ\.ኤ\.አ\.?))?/gi, " ") // years first ("June 2026" is not "June 20" + 26)
   .replace(new RegExp(`(?:${MONTHS_AM})\\s*\\d{1,2}(?!\\d)`, "gi"), " ")
   .replace(new RegExp(`\\b(?:${MONTHS_EN})\\s*\\d{1,2}(?!\\d)`, "g"), " ")
@@ -193,6 +194,7 @@ export function figureMoments(segs: Seg[]): { t: number; text: string }[] {
     const ws = String(s.text || "").split(/\s+/).filter(Boolean);
     ws.forEach((w, i) => {
       if (!/\d/.test(w)) return;
+      if (/^[«"'(]?[A-Za-z]{1,6}-?\d/.test(w)) return; // F-35, B-52, G20 … are names, not figures
       // dates are not figures: years, "19 ቀን", "ታኅሣሥ 19", "ዓ.ም."
       if (/^[^\d]*(?:1[89]|20)\d\d(?:[^\d]|$)/.test(w) && !/[%$€£]/.test(w) && !/^(?:%|በመቶ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|million|billion|USD|ETB)/i.test(ws[i + 1] || "")) return;
       if (/^(?:ቀን|ኛው|ዓ\.ም)/.test(ws[i + 1] || "") || new RegExp(`^(?:${MONTHS})[።፣,]*$`).test(ws[i - 1] || "")) return;

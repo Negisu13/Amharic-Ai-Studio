@@ -80,7 +80,11 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
   // pictures that are mostly text / screens / graphics are never news photos
   const JUNK = /screen.?shot|screen.?capture|\btext\b|file ?path|file ?name|quicktime|software|interface|\bcode\b|source code|font|typograph|diagram|chart|graph\b|infographic|\blogo|\bicon|clip.?art|vector|scan\b|scanned|document page|page \d|letter\b|signage|poster|banner|meme|qr code|keyboard shortcut/i;
   const WILD = /zebra|giraffe|lion\b|lions\b|elephant|leopard|cheetah|antelope|gazelle|wildebeest|hippo|rhino|monkey|baboon|gorilla|chimp|wildlife|safari|savanna|animal|bird\b|birds\b|cattle|cow\b|cows\b|goat|sheep|camel|donkey|horse/i;
-  const offTopic = (meta: string, q: string) => { const m = meta.replace(/\bFile:/gi, " ").replace(/Files with[^|]*/gi, " "); return JUNK.test(m) || (WILD.test(m) && !WILD.test(q)); };
+  // computer-art backgrounds (neon globes, "digital world", 3D renders) and posed single-person shots are not news B-roll
+  const STYLE = /abstract|futuristic|3d render|\brender(?:ing|ed)?\b|\bcgi\b|neon|cyber|hologra|digital art|digital world|fantasy|sci-?fi|galaxy|planet|outer space|wallpaper|background|bokeh|particles|glowing lines/i;
+  const POSED = /portrait|selfie|posing|headshot|\bmodel\b|fashion|beauty|^\s*(?:a |an )?(?:young |smiling |happy |beautiful )?(?:woman|man|girl|boy|lady|guy|person)\b/i;
+  const PEOPLEQ = /people|person|woman|women|man\b|men\b|crowd|official|worker|student|farmer|doctor|nurse|teacher|portrait/i;
+  const offTopic = (meta: string, q: string) => { const m = meta.replace(/\bFile:/gi, " ").replace(/Files with[^|]*/gi, " "); return JUNK.test(m) || STYLE.test(m) || (POSED.test(m) && !PEOPLEQ.test(q)) || (WILD.test(m) && !WILD.test(q)); };
   const STALE = /black.?and.?white|\bb&w\b|\bb\/w\b|monochrome|grayscale|greyscale|sepia|vintage|retro|antique|histor|archiv|\bold\b|1[89]\d\d|\b200[0-9]\b|world war|\bwar\b|soldier|military|army|troop|weapon|rifle|tank\b|battle|museum|postcard|engraving|painting|drawing|illustration|map of/i;
   async function getJSON(url: string, h: Record<string, string> = {}) {
     const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json", ...h }, signal: AbortSignal.timeout(12000) });
