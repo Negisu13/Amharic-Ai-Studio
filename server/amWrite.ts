@@ -173,7 +173,19 @@ export function registerAmWrite(app: Express, ctx: Ctx) {
       const g = await gather(b);
       if (!g.title) return res.status(400).json({ message: "ዜና አልተመረጠም።" });
       // ---------------- GATE 1: enough verified full text (≥150 words) or nothing is written at all
-      if (g.pulled < 150) return res.status(422).json({ message: BLOCKED, blocked: true, article: { full: false, pulledWords: g.pulled, primaryWords: g.primaryWords, sources: g.sources } });
+      // A story picked with «ጻፍ» from our own verified newsroom feed is itself the verified source: when its full article
+      // can't be read (paywall, blocked site, exclusive report that nobody else carries), its feed headline + summary
+      // (and any part of the article that was read) are the material — a short script, attributed to that outlet.
+      let feedOnly = false;
+      if (g.pulled < 150) {
+        const st = b.story || {}, fromFeed = !!(st.id || st.badge) && !!String(st.url || "").trim();
+        const sumW = wordCount(g.summary || "");
+        if (fromFeed && (sumW >= 12 || g.pulled >= 40)) {
+          if (sumW >= 12 && !g.texts.some((t) => t.text.includes(String(g.summary).slice(0, 50)))) g.texts.unshift({ name: g.name, text: `${g.title}\n${g.summary}`, official: false, words: sumW });
+          g.pulled = g.texts.reduce((n, t) => n + t.words, 0); feedOnly = true;
+          const ps = g.sources.find((x) => x.role === "primary"); if (ps && ps.words < 60) { ps.words = sumW; ps.method = "verified newsroom feed (headline + summary)"; ps.status = "short"; }
+        } else return res.status(422).json({ message: BLOCKED, blocked: true, article: { full: false, pulledWords: g.pulled, primaryWords: g.primaryWords, sources: g.sources } });
+      }
       const fullSources = g.texts.length || 1; // every source whose text was cross-checked
       const allTexts = g.texts.map((t) => t.text);
       const facts = dateFacts([g.title, ...allTexts], g.at || undefined), table = dateTable(facts), srcDays = sourceWeekdays([g.title, ...allTexts]);
@@ -188,7 +200,7 @@ export function registerAmWrite(app: Express, ctx: Ctx) {
       let budget = 16_000;
       const blocks = g.texts.map((t, i) => { const part = t.text.slice(0, Math.max(1500, i === 0 ? 9_000 : Math.floor(budget / 2))); budget -= part.length; return `SOURCE ${i + 1}${t.official ? " (OFFICIAL — wins when sources differ)" : ""} — ${t.name}\n${part}`; });
       const material = blocks.join("\n\n");
-      const lengthRule = `LENGTH: there is NO time limit. The length must follow the depth of the material. Cover every key fact, number, name, date, reason, background point and official/expert statement — do not skip any. A long analysis becomes a long script (2, 3, 4 minutes or more is fine); a short report stays short. As a rough guide the script is often 40–70% of the main article's length, but completeness decides, never a target.`;
+      const lengthRule = feedOnly ? `LENGTH: the full article could not be opened, so the material is the verified newsroom item's own headline and summary${g.texts.length > 1 ? " (plus the parts that could be read)" : ""}. Write a SHORT, complete script — hook, about 3–6 body sentences and the cta — using ONLY these facts. Never add background, numbers, names, dates or quotes that are not in the material; do not pad.` : `LENGTH: there is NO time limit. The length must follow the depth of the material. Cover every key fact, number, name, date, reason, background point and official/expert statement — do not skip any. A long analysis becomes a long script (2, 3, 4 minutes or more is fine); a short report stays short. As a rough guide the script is often 40–70% of the main article's length, but completeness decides, never a target.`;
       const prompt = `Write an Amharic TV news script (Ge'ez script) for a vertical news video, from the source material below.
 Headline: "${g.title}" — primary source: ${g.name}${g.at ? `, published ${g.at}` : ""}.
 Studio style: ${studio === "panel" ? `a two-anchor TV news desk; anchor A presents like ${NEWS_ANCHOR.replace(/^an /, "")}; anchor B adds context from the material; they take turns` : NEWS_ANCHOR}.
@@ -365,7 +377,7 @@ Return JSON: {"title":"short Amharic headline","hook":"...","body":["...","..."]
         script,
         seconds: Math.max(20, Math.round((scriptWords / 1.9) / 5) * 5), // ≈1.9 spoken Amharic words per second
         article: {
-          full: true, pulledWords: g.pulled, primaryWords: g.primaryWords, scriptWords, sources: g.sources,
+          full: !feedOnly, feedOnly, pulledWords: g.pulled, primaryWords: g.primaryWords, scriptWords, sources: g.sources,
           verified: { sources: fullSources, errors: remaining, fixed: fixed + dropped, notes },
           unverifiedRemoved: dropped, notice: "",
         },

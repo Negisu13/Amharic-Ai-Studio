@@ -2097,6 +2097,7 @@ function ArticleReadNote({ r, seconds }: { r: AmRead; seconds: number }) {
         <span className="font-medium" data-testid="text-verified">{verifiedLine(r)} · {r.pulledWords} ቃላት ተነበዋል → ስክሪፕት {r.scriptWords} ቃላት (≈ {min} ደቂቃ){r.verified?.fixed ? ` · ${r.verified.fixed} ነገሮች በራስ-ሰር ታርመዋል` : ""}</span>
         <button type="button" className="text-primary hover:underline" onClick={() => setOpen(!open)} data-testid="button-article-read-details">{open ? "ደብቅ" : "ምንጮች"}</button>
       </div>
+      {r.feedOnly && <div className="mt-1 text-muted-foreground" data-testid="text-feed-only">ሙሉ ጽሑፉ ስላልተከፈተ ስክሪፕቱ ከተረጋገጠው የቀጥታ የዜና ክፍል ርዕስና ማጠቃለያ ተጽፏል (አጭር ስክሪፕት፣ ምንጩ ተጠቅሷል)።</div>}
       {open && !!r.verified?.notes?.length && (
         <ul className="mt-2 space-y-0.5 text-[#9a7414]" data-testid="list-verified-notes">
           <li className="font-medium">ቀሪ ስህተቶች (በራስ-ሰር ያልታረሙ)፦</li>
@@ -2105,7 +2106,7 @@ function ArticleReadNote({ r, seconds }: { r: AmRead; seconds: number }) {
       )}
       {open && (
         <ul className="mt-2 space-y-1">
-          {r.sources.map((x, i) => <li key={i} className={x.words >= 60 ? "" : "text-muted-foreground"} data-testid={`read-source-${i}`}><b>{x.role === "primary" ? "ዋና" : "ተጨማሪ"}፦ {x.name}</b> {x.badge ? `(${x.badge})` : ""} — {x.words >= 60 ? `${x.words} ቃላት · ተጣርቷል` : "አልተነበበም (አልተጠቀምንበትም)"} <a href={x.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">↗</a></li>)}
+          {r.sources.map((x, i) => <li key={i} className={x.words >= 60 ? "" : "text-muted-foreground"} data-testid={`read-source-${i}`}><b>{x.role === "primary" ? "ዋና" : "ተጨማሪ"}፦ {x.name}</b> {x.badge ? `(${x.badge})` : ""} — {x.words >= 60 ? `${x.words} ቃላት · ተጣርቷል` : r.feedOnly && x.role === "primary" ? "ርዕስና ማጠቃለያ (የተረጋገጠ የዜና ክፍል)" : "አልተነበበም (አልተጠቀምንበትም)"} <a href={x.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">↗</a></li>)}
         </ul>
       )}
     </div>
