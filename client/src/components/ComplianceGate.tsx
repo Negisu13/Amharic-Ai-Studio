@@ -15,7 +15,7 @@ export type GatePayload = {
   aigc?: { uses_ai?: boolean; labeled?: boolean }; thumbnail_text?: string; thumbnail_url?: string;
 };
 type Rule = { rule_id: number; name: string; category: string; platform?: string; status: "PASS" | "FAIL" | "WARN"; reason: string; fix: string; blocking?: boolean };
-type Result = { publish_allowed: boolean; rules: Rule[]; checked_at: string; ai_review: string; audit_id?: number; token?: string };
+type Result = { publish_allowed: boolean; rules: Rule[]; checked_at: string; ai_review: string; ai_error?: string; audit_id?: number; token?: string };
 
 export function ComplianceGate({ module, payload, onToken, aiLabeled, onAiLabeled, usesAI = true, autoFix, compact = false }: {
   module: GateModule; payload: GatePayload | null; onToken: (token: string | null) => void;
@@ -76,7 +76,7 @@ export function ComplianceGate({ module, payload, onToken, aiLabeled, onAiLabele
             {res.publish_allowed ? T("✅ ሁሉም ሕጎች አልፈዋል — ማተም/Export ተፈቅዷል", "✅ All rules passed — publish/export allowed") : T("⛔ ታግዷል — ማተም/Export ተቆልፏል (ማለፍ አይቻልም)", "⛔ Blocked — publish/export is locked (no override)")}
             {" "}· PASS {counts.PASS} · WARN {counts.WARN} · FAIL {counts.FAIL}{res.audit_id ? ` · #${res.audit_id}` : ""}
           </div>
-          {aiGap.length > 0 && <div className="rounded-md border border-red-500/40 bg-background/60 p-2 text-xs" data-testid={`compliance-ai-gap-${module}`}><b className="text-red-600">WARN · {T("AI ግምገማ አልተገኘም", "AI review unavailable")}</b><div>{T(`${aiGap.length} ሕጎች በAI አልተረጋገጡም፤ ስለዚህ ታግዷል (ያለ ማረጋገጫ አይታለፍም)። ጥቂት ቆይተው «እንደገና ፈትሽ»ን ይጫኑ።`, `${aiGap.length} rules could not be verified by the AI layer, so publishing is blocked (nothing passes unverified). Re-check in a moment.`)}</div></div>}
+          {aiGap.length > 0 && <div className="rounded-md border border-red-500/40 bg-background/60 p-2 text-xs" data-testid={`compliance-ai-gap-${module}`}><b className="text-red-600">WARN · {T("AI ግምገማ አልተገኘም", "AI review unavailable")}</b><div>{T(`${aiGap.length} ሕጎች በAI አልተረጋገጡም፤ ስለዚህ ታግዷል (ያለ ማረጋገጫ አይታለፍም)። ጥቂት ቆይተው «እንደገና ፈትሽ»ን ይጫኑ።`, `${aiGap.length} rules could not be verified by the AI layer, so publishing is blocked (nothing passes unverified). Re-check in a moment.`)}</div>{res?.ai_error && <div className="mt-1 font-mono text-[11px] text-muted-foreground" data-testid={`compliance-ai-error-${module}`}>{T("ምክንያት", "Reason")}: {res.ai_error}</div>}</div>}
           {bad.map((r) => (
             <div key={r.rule_id} className="rounded-md border border-border bg-background/60 p-2 text-xs" data-testid={`compliance-rule-${module}-${r.rule_id}`}>
               <b className={color(r.status)}>{r.status}{r.blocking ? T(" · ያግዳል", " · blocks") : T(" · ምክር", " · advisory")} · {r.platform || "TikTok"} {T("ሕግ", "rule")} {r.rule_id} — {r.name}</b>

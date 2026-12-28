@@ -109,6 +109,39 @@ export async function geminiText(system: string, prompt: string): Promise<string
   throw lastQuota || new Error("Gemini ምላሽ አልሰጠም");
 }
 
+/** Strict JSON call (Heal Patrol): JSON mode, a large output budget, low temperature, no cache (a bad answer is never
+ *  replayed), next Flash model on quota/timeout. Throws a SHORT technical reason ("429 quota …", "timeout", "cut off
+ *  (MAX_TOKENS)", "blocked by Gemini safety", "JSON parse error") so the creator can see what happened. */
+export async function geminiJSON(system: string, prompt: string, opts: { maxTokens?: number; timeoutMs?: number } = {}): Promise<any> {
+  const why: string[] = []; let last = "no Gemini model available";
+  for (const model of TEXT_FALLBACKS) {
+    if ((coolUntil.get(model) || 0) > Date.now()) { last = `429 quota (${model} cooling down)`; why.push(last); continue; }
+    try {
+      await pace();
+      const j = await generate(model, {
+        systemInstruction: system ? { parts: [{ text: system }] } : undefined,
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.2, maxOutputTokens: opts.maxTokens ?? 16384, responseMimeType: "application/json" },
+        // a policy reviewer must be able to READ news about crime or conflict; only clearly harmful content is withheld
+        safetySettings: ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"].map((category) => ({ category, threshold: "BLOCK_ONLY_HIGH" })),
+      }, opts.timeoutMs ?? 90000);
+      const cand = j?.candidates?.[0], finish = String(cand?.finishReason || ""), block = String(j?.promptFeedback?.blockReason || "");
+      const text = parts(j).map((p: any) => p.text || "").join("").trim();
+      if (!text) { last = block || finish === "SAFETY" ? `blocked by Gemini safety (${block || finish}, ${model})` : `empty answer (${finish || "no text"}, ${model})`; why.push(last); continue; }
+      try { return JSON.parse(text); } catch { /* try the outer object */ }
+      const a = text.indexOf("{"), b = text.lastIndexOf("}");
+      if (a >= 0 && b > a) { try { return JSON.parse(text.slice(a, b + 1)); } catch { /* fall through */ } }
+      last = finish === "MAX_TOKENS" ? `answer cut off (MAX_TOKENS, ${model})` : `JSON parse error (${model}, ${text.length} chars)`; why.push(last);
+    } catch (e: any) {
+      if (e instanceof QuotaError) { last = `429 quota (${model}, retry in ${e.retryAfter}s)`; if (e.retryAfter > 20) coolUntil.set(model, Date.now() + Math.min(e.retryAfter, 3600) * 1000); why.push(last); continue; }
+      if (e?.name === "AbortError") { last = `timeout (${model})`; why.push(last); continue; }
+      if (/not found|is not supported|404/i.test(String(e?.message))) { last = `model not found (${model})`; why.push(last); continue; }
+      last = `${String(e?.message || e).slice(0, 100)} (${model})`; why.push(last);
+    }
+  }
+  throw new Error(why.length ? why.join(" · ") : last);
+}
+
 function pcmToWav(pcm: Buffer, rate = 24000, channels = 1, bits = 16): Buffer {
   const h = Buffer.alloc(44);
   h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVE", 8);

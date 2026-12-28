@@ -28,7 +28,7 @@ export type GateInput = {
   /** kept for older callers: Mizan Desk hand-off material (no TikTok title/caption/hook of its own) */
   handoff?: boolean;
 };
-export type GateResult = { module: Module; ref: string; publish_allowed: boolean; platforms: Platform[]; rules: RuleResult[]; checked_at: string; content_hash: string; ai_review: "done" | "unavailable"; audit_id?: number; token?: string };
+export type GateResult = { module: Module; ref: string; publish_allowed: boolean; platforms: Platform[]; rules: RuleResult[]; checked_at: string; content_hash: string; ai_review: "done" | "unavailable"; ai_error?: string; audit_id?: number; token?: string };
 
 type RuleDef = [number, string, string, Platform];
 export const CORE_RULES: RuleDef[] = [
@@ -245,10 +245,13 @@ function deterministic(x: GateInput): Map<number, RuleResult> {
 // ---------------- AI review (one call; can only make a rule stricter) ----------------
 type LlmJSON = (sys: string, prompt: string) => Promise<any>;
 type Vision = (data: Buffer, mime: string, system: string, prompt: string) => Promise<string>;
-let LLM: LlmJSON | null = null; let VISION: Vision | null = null; let MEDIA_DIR = "";
+let LLM: LlmJSON | null = null; let STRICT: LlmJSON | null = null; let VISION: Vision | null = null; let MEDIA_DIR = "";
 const SEMANTIC = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 18, 19, 21, 24, 25, 27, 28];
+let lastAiError = "";
 async function aiReview(x: GateInput, extra: PromotedRule[]): Promise<Map<number, { status: Status; reason: string; fix: string }> | null> {
-  if (!LLM) return null;
+  lastAiError = "";
+  const call = STRICT || LLM;
+  if (!call) { lastAiError = "AI is not configured"; return null; }
   const text = [`TITLE: ${x.title || ""}`, `HOOK: ${x.hook || ""}`, `SCRIPT: ${String(x.script || "").slice(0, 6000)}`, `CAPTION: ${x.caption || ""} ${(x.hashtags || []).join(" ")}`, x.thumbnail_text ? `THUMBNAIL TEXT: ${x.thumbnail_text}` : ""].join("\n");
   const ids = [...SEMANTIC, ...extra.map((r) => r.id)];
   const list = [...SEMANTIC.map((id) => `${id}. [${ruleDef(id)[3]}] ${ruleDef(id)[1]}`), ...extra.map((r) => `${r.id}. [${r.platform} — policy update] ${r.name}: ${r.description}`)].join("\n");
@@ -259,16 +262,21 @@ ${list}
 IMPORTANT: neutral factual REPORTING about crime, conflict, deaths, disasters, elections, abuse cases or court rulings is allowed (PASS). Mark FAIL only when the content itself threatens, incites, glorifies, instructs, recruits, sexualises, harasses, shows graphic detail, deceives voters, sells regulated goods, runs a scam, reposts someone else's work without transformation, or baits engagement ("share if…", "comment YES"). Rule 25 concerns only the first ~15 seconds (title + first sentences). Use WARN for borderline wording that should be softened. When unsure, PASS.
 ${text}
 Return JSON: {"rules":[{"rule_id":1,"status":"PASS|WARN|FAIL","reason":"short reason (in ${x.lang === "am" ? "Amharic" : "English"})","fix":"short fix"}]} — one entry per listed rule.`;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // first try + up to 2 retries with a short backoff; every failure keeps its short technical reason
+  const waits = [0, 1500, 4000];
+  for (let attempt = 0; attempt < waits.length; attempt++) {
+    if (waits[attempt]) await new Promise((r) => setTimeout(r, waits[attempt]));
     try {
-      const o = await LLM("You review short videos and articles for platform policy compliance. Answer with JSON only.", prompt);
+      const o = await call("You review short videos and articles for platform policy compliance. Answer with JSON only.", prompt + (attempt ? "\nReturn compact JSON only — keep every reason and fix under 12 words." : ""));
       const m = new Map<number, { status: Status; reason: string; fix: string }>();
       for (const r of Array.isArray(o?.rules) ? o.rules : []) {
         const id = Number(r?.rule_id), st = String(r?.status || "").toUpperCase();
         if (ids.includes(id) && (st === "PASS" || st === "WARN" || st === "FAIL")) m.set(id, { status: st as Status, reason: String(r?.reason || "").slice(0, 240), fix: String(r?.fix || "").slice(0, 240) });
       }
-      if (m.size >= ids.length * 0.8) return m;
-    } catch { /* retry once */ }
+      if (m.size >= ids.length * 0.8) { lastAiError = ""; return m; }
+      lastAiError = `incomplete answer: ${m.size}/${ids.length} rules`;
+    } catch (e: any) { lastAiError = String(e?.message || e).replace(/\s+/g, " ").slice(0, 160); }
+    console.error(`[heal-patrol] AI review attempt ${attempt + 1} failed: ${lastAiError}`);
   }
   return null;
 }
@@ -294,6 +302,7 @@ export async function runCompliance(x: GateInput, opts: { ai?: boolean } = {}): 
   const det = deterministic(x);
   const useAI = opts.ai !== false;
   const [ai, th] = useAI ? await Promise.all([aiReview(x, extra), thumbReview(x)]) : [null, null];
+  const aiError = useAI && !ai ? lastAiError || "no answer" : "";
   const am = x.lang === "am";
   const defs: RuleDef[] = [...CORE_RULES, ...extra.map((r) => [r.id, r.name, "Promoted policy update", r.platform] as RuleDef)];
   const rules: RuleResult[] = defs.map(([id, name, category, platform]) => {
@@ -310,7 +319,7 @@ export async function runCompliance(x: GateInput, opts: { ai?: boolean } = {}): 
   });
   const publish_allowed = !rules.some((r) => r.blocking);
   const content_hash = crypto.createHash("sha256").update(JSON.stringify([x.module, x.ref, x.title, x.hook, x.script, x.caption, x.hashtags, x.thumbnail_text, x.aigc, x.commercial])).digest("hex");
-  return { module: x.module, ref: String(x.ref || ""), publish_allowed, platforms: ["TikTok", "YouTube", "Facebook"], rules, checked_at: new Date().toISOString(), content_hash, ai_review: !useAI ? "unavailable" : ai ? "done" : "unavailable" };
+  return { module: x.module, ref: String(x.ref || ""), publish_allowed, platforms: ["TikTok", "YouTube", "Facebook"], rules, checked_at: new Date().toISOString(), content_hash, ai_review: !useAI ? "unavailable" : ai ? "done" : "unavailable", ...(aiError ? { ai_error: aiError } : {}) };
 }
 /** quick code-only screen of the text that is actually being sent out (no AI call): any FAIL blocks */
 export function screenOutgoing(x: { title?: string; caption?: string; hashtags?: string[]; lang?: "am" | "en" }): RuleResult[] {
@@ -385,8 +394,8 @@ async function saveAudit(x: GateInput, r: GateResult): Promise<number> {
 const clip = (v: any, n: number) => String(v ?? "").slice(0, n);
 /** run the gate and store the audit row (used by server-side paths such as Auto-Pilot) */
 export async function screen(x: GateInput): Promise<GateResult> { const r = await runCompliance(x); r.audit_id = await saveAudit(x, r); return r; }
-export function registerCompliance(app: Express, deps: { llmJSON: LlmJSON; vision?: Vision; media?: string }) {
-  LLM = deps.llmJSON; VISION = deps.vision || null; MEDIA_DIR = deps.media || ""; void db();
+export function registerCompliance(app: Express, deps: { llmJSON: LlmJSON; strictJSON?: LlmJSON; vision?: Vision; media?: string }) {
+  LLM = deps.llmJSON; STRICT = deps.strictJSON || null; VISION = deps.vision || null; MEDIA_DIR = deps.media || ""; void db();
   app.post("/api/compliance/check", async (req, res) => {
     const b = req.body || {};
     const module = (MODULES.filter((m) => m !== "auto_pilot")).includes(b.module) ? (b.module as Module) : null;
