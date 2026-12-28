@@ -16,7 +16,7 @@ import { NewsroomPanel, type NewsStory } from "@/components/NewsroomPanel";
 import { buildProof, copyProof, downloadProof, proofFilename, statusLabel } from "@/lib/globalProof";
 import { PublishToSite, siteCategory } from "@/components/PublishToSite";
 import { ViralDirectorPanel, originalityOk } from "@/components/ViralDirectorPanel";
-import { useViralAssets, viralOn, drawViralStage, drawViralTop, viralVideoAt, cutTimes, playSfx, sfxBed } from "@/lib/viralRender";
+import { useViralAssets, viralOn, drawViralStage, drawViralTop, viralVideoAt, sfxBed } from "@/lib/viralRender";
 import { authHeaders } from "@/lib/queryClient";
 import {
   GLOBAL_ANCHORS, GLOBAL_BRAND, GLOBAL_LENGTHS, GLOBAL_BACKDROPS, GLOBAL_CATEGORIES, lengthLabel, fmtSec, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
@@ -661,7 +661,7 @@ export default function GlobalStudio() {
   function stop() {
     cancelExport.current = true;
     const r = run.current; if (!r) return;
-    cancelAnimationFrame(r.raf); audio.current?.pause(); recAudio.current?.pause(); syncMedia(0, false);
+    cancelAnimationFrame(r.raf); audio.current?.pause(); recAudio.current?.pause(); sfxEl.current?.pause(); syncMedia(0, false);
     if (r.rec && r.rec.state !== "inactive") r.rec.stop();
     run.current = null; setPlaying(""); paint(0, false);
   }
@@ -691,14 +691,19 @@ export default function GlobalStudio() {
       };
       rec.start(1000);
     }
+    // Viral Director sounds in the preview: rendered once (offline) and played as a second track beside the voice —
+    // no live AudioContext is opened during playback (on Android that can take the voice's audio focus and stop the preview)
+    sfxEl.current?.pause(); sfxEl.current = null;
+    if (!record && viralOn(live.current.vData) && live.current.vData.viral?.sfx) {
+      try { const bed = await sfxBed(live.current.vData.viral, live.current.dur, null); if (bed) { const a2 = new Audio(URL.createObjectURL(bed)); a2.preload = "auto"; sfxEl.current = a2; } } catch { /* sounds are optional */ }
+    }
     el.currentTime = 0;
     try { await el.play(); } catch (e: any) { toast({ title: "Tap Preview again to start the sound", description: String(e?.message || e) }); }
     const t0 = performance.now();
-    const cuts = record ? [] : cutTimes(live.current.vData.viral); let lastT = 0;
+    const fx = sfxEl.current; if (fx) { try { fx.currentTime = el.currentTime; void fx.play().catch(() => {}); } catch { /* ignore */ } }
     const loop = () => {
       const t = el.currentTime;
-      for (const c of cuts) if (c.t > lastT && c.t <= t) { try { sfxAc.current ||= new AudioContext(); playSfx(sfxAc.current, [sfxAc.current.destination], c.kind); } catch { /* no audio */ } }
-      lastT = t;
+      if (fx && !fx.paused && Math.abs(fx.currentTime - t) > 0.3) { try { fx.currentTime = t; } catch { /* ignore */ } }
       const end = el.ended || (performance.now() - t0 > (live.current.dur + 8) * 1000);
       syncMedia(t, true);
       paint(t, true);
@@ -708,7 +713,7 @@ export default function GlobalStudio() {
     run.current = { raf: requestAnimationFrame(loop), t0, rec };
     setPlaying(record ? "rec" : "play");
   }
-  const sfxAc = useRef<AudioContext | null>(null);
+  const sfxEl = useRef<HTMLAudioElement | null>(null);
   useEffect(() => () => stop(), []);
   // Preview: Mizan intro → news → Mizan outro (export already gets the same clip from the server)
   const bumper = useBumper();
