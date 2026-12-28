@@ -135,7 +135,8 @@ function drawMap(ctx: Ctx, W: number, H: number, u: number, v: ViralSettings, en
 // ---------------------------------------------------------------- figure card / editorial card
 function drawGraphic(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: ViralSettings, FONT: string, accent: string) {
   cardBg(ctx, W, H, u);
-  const m = stripDates(b.text || "").match(/[$€£]?\s?\d[\d,.]*\s*(?:%|በመቶ|ሚሊዮን|ቢሊዮን|million|billion)?(?:\s*(?:ብር|ዶላር|ETB|USD))?/i);
+  const plain = stripDates(b.text || "").replace(/\s+/g, " ");
+  const m = plain.match(/\d[\d,.]*\s*(?:እስከ|to|-|–)\s*\d[\d,.]*\s*(?:%|በመቶ|percent|ሚሊዮን|ቢሊዮን|million|billion)?(?:\s*(?:ብር|ዶላር|ETB|USD))?/i) || plain.match(/[$€£]?\s?\d[\d,.]*\s*(?:%|በመቶ|ሚሊዮን|ቢሊዮን|million|billion)?(?:\s*(?:ብር|ዶላር|ETB|USD))?/i);
   const fig = (m?.[0] || "").trim();
   const e = ease(u / 0.6), cnt = clamp01(u / 1.3);
   ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -148,11 +149,12 @@ function drawGraphic(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v:
     ctx.restore(); return;
   }
   const nm = fig.match(/\d[\d,.]*/)?.[0] || "", raw = Number(nm.replace(/,/g, "")), dec = (nm.split(".")[1] || "").length;
-  const shown = Number.isFinite(raw) && raw > 0 && !/^\d{4}$/.test(nm) ? fig.replace(nm, (raw * cnt).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec })) : fig;
+  const isRange = /እስከ|to|-|–/i.test(fig.replace(/^[$€£]/, ""));
+  const shown = Number.isFinite(raw) && raw > 0 && !isRange && !/^\d{4}$/.test(nm) ? fig.replace(nm, (raw * cnt).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec })) : fig;
   const fs = fitFont(ctx, shown, 900, 130, 54, W - 80, FONT);
   ctx.font = `900 ${fs}px ${FONT}`; ctx.fillStyle = accent; ctx.fillText(shown, W / 2, H * 0.3 + 20 * (1 - e));
-  const ws = String(b.text || "").split(/\s+/), fi = ws.findIndex((w) => /\d/.test(w));
-  let j = fi + 1; while (j < ws.length && fig.includes(ws[j].replace(/[።፣፤,;:!?]+$/, ""))) j++;
+  const ws = plain.split(/\s+/).filter(Boolean), fi = ws.findIndex((w) => /\d/.test(w));
+  let j = fi + 1; while (j < ws.length && (fig.includes(ws[j].replace(/[።፣፤,;:!?]+$/, "")) || /\d/.test(ws[j]))) j++;
   const ctxt = fi >= 0 ? ws.slice(j, j + 3).join(" ").replace(/[።፣፤,;:!?]+.*$/, "") : "";
   if (ctxt && !fig.includes(ctxt)) { ctx.font = `700 40px ${FONT}`; ctx.fillStyle = "#fff"; ctx.globalAlpha = clamp01((u - 0.4) / 0.5); ctx.fillText(ctxt, W / 2, H * 0.4); }
   ctx.restore();
@@ -224,7 +226,8 @@ function drawQuote(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: V
 }
 /** Stat: a ring fills to the percentage (or a bar for a big number), the number counts up */
 function drawStat(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: ViralSettings, FONT: string, accent: string) {
-  const st = cardOf(b, v).stat; if (!st) return drawGraphic(ctx, W, H, u, b, v, FONT, accent);
+  let st = cardOf(b, v).stat; if (!st) return drawGraphic(ctx, W, H, u, b, v, FONT, accent);
+  if (!st.range) { const dr = deriveCard("stat", b.text || "")?.stat; if (dr?.range && dr.value === st.value) st = { ...st, range: dr.range }; } // plans made before ranges
   cardBg(ctx, W, H, u, "navy");
   ctx.save(); tag(ctx, lab(v).stat, W / 2, H * 0.15, ease(u / 0.6), FONT);
   const p = clamp01((u - 0.3) / 1.3), cx = W / 2, cy = H * 0.31, R = 150;
@@ -234,7 +237,8 @@ function drawStat(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: Vi
     ctx.strokeStyle = accent; ctx.beginPath(); ctx.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * st.value * easeIO(p)) / 100); ctx.stroke();
     ctx.lineCap = "butt";
     ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = `900 86px ${FONT}`;
-    ctx.fillText(`${Math.round(st.value * easeIO(p))}%`, cx, cy + 4);
+    const big = st.range && p >= 0.99 ? st.range : `${Math.round(st.value * easeIO(p))}%`;
+    ctx.font = `900 ${fitFont(ctx, big, 900, 86, 50, R * 1.6, FONT)}px ${FONT}`; ctx.fillText(big, cx, cy + 4);
     // remaining share as a thin bar underneath
     const bw = W - 160, by = cy + R + 70;
     ctx.fillStyle = "rgba(255,255,255,0.12)"; rr(ctx, 80, by, bw, 18, 9); ctx.fill();
@@ -245,7 +249,7 @@ function drawStat(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: Vi
     const fs = fitFont(ctx, txt, 900, 110, 50, W - 80, FONT); ctx.font = `900 ${fs}px ${FONT}`; ctx.fillText(txt, cx, cy);
   }
   ctx.font = `700 34px ${FONT}`; ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.globalAlpha = clamp01((u - 0.6) / 0.4);
-  wrap(ctx, st.label, W - 120).slice(0, 2).forEach((l, k) => ctx.fillText(l, cx, cy + R + 140 + k * 42));
+  wrap(ctx, String(st.label || "").replace(/^\s*(?:%|በመቶ|percent|per ?cent)\s*/i, ""), W - 120).slice(0, 2).forEach((l, k) => ctx.fillText(l, cx, cy + R + 140 + k * 42));
   ctx.restore();
 }
 function drawCard(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: ViralSettings, FONT: string, accent: string) {

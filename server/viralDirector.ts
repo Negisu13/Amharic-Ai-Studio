@@ -7,7 +7,7 @@ import type { Express, Request, Response } from "express";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
-import { makeBeats, rotateLayouts, clipBeats, topicKeys, overlap, cardsFor, NANO_COST, type ViralBeat, type ViralLayout, type CardData } from "@shared/viralPlan";
+import { makeBeats, rotateLayouts, clipBeats, topicKeys, overlap, cardsFor, NANO_COST, type ViralBeat, type ViralLayout, type CardData, sameUnit, deriveCard } from "@shared/viralPlan";
 
 type Ctx = {
   llmJSON: (s: string, p: string) => Promise<any>; fail: (res: Response, e: any) => void; MEDIA: string;
@@ -47,8 +47,9 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
       const cardOk = (L: ViralLayout, c: any, text: string): CardData | undefined => {
         if (!c || typeof c !== "object") return undefined;
         const has = (s: any) => { const n = String(s || "").match(/\d[\d,.]*/)?.[0]; return !n || text.replace(/,/g, "").includes(n.replace(/,/g, "")); };
+        if (L === "stat") { const dr = deriveCard("stat", text, lang); if (dr?.stat?.range) return dr; } // "30 እስከ 35 በመቶ" stays a range
         if (L === "stat" && c.stat && Number.isFinite(+c.stat.value) && has(c.stat.value)) return { stat: { value: Math.max(0, Math.min(100, +c.stat.value)), label: clean(c.stat.label, 60), unit: "%", pct: true } };
-        if (L === "compare" && c.compare?.a && c.compare?.b && has(c.compare.a.value) && has(c.compare.b.value)) return { compare: { title: clean(c.compare.title, 40), a: { label: clean(c.compare.a.label, 40), value: clean(c.compare.a.value, 24) }, b: { label: clean(c.compare.b.label, 40), value: clean(c.compare.b.value, 24) } } };
+        if (L === "compare" && c.compare?.a && c.compare?.b && has(c.compare.a.value) && has(c.compare.b.value) && sameUnit(String(c.compare.a.value), String(c.compare.b.value))) return { compare: { title: clean(c.compare.title, 40), a: { label: clean(c.compare.a.label, 40), value: clean(c.compare.a.value, 24) }, b: { label: clean(c.compare.b.label, 40), value: clean(c.compare.b.value, 24) } } };
         if (L === "timeline" && Array.isArray(c.timeline?.steps) && c.timeline.steps.length >= 2) return { timeline: { steps: c.timeline.steps.slice(0, 4).map((s: any) => ({ when: clean(s.when, 30), what: clean(s.what, 40) })) } };
         if (L === "quote" && c.quote?.text) return { quote: { text: clean(c.quote.text, 120), by: clean(c.quote.by, 40) } };
         return undefined;
@@ -75,6 +76,10 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
   const photoSeen = new Set<string>();
   const BROAD = ["modern city Africa", "modern office", "documents laptop", "Addis Ababa", "modern building", "busy street Africa", "business meeting Africa", "city skyline night", "technology screen", "government building modern"];
   // old, archival, monochrome or military pictures are never what a current news story needs
+  // pictures that are mostly text / screens / graphics are never news photos
+  const JUNK = /screen.?shot|screen.?capture|\btext\b|file ?path|file ?name|quicktime|software|interface|\bcode\b|source code|font|typograph|diagram|chart|graph\b|infographic|\blogo|\bicon|clip.?art|vector|scan\b|scanned|document page|page \d|letter\b|signage|poster|banner|meme|qr code|keyboard shortcut/i;
+  const WILD = /zebra|giraffe|lion\b|lions\b|elephant|leopard|cheetah|antelope|gazelle|wildebeest|hippo|rhino|monkey|baboon|gorilla|chimp|wildlife|safari|savanna|animal|bird\b|birds\b|cattle|cow\b|cows\b|goat|sheep|camel|donkey|horse/i;
+  const offTopic = (meta: string, q: string) => { const m = meta.replace(/\bFile:/gi, " ").replace(/Files with[^|]*/gi, " "); return JUNK.test(m) || (WILD.test(m) && !WILD.test(q)); };
   const STALE = /black.?and.?white|\bb&w\b|\bb\/w\b|monochrome|grayscale|greyscale|sepia|vintage|retro|antique|histor|archiv|\bold\b|1[89]\d\d|\b200[0-9]\b|world war|\bwar\b|soldier|military|army|troop|weapon|rifle|tank\b|battle|museum|postcard|engraving|painting|drawing|illustration|map of/i;
   async function getJSON(url: string, h: Record<string, string> = {}) {
     const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json", ...h }, signal: AbortSignal.timeout(12000) });
@@ -84,11 +89,11 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
   async function candidates(q: string, why: string[]): Promise<{ url: string; alt?: string; from: string }[]> {
     const out: { url: string; alt?: string; from: string }[] = [], e = encodeURIComponent(q);
     if (process.env.PEXELS_API_KEY) {
-      try { const j = await getJSON(`https://api.pexels.com/v1/search?query=${e}&orientation=portrait&per_page=10`, { Authorization: process.env.PEXELS_API_KEY }); for (const p of j.photos || []) out.push({ url: p.src?.portrait || p.src?.large, from: "pexels" }); }
+      try { const j = await getJSON(`https://api.pexels.com/v1/search?query=${e}&orientation=portrait&per_page=10`, { Authorization: process.env.PEXELS_API_KEY }); for (const p of j.photos || []) { if (offTopic(String(p.alt || ""), q)) continue; out.push({ url: p.src?.portrait || p.src?.large, from: "pexels" }); } }
       catch (x: any) { why.push(`pexels: ${x?.message || x}`); }
     }
     if (!out.length && process.env.PIXABAY_API_KEY) {
-      try { const j = await getJSON(`https://pixabay.com/api/?key=${process.env.PIXABAY_API_KEY}&q=${e}&image_type=photo&safesearch=true&per_page=12`); for (const h of j.hits || []) out.push({ url: h.largeImageURL || h.webformatURL, from: "pixabay" }); }
+      try { const j = await getJSON(`https://pixabay.com/api/?key=${process.env.PIXABAY_API_KEY}&q=${e}&image_type=photo&safesearch=true&per_page=12`); for (const h of j.hits || []) { if (offTopic(String(h.tags || ""), q)) continue; out.push({ url: h.largeImageURL || h.webformatURL, from: "pixabay" }); } }
       catch (x: any) { why.push(`pixabay: ${x?.message || x}`); }
     }
     if (!out.length) {
@@ -96,7 +101,7 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
         const j = await getJSON(`https://api.openverse.org/v1/images/?q=${e}&license=cc0,pdm&category=photograph&mature=false&page_size=30`);
         for (const r of j.results || []) {
           const tags = (r.tags || []).map((t: any) => t?.name || "").join(" ");
-          if (STALE.test(`${r.title || ""} ${tags}`)) continue;
+          if (STALE.test(`${r.title || ""} ${tags}`) || offTopic(`${r.title || ""} ${tags}`, q)) continue;
           if (r.height && r.width && Math.max(r.width, r.height) < 900) continue; // low resolution
           out.push({ url: r.url, alt: r.thumbnail, from: "openverse" });
         }
@@ -113,7 +118,7 @@ All on-screen words (card labels, place name, poll) are in ${LANGN}.\nThe "beats
           if ((ii.width || 0) < 1000) continue;
           const md = ii.extmetadata || {}, when = String(md.DateTimeOriginal?.value || md.DateTime?.value || ""), yr = Number((when.match(/(19|20)\d\d/) || [])[0] || 0);
           if (yr && yr < 2012) continue; // recent photos only
-          if (STALE.test(`${pg.title || ""} ${md.Categories?.value || ""} ${md.ImageDescription?.value || ""}`)) continue;
+          if (STALE.test(`${pg.title || ""} ${md.Categories?.value || ""} ${md.ImageDescription?.value || ""}`) || offTopic(`${pg.title || ""} ${md.Categories?.value || ""} ${md.ImageDescription?.value || ""}`, q)) continue;
           out.push({ url: ii.thumburl || ii.url, from: "wikimedia" });
         }
         if (!out.length) why.push(`wikimedia: 0 for "${q}"`);

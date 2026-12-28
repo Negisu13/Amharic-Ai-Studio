@@ -9,7 +9,7 @@ export type CardData = {
   compare?: { title?: string; a: { label: string; value: string }; b: { label: string; value: string } };
   timeline?: { steps: { when: string; what: string }[] };
   quote?: { text: string; by?: string };
-  stat?: { value: number; unit?: string; label: string; pct: boolean };
+  stat?: { value: number; unit?: string; label: string; pct: boolean; range?: string };
 };
 export type ViralBeat = {
   id: string; start: number; end: number; layout: ViralLayout;
@@ -70,6 +70,17 @@ export const stripDates = (s: string) => String(s || "")
   .replace(/[^\s\d]*\d{1,2}\s*(?:ቀን|ኛው|th\b|st\b|nd\b|rd\b)/gi, " ")
   .replace(/[^\s\d]*\b(?:1[89]|20)\d\d\b(?:\s*(?:ዓ\.ም\.?|E\.C\.?|G\.C\.?|እ\.ኤ\.አ\.?))?/gi, " ");
 export const hasFigure = (s: string) => NUM.test(stripDates(s));
+/** "money" / "%" / the unit word after the number — a comparison only puts like next to like (no "405 million" vs "$2.5 million") */
+export function unitOf(v: string): string {
+  const s = String(v || "").toLowerCase();
+  if (/%|በመቶ|percent|per ?cent/.test(s)) return "%";
+  if (/[$€£]|ብር|ዶላር|ዩሮ|birr|dollar|euro|usd|etb|eur/.test(s)) return "money";
+  const w = s.replace(/[\d.,\s]+/g, " ").replace(/ሺህ|ሚሊዮን|ቢሊዮን|million|billion|thousand|trillion/g, " ").trim().split(/\s+/)[0] || "";
+  return w;
+}
+export const sameUnit = (a: string, b: string) => unitOf(a) === unitOf(b);
+/** "30 እስከ 35 በመቶ", "30–35%", "30 to 35 percent" */
+const RANGE = /(\d+(?:[.,]\d+)?)\s*(?:እስከ|-|–|to)\s*(\d+(?:[.,]\d+)?)\s*(%|በመቶ|percent)/i;
 
 // ---------------------------------------------------------------- animated cards: what fits a beat, and its content
 const PCT = /(\d+(?:[.,]\d+)?)\s*(?:%|በመቶ|percent)/i;
@@ -84,7 +95,7 @@ export function cardsFor(text: string): CardKind[] {
   // a timeline needs two different moments (two years, or two months) — "ታኅሣሥ 19 ቀን 2019 ዓ.ም." is one date
   const years = new Set((t.match(/(?:1[89]|20)\d\d/g) || [])), months = (t.match(new RegExp(MONTHS, "gi")) || []).length;
   if (years.size >= 2 || months >= 2) out.push("timeline");
-  if ((stripDates(t).match(NUMS) || []).filter((x) => /\d/.test(x)).length >= 2) out.push("compare");
+  if ((stripDates(t).match(NUMS) || []).filter((x) => /\d/.test(x)).length >= 2 && deriveCard("compare", t)) out.push("compare");
   if (hasFigure(t)) out.push("graphic");
   out.push("quote"); // a bold headline / quote card fits any beat
   return out;
@@ -94,9 +105,9 @@ const words = (s: string, n: number) => String(s || "").replace(/[«»"“”]/g
 export function deriveCard(kind: ViralLayout, text: string, lang: "am" | "en" = "am"): CardData | undefined {
   let t = String(text || "");
   if (kind === "stat") {
-    const m = t.match(PCT); if (!m) return undefined;
-    const after = t.slice((m.index || 0) + m[0].length);
-    return { stat: { value: Math.max(0, Math.min(100, parseFloat(m[1].replace(",", ".")))), unit: "%", pct: true, label: words(after, 5) || words(t, 5) } };
+    const r = t.match(RANGE), m = r || t.match(PCT); if (!m) return undefined;
+    const after = t.slice((m.index || 0) + m[0].length), val = parseFloat((r ? r[2] : m[1]).replace(",", "."));
+    return { stat: { value: Math.max(0, Math.min(100, val)), unit: "%", pct: true, label: words(after, 5) || words(t, 5), ...(r ? { range: `${r[1]}–${r[2]}%` } : {}) } };
   }
   if (kind === "timeline") {
     const ms: RegExpExecArray[] = []; const re = new RegExp(DATE.source, "gi"); let m: RegExpExecArray | null;
@@ -115,6 +126,7 @@ export function deriveCard(kind: ViralLayout, text: string, lang: "am" | "en" = 
     const ms: RegExpExecArray[] = []; const re = new RegExp(NUMS.source, "gi"); let mm: RegExpExecArray | null;
     while ((mm = re.exec(t)) && ms.length < 2) { if (/\d/.test(mm[0])) ms.push(mm); if (mm[0] === "") re.lastIndex++; }
     if (ms.length < 2) return undefined;
+    { const u = (x: RegExpExecArray) => x[0] + (t.slice(x.index + x[0].length).match(/^\s*(?:ብር|ዶላር|ዩሮ|ETB|USD|EUR|birr|dollars?)/i)?.[0] || ""); if (!sameUnit(u(ms[0]), u(ms[1]))) return undefined; }
     const CUR = /^\s*(?:ብር|ዶላር|ዩሮ|ETB|USD|EUR|birr|dollars?)/i, STOP = /^(?:ሲሆን|ደግሞ|ደርሷል|ነበር|ነው|ከ|from|to|and|was|is|now|of|the|in)$/i;
     const val = (x: RegExpExecArray) => { const after = t.slice(x.index + x[0].length), c = after.match(CUR); return { v: (x[0].trim() + (c ? " " + c[0].trim() : "")).trim(), end: x.index + x[0].length + (c ? c[0].length : 0) }; };
     const A = val(ms[0]), B = val(ms[1]);
@@ -186,7 +198,8 @@ export function figureMoments(segs: Seg[]): { t: number; text: string }[] {
       // the figure itself (Amharic prefixes such as "በ" / "ከ" dropped) plus its unit or noun: "2.5 ቢሊዮን ብር", "11 ክፍለ ከተሞች"
       let txt = w.replace(/^[^\d$€£]+(?=[$€£]?\d)/, ""); let j = i + 1;
       const UNIT = /^(?:%|በመቶ|ሺህ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|ዞኖች|ወረዳዎች|ETB|USD|EUR|Br\b|birr|dollars?|euros?|million|billion|trillion|thousand|percent|per\s?cent|ኪሎ|ሜትር|ቶን|km|kilometers?|tons?|zones?|districts?|regions?|woredas?|kebeles?|households|people|residents|students|patients|hectares?)/i;
-      while (j < ws.length && j <= i + 2 && UNIT.test(ws[j])) txt += " " + ws[j++];
+      if (/^(?:እስከ|to|-|–)$/i.test(ws[j] || "") && /\d/.test(ws[j + 1] || "")) { txt += " " + ws[j] + " " + ws[j + 1].replace(/[።፣፤,;:!?]+$/, ""); j += 2; } // a range: "30 እስከ 35 በመቶ"
+      while (j < ws.length && j <= i + 3 && UNIT.test(ws[j])) txt += " " + ws[j++];
       const NOT_NOUN = /^(?:እና|ወይም|ደግሞ|ግን|ነው|ናቸው|ነበር|ላይ|ውስጥ|ጋር|ወደ|ብቻ|ያህል|በላይ|በታች|ገደማ|አካባቢ|ሲሆን|and|or|to|of|the|in|on|a|an|at|by|for|from|with|is|are|was|were|has|have|had|will|this|that|as|than)[።፣፤,;:!?]*$/i;
       if (j === i + 1 && j < ws.length && !/\d/.test(ws[j]) && !NOT_NOUN.test(ws[j]) && !/[።፣፤,;:!?]$/.test(w)) txt += " " + ws[j++]; // bare number: add its noun
       txt = txt.replace(/[።፣፤,;:!?"'«»()]+$/g, "").replace(/^[«"'(]+/, "");
