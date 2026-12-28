@@ -7,6 +7,7 @@ import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreens";
 import { drawDeskProps } from "@shared/deskProps";
 import { useBumper } from "./BumperPlayer";
+import { useViralAssets, viralOn, drawViralStage, drawViralTop, viralVideoAt, cutTimes, playSfx, sfxBed } from "@/lib/viralRender";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
 import { presenterId, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, STUDIO_VIDEO, isLockedStudio, stripSource, LIVE_SEATS, PHOTO_DESKS, photoDeskName } from "@/lib/studio";
 
@@ -297,6 +298,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const raf = useRef(0);
   const clock = useRef<{ start: number; running: boolean }>({ start: 0, running: false });
   const [playing, setPlaying] = useState(false);
+  const vAssets = useViralAssets(data); const sfxClock = useRef(0);
   const bg = useImage(backdropUrl(data));
   const pm = data.presenterMode || "auto";
   const wantsStock = pm === "real" || (pm === "auto" && data.studio !== "solo");
@@ -430,6 +432,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     const inClose = !!ctaSeg && t >= ctaSeg.start - 0.15;
     const cyc0 = !hold && !field && d.camera !== false ? shotCycle(t - STUDIO_HOLD) : null;
     const cyc = cyc0 && inClose && cyc0.kind !== "wide" ? { ...cyc0, kind: "anchor" as ShotKind } : cyc0;
+    const vOn = viralOn(d), vRun = clock.current.running || (!!audio.current && !audio.current.paused); // Creative Viral Director plan active
     if (inset.current) {
       const iv = inset.current.v;
       ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
@@ -784,7 +787,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
 
     // full-frame news picture (evidence photo or B-roll) for the "full" shot of the camera plan, cross-faded
     let fullOn = false, keyCardOn = false;
-    if (cyc?.kind === "full") {
+    if (cyc?.kind === "full" && !vOn) { // with a Viral Director plan the beats decide the pictures
       const evI = evList.map((e) => e.img).filter(Boolean) as HTMLImageElement[];
       const brI = imgs.current.broll || [];
       const si = d.segments.findIndex((g) => t >= g.start && t < g.end);
@@ -840,6 +843,15 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         ctx.fillStyle = "#fff"; ctx.textBaseline = "middle";
         kl.forEach((l, j) => ctx.fillText(l, bx + 34, by + 15 + 23 + j * 46));
         ctx.restore();
+      }
+    }
+
+    // Creative Viral Director: this beat's layout (full picture / picture-in-picture / split / map / figure card)
+    if (vOn) {
+      drawViralStage(ctx, { W, H, t, total: tot, d, SC, A: vAssets.current, FONT, playing: vRun, exporting: !!offVoice.current });
+      if (vRun && !offVoice.current && actx.current && d.viral!.sfx) { // live preview: soft cut sounds
+        const lt = sfxClock.current; sfxClock.current = t;
+        if (t > lt && t - lt < 0.5) for (const c of cutTimes(d.viral)) if (c.t > lt && c.t <= t) playSfx(actx.current, [actx.current.destination, ...(dest.current ? [dest.current] : [])], c.kind);
       }
     }
 
@@ -1116,6 +1128,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       ctx.textAlign = "left";
     }
 
+    if (vOn) drawViralTop(ctx, { W, H, t, total: tot, d, SC, A: vAssets.current, FONT, playing: vRun, exporting: !!offVoice.current, safeTop: st });
+
     // progress
     const p = Math.min(1, t / duration());
     ctx.fillStyle = "rgba(255,255,255,0.25)"; ctx.fillRect(0, H - 8, W, 8);
@@ -1389,7 +1403,8 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
           const t = f / fps; f++;
           // the studio film runs at its own frame rate: seek only when its frame changes
           const sv = SC > 1 ? studioVid.current : null, st = Math.floor(t * STUDIO_VIDEO.fps) / STUDIO_VIDEO.fps;
-          await Promise.all([seek(bg, t), seek(imgs.current.vidA, t), seek(imgs.current.vidB, t), seek(sv, st)]);
+          const vv = viralVideoAt(d, t, vAssets.current); // Viral Director clip on screen: exact frame
+          await Promise.all([seek(bg, t), seek(imgs.current.vidA, t), seek(imgs.current.vidB, t), seek(sv, st), seek(vv?.el, vv?.local ?? 0)]);
           const v = env[Math.min(env.length - 1, Math.round(t * fps))] ?? 0;
           offVoice.current = { voice: env.length ? v : -1, level: v * 0.6 };
           draw(t, off);
@@ -1407,6 +1422,9 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     if (m && m.style !== "none") {
       if (m.style === "custom") { if (m.url) music = { url: m.url, gain: (m.volume ?? 0.3) * 0.8 }; }
       else { onProgress(0.8, "ሙዚቃው እየተዘጋጀ ነው…"); music = { wav: await musicWav(m.style, m.volume ?? 0.3, total + adLen), gain: 1 }; }
+    }
+    if (viralOn(d) && aT < 0) { // Viral Director micro-SFX: mixed with the music into one bed
+      try { onProgress(0.82, "የሽግግር ድምጾች እየተጨመሩ ነው…"); const bed = await sfxBed(d.viral, total, music); if (bed) music = { wav: bed, gain: 1 }; } catch { /* keep the music as it was */ }
     }
     return { video: new Blob([muxer.target.buffer], { type: "video/mp4" }), audioUrl: d.audioUrl || "", music, ad: aT >= 0 ? { at: aT, len: adLen, url: sp?.isVideo ? sp.url : undefined } : null };
   }

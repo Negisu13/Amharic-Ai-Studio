@@ -27,7 +27,8 @@ import { registerAmNewsroom } from "./amNewsroom";
 import { registerAmWrite } from "./amWrite";
 import { registerAmEditor } from "./amEditor";
 import { registerAmHeadlines } from "./amHeadlines";
-import { registerCompliance, requireCompliance, requirePublishToken, makeToken } from "./complianceGate";
+import { registerViralDirector } from "./viralDirector";
+import { registerCompliance, requireCompliance, requirePublishToken, makeToken, dbPool } from "./complianceGate";
 import { registerHealPatrol } from "./healPatrol";
 import { registerFeatures, LANGS, scriptJSON, sysFor, speak } from "./features";
 import { registerMizan, categoryPrompt } from "./mizan";
@@ -195,6 +196,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerAvatar(app, { MEDIA, fail, PUB });
   registerAmEditor(app, { llmJSON, fail }); // Amharic page ONLY: 2nd-pass broadcast editor (before the voice, and the «አማርኛውን አርም» button)
   registerAmHeadlines(app, { llmJSON }); // Full Mode ONLY: tap-to-select title / hook suggestions
+  registerViralDirector(app, { llmJSON, fail, MEDIA, geminiImage, geminiEnabled, dbPool }); // Amharic page: Creative Viral Director (phase 1)
   registerAmWrite(app, { llmJSON, SYS, fail }); // Amharic page ONLY: "ጻፍ" reads the full article and writes a script as long as the story needs
   registerAmNewsroom(app); // Amharic page ONLY: Ethiopia-only live newsroom (/api/amharic/*), isolated from the English newsroom
   registerNewsroom(app); // English page live newsroom: tiered feeds → PostgreSQL, SSE, 24 h live / 72 h history

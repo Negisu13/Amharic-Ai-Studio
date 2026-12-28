@@ -30,7 +30,10 @@ export type Clip = { at: number; url: string; start?: number; len?: number; name
 export type I18n = { to: "en" | "am"; segments: string[]; hook?: string; title?: string; ticker: string[] };
 export type Approval = { approved: boolean; by: string; at: string; note: string; aiLabel: boolean };
 
+import type { ViralSettings } from "@shared/viralPlan";
 export type ProjectData = {
+  /** Creative Viral Director (Amharic page): visual beats, map, pop-ups, SFX, poll, loop — optional, off when absent */
+  viral?: ViralSettings;
   niche: string; topic: string; studio: "solo" | "news" | "panel"; seconds: number;
   script: Script | null; voice: string; audioUrl: string; duration: number;
   bgUrl: string; presenterUrl: string; segments: Segment[]; style: Style;

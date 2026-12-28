@@ -1,0 +1,157 @@
+// Creative Viral Director (Amharic page, phase 1) — its own routes, nothing else changes:
+//   POST /api/viral/plan      beats + layout per beat, stock queries, map place, poll   (free Gemini Flash; rule fallback)
+//   POST /api/viral/clip      a short portrait motion clip from Pexels / Pixabay video (free keys)
+//   POST /api/viral/image     ONE Nano Banana image (paid, optional, capped per day)
+//   POST /api/viral/dupcheck  same story already produced? (Heal Patrol history + the creator's own projects)
+import type { Express, Request, Response } from "express";
+import fs from "fs";
+import path from "path";
+import crypto from "crypto";
+import { makeBeats, rotateLayouts, clipBeats, topicKeys, overlap, NANO_COST, type ViralBeat, type ViralLayout } from "@shared/viralPlan";
+
+type Ctx = {
+  llmJSON: (s: string, p: string) => Promise<any>; fail: (res: Response, e: any) => void; MEDIA: string;
+  geminiImage: (prompt: string, ratio?: string) => Promise<Buffer>; geminiEnabled: () => boolean;
+  dbPool: () => Promise<any | null>;
+};
+const rid = () => crypto.randomBytes(6).toString("hex");
+const LAYOUTS: ViralLayout[] = ["studio", "full", "pip", "split", "map", "graphic"];
+const clean = (s: any, n: number) => String(s || "").replace(/[<>"#%{}|\\^`\[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+
+const DIRECTOR = `You are the creative director of a fast, premium TV-news channel making vertical 9:16 videos for TikTok. For every beat of an Amharic news script you choose ONE layout and the B-roll that makes viewers keep watching, without ever showing anything untrue.
+Layouts: "full" = full-screen picture/clip; "pip" = full-screen picture with the anchor in a small live window; "split" = picture left / anchor right (comparisons, two places, two sides); "graphic" = animated figure card (only when the beat has a number, date, % or money); "studio" = the anchor alone; "map" = animated locator map (only the first beat, only when the story happens in a real, specific place).
+Rules: change layout every beat; stock-search phrases are 2–4 concrete, visual English words (places, objects, actions — never real people's names, never logos, nothing graphic or violent); image prompts describe a cinematic, photorealistic, vertical 9:16 editorial scene with no text, no logos, no watermark, no recognisable real person. Output JSON only.`;
+
+export function registerViralDirector(app: Express, ctx: Ctx) {
+  // ---------------- plan ----------------
+  app.post("/api/viral/plan", async (req: Request, res: Response) => {
+    try {
+      const segs = (Array.isArray(req.body?.segments) ? req.body.segments : []).map((s: any) => ({ start: +s.start || 0, end: +s.end || 0, kind: String(s.kind || "body"), text: String(s.text || ""), words: Array.isArray(s.words) ? s.words : undefined }));
+      const total = Number(req.body?.duration) || Math.max(0, ...segs.map((s: any) => s.end));
+      const title = clean(req.body?.title, 200), mapOn = req.body?.map !== false;
+      const raw = makeBeats(segs, total);
+      if (!raw.length) return res.status(400).json({ message: "መጀመሪያ ድምጽ ይፍጠሩ — ጊዜዎቹ ያስፈልጋሉ" });
+      let ai: any = null;
+      try {
+        ai = await ctx.llmJSON(DIRECTOR, `Headline: ${title}\nBeats (seconds — Amharic text):\n${raw.map((b, i) => `${i + 1}. [${b.start.toFixed(1)}–${b.end.toFixed(1)}] ${b.text.slice(0, 400)}`).join("\n")}\n\nReturn JSON: {"beats":[{"layout":"full|pip|split|graphic|studio|map","query":"2-4 English words","prompt":"cinematic 9:16 scene, no text"}], "place": {"name":"the place in Amharic","country":"English country name","lat":0,"lon":0} or null, "poll": {"q":"a short neutral Amharic question about the story (max 10 words)","a":"short Amharic option","b":"short Amharic option"}}\nThe "beats" array must have exactly ${raw.length} items in the same order.`);
+      } catch { ai = null; }
+      const wanted = raw.map((_, i) => { const L = String(ai?.beats?.[i]?.layout || ""); return (LAYOUTS as string[]).includes(L) ? (L as ViralLayout) : undefined; });
+      const pl = ai?.place && Number.isFinite(+ai.place.lat) && Number.isFinite(+ai.place.lon) && Math.abs(+ai.place.lat) <= 85 && Math.abs(+ai.place.lon) <= 180 && (+ai.place.lat || +ai.place.lon)
+        ? { name: clean(ai.place.name, 40), country: clean(ai.place.country, 60), lat: +ai.place.lat, lon: +ai.place.lon } : null;
+      const layouts = rotateLayouts(raw, wanted, { map: mapOn, place: !!pl });
+      const fallbackQ = ["city skyline aerial", "people walking street", "government building", "news microphones press", "market crowd", "road traffic city", "documents desk close-up", "landscape sunrise"];
+      const beats: ViralBeat[] = raw.map((b, i) => ({
+        id: rid(), start: +b.start.toFixed(2), end: +b.end.toFixed(2), layout: layouts[i], text: b.text.slice(0, 300),
+        query: clean(ai?.beats?.[i]?.query, 60) || fallbackQ[i % fallbackQ.length],
+        prompt: clean(ai?.beats?.[i]?.prompt, 400) || `Cinematic photorealistic vertical 9:16 editorial news scene about: ${title}. No text, no logos, no watermark.`,
+      }));
+      const clips = new Set(clipBeats(beats));
+      beats.forEach((b) => { if (clips.has(b.id)) b.kind = "clip"; else if (b.layout === "full" || b.layout === "pip" || b.layout === "split") b.kind = "image"; });
+      const poll = ai?.poll?.q && ai.poll.a && ai.poll.b ? { q: clean(ai.poll.q, 90), a: clean(ai.poll.a, 30), b: clean(ai.poll.b, 30) } : null;
+      res.json({ beats, place: pl, pollQ: poll, ai: !!ai });
+    } catch (e) { ctx.fail(res, e); }
+  });
+
+  // ---------------- free motion clip (Pexels → Pixabay video) ----------------
+  const seen = new Set<string>();
+  app.post("/api/viral/clip", async (req: Request, res: Response) => {
+    try {
+      const q = clean(req.body?.query, 60);
+      if (!q) return res.status(400).json({ message: "የፍለጋ ቃል የለም" });
+      if (!process.env.PEXELS_API_KEY && !process.env.PIXABAY_API_KEY) return res.status(404).json({ message: "ነጻ ቪዲዮ ቁልፍ (PEXELS_API_KEY ወይም PIXABAY_API_KEY) አልተዘጋጀም — ምስል ይጠቀሙ", nokey: true });
+      const cands: string[] = [];
+      const get = async (url: string, h: Record<string, string> = {}) => { const r = await fetch(url, { headers: { "User-Agent": "MizanMediaStudio/1.0", ...h } }); if (!r.ok) throw new Error(`clip ${r.status}`); return r.json() as any; };
+      if (process.env.PEXELS_API_KEY) {
+        try {
+          const j = await get(`https://api.pexels.com/videos/search?query=${encodeURIComponent(q)}&orientation=portrait&size=medium&per_page=8`, { Authorization: process.env.PEXELS_API_KEY });
+          for (const v of j.videos || []) {
+            if (v.duration && v.duration > 40) continue;
+            const f = (v.video_files || []).filter((x: any) => x.link && /mp4/.test(x.file_type || "") && (x.height || 0) >= 640 && (x.height || 0) <= 1920 && (x.height || 0) >= (x.width || 0))
+              .sort((a: any, b: any) => Math.abs((a.height || 0) - 1280) - Math.abs((b.height || 0) - 1280))[0];
+            if (f) cands.push(f.link);
+          }
+        } catch (e) { console.error("pexels video", e); }
+      }
+      if (!cands.length && process.env.PIXABAY_API_KEY) {
+        try {
+          const j = await get(`https://pixabay.com/api/videos/?key=${process.env.PIXABAY_API_KEY}&q=${encodeURIComponent(q)}&safesearch=true&per_page=8`);
+          for (const h of j.hits || []) { const v = h.videos?.medium || h.videos?.small; if (v?.url && h.duration <= 40) cands.push(v.url); }
+        } catch (e) { console.error("pixabay video", e); }
+      }
+      for (const u of cands) {
+        if (seen.has(u)) continue;
+        try {
+          const r = await fetch(u, { headers: { "User-Agent": "MizanMediaStudio/1.0" } });
+          if (!r.ok || !/video\//.test(r.headers.get("content-type") || "video/mp4")) continue;
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length < 50_000 || buf.length > 25_000_000) continue;
+          const n = `viral-clip-${rid()}.mp4`; fs.writeFileSync(path.join(ctx.MEDIA, n), buf);
+          seen.add(u); if (seen.size > 400) seen.clear();
+          return res.json({ url: `/api/media/${n}`, source: process.env.PEXELS_API_KEY ? "pexels" : "pixabay" });
+        } catch { /* next */ }
+      }
+      res.status(404).json({ message: "ለዚህ ቃል ቪዲዮ አልተገኘም — ምስል ይጠቀሙ" });
+    } catch (e) { ctx.fail(res, e); }
+  });
+
+  // ---------------- Nano Banana (paid, optional): daily cap protects the bill ----------------
+  const day = { d: "", n: 0 };
+  const DAILY = Math.max(0, Number(process.env.VIRAL_AI_DAILY || 20));
+  app.post("/api/viral/image", async (req: Request, res: Response) => {
+    try {
+      if (!ctx.geminiEnabled()) return res.status(400).json({ message: "Gemini ቁልፍ አልተዘጋጀም" });
+      const today = new Date().toISOString().slice(0, 10); if (day.d !== today) { day.d = today; day.n = 0; }
+      if (day.n >= DAILY) return res.status(429).json({ message: `የዛሬው የAI ምስል ገደብ (${DAILY}) ደርሷል — ነጻ ምስል ይጠቀሙ` });
+      const p = clean(req.body?.prompt, 500);
+      if (!p) return res.status(400).json({ message: "መግለጫ የለም" });
+      const prompt = `${p}\nStyle: cinematic, photorealistic editorial news photograph, vertical 9:16, dramatic but natural light, shallow depth of field. Absolutely no text, letters, captions, logos, watermarks or recognisable real people.`;
+      const buf = await ctx.geminiImage(prompt, "9:16");
+      day.n++;
+      const n = `viral-ai-${rid()}.png`; fs.writeFileSync(path.join(ctx.MEDIA, n), buf);
+      res.json({ url: `/api/media/${n}`, cost: NANO_COST, left: DAILY - day.n });
+    } catch (e: any) {
+      if (/429|quota|exceeded|limit: ?0|billing/i.test(String(e?.message || e))) return res.status(402).json({ message: "Nano Banana በነጻው Gemini ደረጃ አይሠራም (ክፍያ ያስፈልጋል) — ነጻ ምስል ይጠቀሙ" });
+      ctx.fail(res, e);
+    }
+  });
+
+  // ---------------- duplicate topic check ----------------
+  app.post("/api/viral/dupcheck", async (req: Request, res: Response) => {
+    try {
+      const title = clean(req.body?.title, 300), text = String(req.body?.text || "").slice(0, 4000), ref = String(req.body?.ref || "");
+      const srcUrl = String(req.body?.sourceUrl || "");
+      const mine = topicKeys(`${title} ${text}`);
+      type Row = { title: string; module: string; when: string; keys: Set<string>; url: string };
+      const rows: Row[] = [];
+      const pool = await ctx.dbPool().catch(() => null);
+      if (pool) {
+        try {
+          const q = await pool.query("SELECT module, ref, created_at, content, sources FROM compliance_audit WHERE created_at > now() - interval '21 days' ORDER BY id DESC LIMIT 300");
+          const byRef = new Set<string>();
+          for (const r of q.rows) {
+            const key = `${r.module}:${r.ref}`; if (byRef.has(key) || (ref && String(r.ref) === ref)) continue; byRef.add(key);
+            const c = r.content || {};
+            rows.push({ title: String(c.title || c.hook || "").slice(0, 200), module: r.module, when: new Date(r.created_at).toISOString(), keys: topicKeys(`${c.title || ""} ${c.hook || ""} ${c.script || ""}`), url: String((r.sources || [])[0]?.url || "") });
+          }
+        } catch (e) { console.error("dupcheck db", e); }
+      }
+      for (const p of Array.isArray(req.body?.projects) ? req.body.projects.slice(0, 60) : []) {
+        if (!p?.title || String(p.id) === ref) continue;
+        rows.push({ title: String(p.title).slice(0, 200), module: "amharic_page", when: String(p.updatedAt || ""), keys: topicKeys(`${p.title} ${p.text || ""}`), url: String(p.sourceUrl || "") });
+      }
+      const scored = rows.map((r) => ({ r, s: srcUrl && r.url && r.url === srcUrl ? 1 : overlap(mine, r.keys) })).sort((a, b) => b.s - a.s);
+      const sure = scored.filter((x) => x.s >= 0.5).slice(0, 5);
+      // other language (English page) can't share Amharic words: one free Flash call decides "same event?" for the closest few
+      const others = scored.filter((x) => x.s < 0.5 && x.r.module !== "amharic_page").slice(0, 12);
+      let cross: typeof sure = [];
+      if (others.length && title) {
+        try {
+          const j = await ctx.llmJSON("You compare news headlines across languages. Output JSON only.", `Story: "${title}"\nWhich of these headlines report the SAME news event (not just the same topic)?\n${others.map((x, i) => `${i + 1}. ${x.r.title}`).join("\n")}\nReturn JSON: {"same":[numbers]}`);
+          cross = (Array.isArray(j?.same) ? j.same : []).map((n: any) => others[Number(n) - 1]).filter(Boolean).slice(0, 3);
+        } catch { /* skip */ }
+      }
+      const dups = [...sure, ...cross].map((x) => ({ title: x.r.title, module: x.r.module === "english_page" ? "English page" : x.r.module === "amharic_page" ? "የአማርኛ ገጽ" : x.r.module, when: x.r.when, score: +x.s.toFixed(2) }));
+      res.json({ dups, checked: rows.length });
+    } catch (e) { ctx.fail(res, e); }
+  });
+}

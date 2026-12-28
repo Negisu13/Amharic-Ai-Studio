@@ -17,6 +17,7 @@ import { Preview, type PreviewHandle, renderThumbnail } from "@/components/Previ
 import { ToolsSheet, type ToolsTab } from "@/components/ToolsSheet";
 import { AmNewsroomPanel, type AmStory } from "@/components/AmNewsroomPanel";
 import { AmProofBar } from "@/components/AmProofBar";
+import { ViralDirectorPanel, originalityOk } from "@/components/ViralDirectorPanel";
 import { PublishToSite, siteCategory } from "@/components/PublishToSite";
 import { CategoryTabs, EvidencePanel, BroadcastPanel, checkCategory, type Guard, type RadarItem } from "@/components/MizanPanels";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -771,7 +772,8 @@ export default function Home() {
       const up = await fetch(`${API_BASE}/api/upload?ext=wav`, { method: "POST", headers: { "Content-Type": "audio/wav", ...authHeaders() }, body: fr.music.wav });
       if (up.ok) musicUrl = (await up.json()).url || "";
     }
-    const q = new URLSearchParams({ bumpers: "1", audio: fr.audioUrl, music: musicUrl, mgain: String(fr.music?.gain ?? 1),
+    const loopEnd = !!(data.viral?.on && data.viral.beats?.length && data.viral.loop); // seamless loop: no intro/outro
+    const q = new URLSearchParams({ bumpers: loopEnd ? "0" : "1", audio: fr.audioUrl, music: musicUrl, mgain: String(fr.music?.gain ?? 1),
       ...(fr.ad ? { adAt: String(fr.ad.at), adLen: String(fr.ad.len), ad: fr.ad.url || "" } : {}) });
     const j = await new Promise<any>((ok, fail) => {
       const x = new XMLHttpRequest(); x.open("POST", `${API_BASE}/api/export-fast?${q}`);
@@ -792,7 +794,8 @@ export default function Home() {
     try {
       let j: any = null;
       cancelRender.current = false;
-      try { j = await serverExport(); }
+      // a Viral Director plan is drawn by the page itself (phase 1): skip the server renderer
+      try { if (!(data.viral?.on && data.viral.beats?.length)) j = await serverExport(); }
       catch (e: any) {
         if (String(e?.message) === "cancelled") throw new Error("ተሰርዟል");
         if (/ታግዷል/.test(String(e?.message))) throw e;
@@ -880,6 +883,7 @@ export default function Home() {
     { ok: data.approval.aiLabel, t: "AI ይዘት መሆኑን በመድረኩ ላይ ለማሳወቅ ተስማምቻለሁ (AIGC label)" },
     { ok: !!cgToken, t: "ሚዛን Heal Patrol (TikTok · YouTube · Facebook) አልፏል — ያለዚህ ማጽደቅ/Export/ማተም አይቻልም" },
     { ok: data.approval.by.trim().length > 1, t: "የአጽዳቂው ስም ገብቷል" },
+    ...((data.duration || 0) >= 60 ? [{ ok: originalityOk(data).ok, t: `Heal Patrol — Originality Gate፦ ${originalityOk(data).ok ? "≥ 4 የተለያዩ ምስሎች፣ ጽሑፍ ብቻ የሆነ ገጽ የለም" : originalityOk(data).why}` }] : []),
     ...(needsConsent ? [{ ok: consentOk, t: "የፊት/ድምጽ ባለቤት ፈቃድ ተመዝግቧል" }] : []),
     ...(authStatus.data?.hasUsers ? [{ ok: !!me && (me.role === "approver" || me.role === "admin"), t: "እንደ አጽዳቂ ወይም አስተዳዳሪ ገብተሃል" }] : []),
   ];
@@ -1398,6 +1402,7 @@ export default function Home() {
   const total = Math.max(Number(data.duration) || 0, Number(data.segments.at(-1)?.end) || 0, 1);
   const StepEdit = (
     <div className="space-y-5">
+      <ViralDirectorPanel data={data} up={up} upload={(f) => uploadFile(f)} projects={projects as any} pid={pid} />
       <div className="rounded-xl border border-border bg-card p-4">
         <div className="mb-3 flex items-center justify-between">
           <div className="font-semibold">የጊዜ ሰሌዳ (Timeline)</div>
