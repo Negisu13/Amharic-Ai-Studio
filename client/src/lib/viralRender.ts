@@ -256,8 +256,10 @@ export function drawViralTop(ctx: CanvasRenderingContext2D, o: StageOpts & { saf
     if (f) {
       const u = t - f.t, k = Math.min(ease(u / 0.35), clamp01((2.6 - u) / 0.3));
       ctx.save(); ctx.globalAlpha = k;
-      ctx.font = `900 46px ${FONT}`; const fw = Math.min(W - 200, ctx.measureText(f.text).width);
-      const w = fw + 92, h = 78, x = W - 28 - w + (1 - k) * 60, y = 150 + st;
+      // split screen: the anchor sits top-right — the pop-up goes to the bottom of the picture panel (left), never on her face
+      const split = b?.layout === "split";
+      ctx.font = `900 46px ${FONT}`; const fw = Math.min(split ? 220 : W - 200, ctx.measureText(f.text).width);
+      const w = fw + 92, h = 78, x = split ? 36 - (1 - k) * 60 : W - 28 - w + (1 - k) * 60, y = split ? 150 + 570 - h - 14 : 150 + st;
       ctx.fillStyle = "rgba(4,14,28,0.88)"; rr(ctx, x, y, w, h, 14); ctx.fill();
       ctx.fillStyle = accent; rr(ctx, x, y, 12, h, 6); ctx.fill();
       // little rising-bars icon

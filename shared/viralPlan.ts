@@ -22,7 +22,7 @@ export type ViralSettings = {
 export const VIRAL_DEFAULTS: Omit<ViralSettings, "beats"> = { on: true, sfx: true, pops: true, map: true, progress: true, poll: true, loop: false, place: null, pollQ: null, aiImages: 0 };
 export const NANO_CAP = 4;            // Nano Banana images per video (paid, optional)
 export const NANO_COST = 0.04;        // ≈ USD per image (shown on the button)
-export const MAX_CLIPS = 2;           // short motion clips per video (hook + climax)
+export const MAX_CLIPS = 4;           // short motion clips per video (free with a Pexels / Pixabay key)
 
 type Seg = { start: number; end: number; kind: string; text: string; words?: [number, number][] };
 
@@ -82,7 +82,8 @@ export function clipBeats(beats: ViralBeat[]): string[] {
   if (!pic.length) return [];
   const mid = (beats[beats.length - 1]?.end || 0) / 2;
   const climax = pic.slice(1).reduce<ViralBeat | null>((a, b) => (!a || Math.abs((b.start + b.end) / 2 - mid) < Math.abs((a.start + a.end) / 2 - mid) ? b : a), null);
-  return [pic[0].id, climax?.id].filter(Boolean).slice(0, MAX_CLIPS) as string[];
+  const rest = pic.filter((b) => b.layout === "full" && b.id !== pic[0].id && b.id !== climax?.id).map((b) => b.id);
+  return Array.from(new Set([pic[0].id, climax?.id, ...rest].filter(Boolean) as string[])).slice(0, MAX_CLIPS);
 }
 
 /** Spoken figures with their exact time: [time, text]. Uses word times when the voice gave them. */
@@ -97,7 +98,8 @@ export function figureMoments(segs: Seg[]): { t: number; text: string }[] {
       let txt = w.replace(/^[^\d$€£]+(?=[$€£]?\d)/, ""); let j = i + 1;
       const UNIT = /^(?:%|በመቶ|ሺህ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|ETB|USD|million|billion|thousand|percent|ዓ\.ም\.?|ኪሎ|ሜትር|ቶን)/i;
       while (j < ws.length && j <= i + 2 && UNIT.test(ws[j])) txt += " " + ws[j++];
-      if (j === i + 1 && j < ws.length && !/\d/.test(ws[j]) && !/[።፣፤,;:!?]$/.test(w)) txt += " " + ws[j++]; // bare number: add its noun
+      const NOT_NOUN = /^(?:እና|ወይም|ደግሞ|ግን|ነው|ናቸው|ነበር|ላይ|ውስጥ|ጋር|ወደ|ብቻ|ያህል|በላይ|በታች|ገደማ|አካባቢ|ሲሆን|and|or|to|of|the|in|on)[።፣፤,;:!?]*$/i;
+      if (j === i + 1 && j < ws.length && !/\d/.test(ws[j]) && !NOT_NOUN.test(ws[j]) && !/[።፣፤,;:!?]$/.test(w)) txt += " " + ws[j++]; // bare number: add its noun
       txt = txt.replace(/[።፣፤,;:!?"'«»()]+$/g, "").replace(/^[«"'(]+/, "");
       if (/^\d{1,2}$/.test(txt)) return; // a lone small number ("2", "15") is rarely a key figure
       const t = s.words?.[i]?.[0] ?? s.start + (s.end - s.start) * (i / Math.max(1, ws.length));

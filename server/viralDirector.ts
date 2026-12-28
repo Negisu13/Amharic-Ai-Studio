@@ -20,7 +20,7 @@ const clean = (s: any, n: number) => String(s || "").replace(/[<>"#%{}|\\^`\[\]]
 
 const DIRECTOR = `You are the creative director of a fast, premium TV-news channel making vertical 9:16 videos for TikTok. For every beat of an Amharic news script you choose ONE layout and the B-roll that makes viewers keep watching, without ever showing anything untrue.
 Layouts: "full" = full-screen picture/clip; "pip" = full-screen picture with the anchor in a small live window; "split" = picture left / anchor right (comparisons, two places, two sides); "graphic" = animated figure card (only when the beat has a number, date, % or money); "studio" = the anchor alone; "map" = animated locator map (only the first beat, only when the story happens in a real, specific place).
-Rules: change layout every beat; stock-search phrases are 2–4 concrete, visual English words (places, objects, actions — never real people's names, never logos, nothing graphic or violent); image prompts describe a cinematic, photorealistic, vertical 9:16 editorial scene with no text, no logos, no watermark, no recognisable real person. Output JSON only.`;
+Rules: change layout every beat; stock-search phrases are 2–5 concrete, visual English words that look CURRENT and LIVE: start them with "modern" or "contemporary" and, when the story is in Ethiopia/Africa, end them with "Addis Ababa", "Ethiopia" or "Africa" (e.g. "modern office documents Africa", "contemporary Addis Ababa street"); never historical, archival, vintage, black-and-white, military, soldiers, weapons, war, Europe-only scenes, real people's names or logos; prefer "graphic" for beats built on figures and dates; image prompts describe a cinematic, photorealistic, vertical 9:16 editorial scene with no text, no logos, no watermark, no recognisable real person. Output JSON only.`;
 
 export function registerViralDirector(app: Express, ctx: Ctx) {
   // ---------------- plan ----------------
@@ -39,7 +39,7 @@ export function registerViralDirector(app: Express, ctx: Ctx) {
       const pl = ai?.place && Number.isFinite(+ai.place.lat) && Number.isFinite(+ai.place.lon) && Math.abs(+ai.place.lat) <= 85 && Math.abs(+ai.place.lon) <= 180 && (+ai.place.lat || +ai.place.lon)
         ? { name: clean(ai.place.name, 40), country: clean(ai.place.country, 60), lat: +ai.place.lat, lon: +ai.place.lon } : null;
       const layouts = rotateLayouts(raw, wanted, { map: mapOn, place: !!pl });
-      const fallbackQ = ["city skyline aerial", "people walking street", "government building", "news microphones press", "market crowd", "road traffic city", "documents desk close-up", "landscape sunrise"];
+      const fallbackQ = ["modern Addis Ababa skyline", "contemporary African city street", "modern government building Africa", "press conference microphones", "busy market Africa", "modern road traffic Africa", "documents laptop office", "technology screen data"];
       const beats: ViralBeat[] = raw.map((b, i) => ({
         id: rid(), start: +b.start.toFixed(2), end: +b.end.toFixed(2), layout: layouts[i], text: b.text.slice(0, 300),
         query: clean(ai?.beats?.[i]?.query, 60) || fallbackQ[i % fallbackQ.length],
@@ -57,7 +57,9 @@ export function registerViralDirector(app: Express, ctx: Ctx) {
   // each with the full query, then shorter, then broad words. Every failure is logged and reported, never silent.
   const UA = "MizanMediaStudio/1.0 (https://mmizanmedia.com; contact@mmizanmedia.com)";
   const photoSeen = new Set<string>();
-  const BROAD = ["city", "building", "office", "documents", "people", "road", "market", "landscape", "map", "meeting"];
+  const BROAD = ["modern city Africa", "modern office", "documents laptop", "Addis Ababa", "modern building", "busy street Africa", "business meeting Africa", "city skyline night", "technology screen", "government building modern"];
+  // old, archival, monochrome or military pictures are never what a current news story needs
+  const STALE = /black.?and.?white|\bb&w\b|\bb\/w\b|monochrome|grayscale|greyscale|sepia|vintage|retro|antique|histor|archiv|\bold\b|1[89]\d\d|\b200[0-9]\b|world war|\bwar\b|soldier|military|army|troop|weapon|rifle|tank\b|battle|museum|postcard|engraving|painting|drawing|illustration|map of/i;
   async function getJSON(url: string, h: Record<string, string> = {}) {
     const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json", ...h }, signal: AbortSignal.timeout(12000) });
     if (!r.ok) throw new Error(`${new URL(url).host} ${r.status}`);
@@ -75,8 +77,13 @@ export function registerViralDirector(app: Express, ctx: Ctx) {
     }
     if (!out.length) {
       try {
-        const j = await getJSON(`https://api.openverse.org/v1/images/?q=${e}&license=cc0,pdm&mature=false&page_size=20`);
-        for (const r of j.results || []) out.push({ url: r.url, alt: r.thumbnail, from: "openverse" });
+        const j = await getJSON(`https://api.openverse.org/v1/images/?q=${e}&license=cc0,pdm&category=photograph&mature=false&page_size=30`);
+        for (const r of j.results || []) {
+          const tags = (r.tags || []).map((t: any) => t?.name || "").join(" ");
+          if (STALE.test(`${r.title || ""} ${tags}`)) continue;
+          if (r.height && r.width && Math.max(r.width, r.height) < 900) continue; // low resolution
+          out.push({ url: r.url, alt: r.thumbnail, from: "openverse" });
+        }
         if (!(j.results || []).length) why.push(`openverse: 0 for "${q}"`);
       } catch (x: any) { why.push(`openverse: ${x?.message || x}`); }
     }
@@ -87,13 +94,27 @@ export function registerViralDirector(app: Express, ctx: Ctx) {
           const ii = pg.imageinfo?.[0]; if (!ii) continue;
           const lic = String(ii.extmetadata?.LicenseShortName?.value || ii.extmetadata?.License?.value || "").toLowerCase();
           if (!/public domain|^pd|cc0|cc-zero/.test(lic)) continue; // no-attribution licences only
-          if ((ii.width || 0) < 500) continue;
+          if ((ii.width || 0) < 1000) continue;
+          const md = ii.extmetadata || {}, when = String(md.DateTimeOriginal?.value || md.DateTime?.value || ""), yr = Number((when.match(/(19|20)\d\d/) || [])[0] || 0);
+          if (yr && yr < 2012) continue; // recent photos only
+          if (STALE.test(`${pg.title || ""} ${md.Categories?.value || ""} ${md.ImageDescription?.value || ""}`)) continue;
           out.push({ url: ii.thumburl || ii.url, from: "wikimedia" });
         }
         if (!out.length) why.push(`wikimedia: 0 for "${q}"`);
       } catch (x: any) { why.push(`wikimedia: ${x?.message || x}`); }
     }
     return out.filter((c) => c.url);
+  }
+  /** true for a vivid colour photo: mean saturation of a 32×32 thumbnail (black-and-white / sepia archive shots fail) */
+  async function colourful(buf: Buffer): Promise<boolean> {
+    try {
+      const NC = await import("@napi-rs/canvas");
+      const img = await NC.loadImage(buf), c = NC.createCanvas(32, 32), x = c.getContext("2d");
+      x.drawImage(img, 0, 0, 32, 32);
+      const d = x.getImageData(0, 0, 32, 32).data; let sat = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]); if (mx > 25) { sat += (mx - mn) / mx; n++; } }
+      return n > 50 && sat / n > 0.14;
+    } catch { return true; } // cannot read it here: don't block
   }
   async function download(c: { url: string; alt?: string }, why: string[]): Promise<string> {
     for (const u of [c.url, c.alt].filter(Boolean) as string[]) {
@@ -103,6 +124,7 @@ export function registerViralDirector(app: Express, ctx: Ctx) {
         if (!r.ok || !type.startsWith("image/")) { why.push(`download ${new URL(u).host} ${r.status}`); continue; }
         const buf = Buffer.from(await r.arrayBuffer());
         if (buf.length < 8000 || buf.length > 15_000_000) continue;
+        if (!(await colourful(buf))) { why.push("skipped a black-and-white / faded photo"); continue; }
         const n = `viral-photo-${rid()}.${type.includes("png") ? "png" : type.includes("webp") ? "webp" : "jpg"}`;
         fs.writeFileSync(path.join(ctx.MEDIA, n), buf); return n;
       } catch (x: any) { why.push(`download: ${x?.message || x}`); }

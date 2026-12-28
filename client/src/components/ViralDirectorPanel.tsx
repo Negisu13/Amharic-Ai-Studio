@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProjectData } from "@/lib/studio";
 import { postJSON, media } from "@/lib/studio";
-import { VIRAL_DEFAULTS, NANO_CAP, NANO_COST, visualVariety, type ViralBeat, type ViralLayout, type ViralSettings } from "@shared/viralPlan";
+import { VIRAL_DEFAULTS, NANO_CAP, NANO_COST, MAX_CLIPS, visualVariety, type ViralBeat, type ViralLayout, type ViralSettings } from "@shared/viralPlan";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -53,10 +53,14 @@ export function ViralDirectorPanel({ data, up, upload, projects, pid }: {
     } catch (e: any) { toast({ title: "ማቀድ አልተቻለም", description: String(e?.message || e), variant: "destructive" }); }
     setBusy("");
   }
-  async function autoOne(b: ViralBeat, prefer: "clip" | "image" = b.kind === "clip" ? "clip" : "image") {
-    if (prefer === "clip") {
+  const clipOk = useRef(true); // false once the server says there is no free video key
+  async function autoOne(b: ViralBeat, prefer?: "clip" | "image") {
+    // live motion first (full-screen / picture-in-picture beats, up to MAX_CLIPS a video), photos otherwise
+    const clips = (latest.current?.beats || []).filter((x) => x.kind === "clip" && x.url && x.id !== b.id).length;
+    const want = prefer || ((b.kind === "clip" || b.layout === "full" || b.layout === "pip") && clipOk.current && clips < MAX_CLIPS ? "clip" : "image");
+    if (want === "clip") {
       try { const r = await postJSON<{ url: string }>("/api/viral/clip", { query: b.query || "" }); if (r?.url) { patchBeat(b.id, { url: r.url, kind: "clip", source: "stock" }); return true; } }
-      catch { /* no key / nothing found: fall back to a photo */ }
+      catch (e: any) { if (/PEXELS_API_KEY|PIXABAY_API_KEY/.test(String(e?.message || e))) clipOk.current = false; /* fall back to a photo */ }
     }
     const seed = Math.max(0, (latest.current?.beats || []).findIndex((x) => x.id === b.id));
     try {
