@@ -74,7 +74,7 @@ export const stripDates = (s: string) => String(s || "")
   .replace(/[^\s\d]*\b(?:1[89]|20)\d\d\b(?:\s*(?:ዓ\.ም\.?|E\.C\.?|G\.C\.?|እ\.ኤ\.አ\.?))?/gi, " ") // years first ("June 2026" is not "June 20" + 26)
   .replace(new RegExp(`(?:${MONTHS_AM})\\s*\\d{1,2}(?!\\d)`, "gi"), " ")
   .replace(new RegExp(`\\b(?:${MONTHS_EN})\\s*\\d{1,2}(?!\\d)`, "g"), " ")
-  .replace(/[^\s\d]*\d{1,2}\s*(?:ቀን|ኛው|th\b|st\b|nd\b|rd\b)/gi, " ")
+  .replace(/[^\s\d]*\d{1,2}\s*(?:ቀን|ኛ[ውዋ]?|th\b|st\b|nd\b|rd\b)/gi, " ")
   .replace(/[^\s\d]*\b(?:1[89]|20)\d\d\b(?:\s*(?:ዓ\.ም\.?|E\.C\.?|G\.C\.?|እ\.ኤ\.አ\.?))?/gi, " ");
 export const hasFigure = (s: string) => NUM.test(stripDates(s));
 /** "money" / "%" / the unit word after the number — a comparison only puts like next to like (no "405 million" vs "$2.5 million") */
@@ -217,6 +217,7 @@ export function figureMoments(segs: Seg[]): { t: number; text: string }[] {
     ws.forEach((w, i) => {
       if (!/\d/.test(w)) return;
       if (/^[«"'(]?[A-Za-z]{1,6}-?\d/.test(w)) return; // F-35, B-52, G20 … are names, not figures
+      if (/\d(?:ኛ|th|st|nd|rd)\b|\dኛ/i.test(w)) return; // ordinals: 12ኛ ክፍል (grade 12), 3rd
       // dates are not figures: years, "19 ቀን", "ታኅሣሥ 19", "ዓ.ም."
       if (/^[^\d]*(?:1[89]|20)\d\d(?:[^\d]|$)/.test(w) && !/[%$€£]/.test(w) && !/^(?:%|በመቶ|ሚሊዮን|ቢሊዮን|ብር|ዶላር|million|billion|USD|ETB)/i.test(ws[i + 1] || "")) return;
       if (/^(?:ቀን|ኛው|ዓ\.ም)/.test(ws[i + 1] || "") || new RegExp(`^(?:${MONTHS})[።፣,]*$`).test(ws[i - 1] || "")) return;

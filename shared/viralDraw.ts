@@ -199,7 +199,7 @@ function drawMap(ctx: Ctx, W: number, H: number, u: number, v: ViralSettings, en
 function drawGraphic(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: ViralSettings, FONT: string, accent: string) {
   cardBg(ctx, W, H, u);
   const plain = stripDates(b.text || "").replace(/\s+/g, " ");
-  const m = plain.match(/\d[\d,.]*\s*(?:እስከ|to|-|–)\s*\d[\d,.]*\s*(?:%|በመቶ|percent|ሚሊዮን|ቢሊዮን|million|billion)?(?:\s*(?:ብር|ዶላር|ETB|USD))?/i) || plain.match(/[$€£]?\s?\d[\d,.]*\s*(?:%|በመቶ|ሚሊዮን|ቢሊዮን|million|billion)?(?:\s*(?:ብር|ዶላር|ETB|USD))?/i);
+  const m = plain.match(/[$€£]?\s?\d[\d,.]*\s*(?:%|በመቶ|percent|ሚሊዮን|ቢሊዮን|million|billion)(?:\s*(?:ብር|ዶላር|ETB|USD))?|[$€£]\s?\d[\d,.]*|\d[\d,.]*\s*(?:ብር|ዶላር|ETB|USD)/i) || plain.match(/\d[\d,.]*\s*(?:እስከ|to|-|–)\s*\d[\d,.]*\s*(?:%|በመቶ|percent|ሚሊዮን|ቢሊዮን|million|billion)?(?:\s*(?:ብር|ዶላር|ETB|USD))?/i) || plain.match(/[$€£]?\s?\d[\d,.]*\s*(?:%|በመቶ|ሚሊዮን|ቢሊዮን|million|billion)?(?:\s*(?:ብር|ዶላር|ETB|USD))?/i);
   const fig = (m?.[0] || "").trim();
   const e = ease(u / 0.6), cnt = clamp01(u / 1.3);
   ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -311,7 +311,8 @@ function drawStat(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: Vi
     ctx.strokeStyle = accent; ctx.beginPath(); ctx.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * st.value * easeIO(p)) / 100); ctx.stroke();
     ctx.lineCap = "butt";
     ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = `900 86px ${FONT}`;
-    const big = st.range && p >= 0.99 ? st.range : `${Math.round(st.value * easeIO(p))}%`;
+    const dec = /\.\d/.test(String(st.value)) ? 1 : 0; // 5.6 % stays 5.6 %, not 6 %
+    const big = st.range && p >= 0.99 ? st.range : `${(st.value * easeIO(p)).toFixed(dec)}%`;
     ctx.font = `900 ${fitFont(ctx, big, 900, 86, 50, R * 1.6, FONT)}px ${FONT}`; ctx.fillText(big, cx, cy + 4);
     // remaining share as a thin bar underneath
     const bw = W - 160, by = cy + R + 70;
@@ -323,7 +324,7 @@ function drawStat(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: Vi
     const fs = fitFont(ctx, txt, 900, 110, 50, W - 80, FONT); ctx.font = `900 ${fs}px ${FONT}`; ctx.fillText(txt, cx, cy);
   }
   ctx.font = `700 34px ${FONT}`; ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.globalAlpha = clamp01((u - 0.6) / 0.4);
-  wrap(ctx, String(st.label || "").replace(/^\s*(?:%|በመቶ|percent|per ?cent)\s*/i, ""), W - 120).slice(0, 2).forEach((l, k) => ctx.fillText(l, cx, cy + R + 140 + k * 42));
+  wrap(ctx, String(st.label || "").replace(/^\s*(?:%|በመቶ|percent|per ?cent)\s*/i, "").replace(/^\s*(?:ብቻ|only|just)\s+/i, ""), W - 120).slice(0, 2).forEach((l, k) => ctx.fillText(l, cx, cy + R + 140 + k * 42));
   ctx.restore();
 }
 function drawCard(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: ViralSettings, FONT: string, accent: string) {
@@ -441,7 +442,9 @@ export function drawViralTop(ctx: Ctx, o: StageOpts & { safeTop: number }) {
   }
   const cta = d.segments.find((s) => s.kind === "cta") || (d.segments.length > 2 ? d.segments[d.segments.length - 1] : undefined);
   // around 70 %, on a beat with no anchor window (never over her face in PiP / split)
-  const okB = v.beats.filter((x, k) => !isClosing(v, k) && x.layout !== "pip" && x.layout !== "split" && x.end - x.start >= 3 && x.start >= total * 0.5 && x.start <= total * 0.85);
+  const inWin = (x: ViralBeat) => x.end - x.start >= 3 && x.start >= total * 0.5 && x.start <= total * 0.85;
+  const plainB = v.beats.filter((x, k) => !isClosing(v, k) && (x.layout === "studio" || x.layout === "full") && inWin(x));
+  const okB = plainB.length ? plainB : v.beats.filter((x, k) => !isClosing(v, k) && x.layout !== "pip" && x.layout !== "split" && inWin(x));
   const pb = okB.sort((p, q) => Math.abs(p.start - total * 0.7) - Math.abs(q.start - total * 0.7))[0], pt = pb ? pb.start + 0.4 : total * 0.7;
   if (v.poll && v.pollQ && total > 20 && t >= pt && t < pt + 4.5 && !(cta && t >= cta.start - 0.3)) {
     const u = t - pt, k = Math.min(ease(u / 0.4), clamp01((4.5 - u) / 0.4));
