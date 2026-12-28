@@ -10,7 +10,7 @@ import {
   sanitizeProject, stripSource, scriptParts, segmentsFromTimings, fullScript, readSecs, cleanNewsText, detectSource, api, LANGUAGES, FONTS, PLATFORMS, UPLOAD_LINKS, defaultAvatar, defaultAvatarB,
   featuresOf, personalModel, ROLES, type Me, type Metric, type Avatar, type Prediction,
   PRESENTERS, anchorViewOf, anchorName, lowerThirdFor, anchorFull, ctaWithSignOff, ctaSpeaker, DEFAULT_A, DEFAULT_B, type AnchorView, BACKDROPS, BG_COLORS, DESKS, deskOf, ALL_PLATFORMS, platformsOf, defaultBackdrop, stockUrl,
-  catOf, type AmRead, sponsorOf, overlayOf, backdropUrl, LIVE_STUDIO_URL,
+  catOf, type AmRead, sponsorOf, overlayOf, backdropUrl, LIVE_STUDIO_URL, isLockedStudio,
 } from "@/lib/studio";
 import { LIGHTING } from "@/components/studioScene";
 import { Preview, type PreviewHandle, renderThumbnail } from "@/components/Preview";
@@ -733,6 +733,9 @@ export default function Home() {
     const sp = sponsorOf(d);
     if (!s0 || !d.segments.length || (d.clips || []).some((c) => c.url) || (sp && sp.midroll !== false) || d.presenterUrl || d.presenterBUrl || d.presenterVideoUrl
       || d.avatarVideos?.A || d.presenterMode === "avatar" || d.presenterMode === "wave" || d.presenterMode === "photo" || d.presenterMode === "real") return null;
+    // Viral Director plan: the server draws its layers in the locked 9:16 studio; any other look stays on the phone export
+    const vOn = !!(d.viral?.on && d.viral.beats?.length);
+    if (vOn && !isLockedStudio(d)) return null;
     const bdId = d.backdrop ?? defaultBackdrop(d.studio);
     const seated = bdId === "mizan-live" && anchorViewOf(d) === "scene";
     const ov = overlayOf(d);
@@ -743,7 +746,9 @@ export default function Home() {
       presenterA: presenterId(d.stockA) || DEFAULT_A, presenterB: presenterId(d.stockB) || DEFAULT_B, panel: d.studio === "panel",
       pictures: [...(d.evidence || []).map((e) => e.url), ...(d.showBroll !== false ? d.broll || [] : [])].filter(Boolean).slice(0, 12),
       bgVideoUrl: d.bgVideoUrl || "", accent: d.style?.accent, logo: ov.logo, smartCuts: d.smartCuts !== false, camera: d.camera !== false,
-      music: d.music && d.music.style !== "none" ? { url: d.music.style === "custom" ? d.music.url : "", style: d.music.style, volume: d.music.volume ?? 0.3 } : null, bumpers: true,
+      music: d.music && d.music.style !== "none" ? { url: d.music.style === "custom" ? d.music.url : "", style: d.music.style, volume: d.music.volume ?? 0.3 } : null,
+      bumpers: !(vOn && d.viral!.loop), // seamless loop: no intro/outro
+      ...(vOn ? { viral: d.viral, safeTop: (d.safeArea ?? true) ? 40 : 0 } : {}),
     };
     setRenderStage("ወደ ሰርቨሩ እየተላከ ነው (ትንሽ መረጃ ብቻ)…"); setRenderP(0.01);
     const r = await fetch(`${API_BASE}/api/render-server`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders(), ...cgH() }, body: JSON.stringify(body) });
@@ -794,8 +799,8 @@ export default function Home() {
     try {
       let j: any = null;
       cancelRender.current = false;
-      // a Viral Director plan is drawn by the page itself (phase 1): skip the server renderer
-      try { if (!(data.viral?.on && data.viral.beats?.length)) j = await serverExport(); }
+      // server first (Viral Director layers included, locked studio); on any error the phone's fast export takes over
+      try { j = await serverExport(); }
       catch (e: any) {
         if (String(e?.message) === "cancelled") throw new Error("ተሰርዟል");
         if (/ታግዷል/.test(String(e?.message))) throw e;

@@ -17,6 +17,9 @@ import { bumperFile } from "./bumpers";
 import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreens";
 import { drawDeskProps } from "@shared/deskProps";
 import { mouthTarget, mouthStep, blinkAt, headPose } from "@shared/presenterMotion";
+import { SPLIT as VSPLIT } from "@shared/viralDraw";
+import type { ViralSettings } from "@shared/viralPlan";
+import { prepareViral, type ViralKit } from "./viralServerRender";
 
 const W = 720, H = 1280, FPS = 24;
 const PAD = 1.08, BW = Math.round(W * PAD / 2) * 2, BH = Math.round(H * PAD / 2) * 2;   // base stills are a bit larger: slow camera drift by cropping
@@ -33,6 +36,8 @@ type Req = {
   backdrop?: string; seated?: boolean; presenterA?: string; presenterB?: string; nameA?: string; nameB?: string; roleA?: string; panel?: boolean;
   pictures?: string[]; bgVideoUrl?: string; accent?: string; logo?: boolean; smartCuts?: boolean; camera?: boolean;
   music?: { url?: string; style?: string; volume?: number } | null; bumpers?: boolean; keyFact?: string;
+  /** Creative Viral Director plan (locked studio only): beats, cards, map, pop-ups, poll, sounds */
+  viral?: ViralSettings; safeTop?: number;
 };
 type Job = { state: "running" | "done" | "error"; pct: number; stage: string; name?: string; err?: string; at: number };
 
@@ -451,13 +456,25 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
     };
 
     // ---------- timeline of camera shots ----------
-    type Shot = { t0: number; len: number; kind: "wide" | "ots" | "full" | "anchor" };
+    type Shot = { t0: number; len: number; kind: "wide" | "ots" | "full" | "anchor"; beat?: number };
     const shots: Shot[] = [];
     { let t = 0, k = 0; const cams = b.camera !== false && !bgVid;
       while (t < total - 0.05) { const s = cams ? SHOTS[k % SHOTS.length] : { kind: "wide" as const, len: 8 }; const len = Math.min(s.len, total - t); shots.push({ t0: t, len, kind: s.kind }); t += len; k++; }
       if (shots.length > 1 && shots[shots.length - 1].len < 1.2) { const l = shots.pop()!; shots[shots.length - 1].len += l.len; } }
     // the closing part (question + sign-off) stays on the anchor: no picture / key-fact / keyword shot there
     { const cta = segs.find((g) => g.kind === "cta"); if (cta) for (const sh of shots) if (sh.t0 + sh.len > cta.start + 0.2 && (sh.kind === "full" || sh.kind === "ots")) sh.kind = "anchor"; }
+    // ---------- Creative Viral Director (locked studio): one chunk per beat, the beats decide every picture ----------
+    let VK: ViralKit | null = null;
+    if (!LOCK && b.viral?.on && b.viral.beats?.length) throw new Error("Viral Director: server layers need the locked 9:16 studio — the phone export is used.");
+    if (LOCK && b.viral?.on && Array.isArray(b.viral.beats) && b.viral.beats.length) {
+      job.stage = "Viral Director ትዕይንቶች እየተዘጋጁ ነው…"; job.pct = 6;
+      VK = await prepareViral({ NC: NC!, viral: b.viral, segments: segs, accent, total, PUB, dir, FONT: F, FPS, W, H, safeTop: Number(b.safeTop ?? 40), local, rawAlphaClip });
+      shots.length = 0;
+      VK.beats.forEach((bt, i) => {
+        const t0 = i === 0 ? 0 : Math.max(0, bt.start), end = i === VK!.beats.length - 1 ? total : Math.min(total, VK!.beats[i + 1].start);
+        if (end - t0 > 0.04) shots.push({ t0, len: end - t0, kind: "wide", beat: i });
+      });
+    }
     job.pct = 8; job.stage = "ቪዲዮው እየተሠራ ነው…";
 
     let picI = 0;
@@ -506,6 +523,35 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
           fl.push(`[${lk}:v]format=rgba[lv]`, `[v0][lv]overlay=${lc.x}:${lc.y}:eof_action=pass[v0l]`); v = "v0l";
         }
       }
+      // Viral Director layers over the studio + anchor: anchor window (PiP / split), the drawn beat, a live clip
+      let vTop = ""; const tmpV: string[] = [];
+      if (VK && LOCK && s.beat !== undefined) {
+        const bt = VK.beats[s.beat], fade = `fade=in:st=0:d=0.35:alpha=1,fade=out:st=${Math.max(0, n / FPS - 0.3).toFixed(3)}:d=0.3:alpha=1`;
+        const vstill = (file: string, lab: string, fmt: string) => { const k2 = inp(["-i", file]); fl.push(`[${k2}:v]loop=loop=-1:size=1:start=0,setpts=N/(${FPS}*TB),trim=end_frame=${n},format=${fmt}[${lab}]`); };
+        const win = VK.anchorWin(bt);
+        if (win) { // the anchor in her studio, cut out and shown in the window
+          fl.push(`[${v}]split=2[vm][va]`); v = "vm";
+          const sa = inp(["-stream_loop", "-1", "-ss", (s.t0 % LOCK.dur).toFixed(3), "-i", studioV]);
+          vstill(win.mask, "am", "gray");
+          fl.push(`[${sa}:v]fps=${FPS},trim=end_frame=${n},setpts=PTS-STARTPTS,scale=${W}:${H}:flags=bicubic,format=rgba[sa]`, `[sa][va]overlay=0:0[an0]`,
+            `[an0]crop=${win.sw}:${win.sh}:${win.sx}:${win.sy},scale=${win.dw}:${win.dh}:flags=lanczos,format=rgba[an1]`, `[an1][am]alphamerge,${fade}[anc]`);
+        }
+        const uf = await VK.under(s.t0, n, path.join(dir, `vu${i}.mkv`), s.beat);
+        if (uf) { tmpV.push(uf); const uk = inp(["-i", uf]); fl.push(`[${uk}:v]format=rgba[vu]`, `[${v}][vu]overlay=0:0:eof_action=pass[vu1]`); v = "vu1"; }
+        const cf = VK.clipOf(bt);
+        if (cf) {
+          const ck = inp(["-stream_loop", "-1", "-i", cf]);
+          if (bt.layout === "split") {
+            vstill(VK.splitMask, "cm", "gray");
+            fl.push(`[${ck}:v]fps=${FPS},scale=${VSPLIT.lw}:${VSPLIT.h}:force_original_aspect_ratio=increase,crop=${VSPLIT.lw}:${VSPLIT.h},setsar=1,trim=end_frame=${n},setpts=PTS-STARTPTS,format=rgba[cl0]`,
+              `[cl0][cm]alphamerge,${fade}[cl]`, `[${v}][cl]overlay=${VSPLIT.lx}:${VSPLIT.y}[vc]`);
+          } else fl.push(`[${ck}:v]fps=${FPS},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,trim=end_frame=${n},setpts=PTS-STARTPTS,format=rgba,${fade}[cl]`, `[${v}][cl]overlay=0:0[vc]`);
+          v = "vc";
+        }
+        if (win) { fl.push(`[${v}][anc]overlay=${win.dx}:${win.dy}[vw]`); v = "vw"; }
+        const tf = await VK.top(s.t0, n, path.join(dir, `vt${i}.mkv`));
+        if (tf) { tmpV.push(tf); const tk = inp(["-i", tf]); fl.push(`[${tk}:v]format=rgba[vtp]`); vTop = "vtp"; }
+      }
       // subtitles overlapping this shot
       let sIdx = 0;
       if (!cardShot) subs.forEach((pgs) => pgs.forEach((g) => {
@@ -522,7 +568,8 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       const kc = img(chrome), kt = img(tickerPng);
       const speed = 70, span = tickerW + (W - tickerX);
       if (LOCK) {
-        fl.push(`[${v}][${kc}]overlay=0:0[ch]`, `[ch][${kt}]overlay=x='${W}-mod((t+${s.t0.toFixed(3)})*${speed},${span})':y=${(job as any).tickerY ?? 908}[gfx]`);
+        fl.push(`[${v}][${kc}]overlay=0:0[ch]`, `[ch][${kt}]overlay=x='${W}-mod((t+${s.t0.toFixed(3)})*${speed},${span})':y=${(job as any).tickerY ?? 908}${vTop ? "[tkr]" : "[gfx]"}`);
+        if (vTop) fl.push(`[tkr][${vTop}]overlay=0:0:eof_action=pass[gfx]`); // progress bar, pop-ups, poll, window frames
         const sk = inp(["-stream_loop", "-1", "-ss", (s.t0 % LOCK.dur).toFixed(3), "-i", studioV]);
         const lk = logoFile ? inp(["-i", logoFile]) : -1;
         fl.push(`[${sk}:v]fps=${FPS},setsar=1,trim=end_frame=${n},setpts=PTS-STARTPTS[stu]`, `[gfx]scale=${LOCK.w}:${LOCK.h}:flags=lanczos[g2]`, `[stu][g2]overlay=0:0[cmp]`);
@@ -531,6 +578,7 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
         // sharp, but capped so the finished video stays shareable from a phone (Android shares ≤50 MB)
         const vk = Math.round(Math.max(3500, Math.min(9000, (40 * 8 * 1024) / Math.max(10, total + 16))));
         await ff([...ins, "-filter_complex", fl.join(";"), "-map", "[v]", "-frames:v", String(n), "-an", ...ENC_HQ, "-maxrate", `${vk}k`, "-bufsize", `${vk * 2}k`, "-profile:v", "high", out]);
+        for (const f of tmpV) fs.rmSync(f, { force: true }); // keep the disk small on Railway
         return out;
       }
       fl.push(`[${v}][${kc}]overlay=0:0[ch]`, `[ch][${kt}]overlay=x='${W}-mod((t+${s.t0.toFixed(3)})*${speed},${span})':y=${(job as any).tickerY ?? 908},format=yuv420p[v]`);
@@ -565,8 +613,12 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
         ains.push("-f", "lavfi", "-t", total.toFixed(2), "-i", `aevalsrc='${expr}':s=44100`);
         af.push(`[1:a]${A2}[mu]`);
       }
-      af.push(`[vo][mu]amix=inputs=2:duration=first:normalize=0[a]`);
-    } else af.push(`[vo]anull[a]`);
+    }
+    const parts = ["[vo]"]; if (af.some((x) => x.endsWith("[mu]"))) parts.push("[mu]");
+    // Viral Director: whoosh on every change of layout, a news pulse when the map pin lands (synthesised, no licence)
+    const sfxF = VK ? VK.sfx(total, path.join(dir, "sfx.wav")) : "";
+    if (sfxF) { const si = ains.filter((x) => x === "-i").length; ains.push("-i", sfxF); af.push(`[${si}:a]${A2},apad,atrim=0:${total.toFixed(3)}[sx]`); parts.push("[sx]"); }
+    af.push(parts.length > 1 ? `${parts.join("")}amix=inputs=${parts.length}:duration=first:normalize=0[a]` : `[vo]anull[a]`);
     const mix = path.join(dir, "mix.m4a");
     await ff([...ains, "-filter_complex", af.join(";"), "-map", "[a]", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", mix]);
     const name = `amharic-studio-${crypto.randomBytes(5).toString("hex")}-srv.mp4`, out = path.join(MEDIA, name);
