@@ -131,6 +131,12 @@ function lockedTopBug(ctx: CanvasRenderingContext2D, logo: HTMLImageElement | nu
   ctx.fillStyle = "#b3261e"; rr(ctx, 36, 24, w1, 56, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(l1, 60, 53);
   ctx.font = `600 24px ${TV}`; const l2 = "LIVE REPORT", w2 = ctx.measureText(l2).width + 40;
   ctx.fillStyle = "rgba(0,0,0,0.78)"; rr(ctx, 36 + w1 + 10, 24, w2, 56, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(l2, 36 + w1 + 30, 53);
+  // today's date (Gregorian) after the chips — shrinks rather than ever reaching the logo on the right
+  const now = new Date(), l3 = `${now.toLocaleString("en-US", { month: "short" }).toUpperCase()} ${now.getDate()}, ${now.getFullYear()}`;
+  const x3 = 36 + w1 + 10 + w2 + 10, room = W - 26 - 104 - 14 - x3;
+  let f3 = 22; for (; f3 > 14; f3--) { ctx.font = `600 ${f3}px ${TV}`; if (ctx.measureText(l3).width + 32 <= room) break; }
+  const w3 = ctx.measureText(l3).width + 32;
+  if (w3 <= room) { ctx.fillStyle = "rgba(0,0,0,0.6)"; rr(ctx, x3, 24, w3, 56, 8); ctx.fill(); ctx.fillStyle = "#E0B53A"; ctx.fillRect(x3, 24, 4, 56); ctx.fillStyle = "#fff"; ctx.fillText(l3, x3 + 18, 53); }
   if (logo && logo.width) { const sz = 104; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high"; ctx.shadowColor = "rgba(0,0,0,0.45)"; ctx.shadowBlur = 10; ctx.drawImage(logo, W - 26 - sz, 24, sz, sz); }
   ctx.restore();
 }
@@ -589,7 +595,9 @@ export default function GlobalStudio() {
     return latest.length ? latest : ["Mizan Media Global — verified news, every day"];
   }, [p.pack, heads.data, liveItems, p.source]);
   // Creative Viral Director (English): the same plan / drawing as the Amharic page; the sign-off counts as the closing beat
-  const vData = useMemo(() => ({ viral: p.viral, segments: segs.map((s) => ({ start: s.start, end: s.end, kind: s.kind === "signoff" ? "cta" : s.kind, text: s.text, words: s.words?.map((w) => [w[0], w[1]] as [number, number]) })), style: { accent: GOLD } }), [p.viral, segs]);
+  // quote cards: the speaker's name, else the story's source, is always shown under the line
+  const credit = p.pack?.sources?.[0]?.name || p.source?.source || "Mizan Media Global";
+  const vData = useMemo(() => ({ viral: p.viral ? { ...p.viral, credit } : p.viral, segments: segs.map((s) => ({ start: s.start, end: s.end, kind: s.kind === "signoff" ? "cta" : s.kind, text: s.text, words: s.words?.map((w) => [w[0], w[1]] as [number, number]) })), style: { accent: GOLD } }), [p.viral, segs, credit]);
   const vAssets = useViralAssets(vData);
   const live = useRef({ rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: [] as string[], locked: LOCK, vData });
   live.current = { rig, bgImg, logo, a, pack: p.pack, segs, dur, framing, photoScene, fallbackPhoto, evidence: p.evidence, seat: bd.seat, tags: tagsFor(cat), ticker: storyTicker, locked: LOCK, vData };

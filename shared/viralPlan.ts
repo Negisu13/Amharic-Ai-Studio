@@ -30,6 +30,8 @@ export type ViralSettings = {
   place?: ViralPlace | null; pollQ?: ViralPoll | null;
   /** Nano Banana images made for this video (capped) */
   aiImages?: number;
+  /** quote-card fallback credit (the story's news source; English page) — not saved, added when drawing */
+  credit?: string;
   /** on-screen language of the Director's own labels (Amharic page "am", English page "en") */
   lang?: "am" | "en";
 };

@@ -223,6 +223,14 @@ function drawGraphic(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v:
   ctx.restore();
 }
 
+/** "Donald Trump said…", "…, said Defense Secretary Pete Hegseth", "according to Reuters" → the name (English) */
+export function speakerOf(t: string): string {
+  const N = "((?:[A-Z][a-zA-Z.'-]+|U\\.S\\.|UN)(?:\\s+(?:[A-Z][a-zA-Z.'-]+|al|bin|de|van)){0,3})";
+  const pats = [new RegExp(`\\b[Aa]ccording to (?:the )?${N}`), new RegExp(`\\b(?:said|says|told reporters|stated|wrote)\\s+(?:[a-z]+\\s+){0,2}${N}`), new RegExp(`${N}\\s+(?:said|says|stated|told|announced|wrote|warned|added)\\b`)];
+  const BAD = /^(?:The|This|That|It|He|She|They|We|I|In|On|At|But|And|Meanwhile|However|Officials?|Reports?)$/;
+  for (const re of pats) { const m = t.match(re); const n = m?.[1]?.trim().replace(/[.,;:]+$/, ""); if (n && !BAD.test(n.split(/\s+/)[0]) && n.length <= 40) return n; }
+  return "";
+}
 // ---------------------------------------------------------------- new animated cards (phase 2)
 function cardOf(b: ViralBeat, v: ViralSettings): CardData {
   return b.card && Object.keys(b.card).length ? b.card : deriveCard(b.layout, b.text || "", v.lang === "en" ? "en" : "am") || {};
@@ -284,7 +292,9 @@ function drawQuote(ctx: Ctx, W: number, H: number, u: number, b: ViralBeat, v: V
     for (const w of l.split(" ")) { const on = wi < shown; ctx.fillStyle = on ? "#fff" : "rgba(255,255,255,0.12)"; ctx.fillText(w, x, y + (on ? 0 : 6)); x += ctx.measureText(w + " ").width; wi++; }
   });
   ctx.fillStyle = accent; ctx.fillRect(70, H * 0.24 + Math.min(5, ls.length) * fs * 1.3 - 10, 140 * ease((u - 0.6) / 0.5), 6);
-  if (q.by) { ctx.font = `600 26px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillText(`— ${q.by}`, 70, H * 0.24 + Math.min(5, ls.length) * fs * 1.3 + 30); }
+  // English page: the line under the quote is never blank — speaker, else who said it in the sentence, else the source
+  const by = q.by || (v.lang === "en" ? speakerOf(b.text || "") || v.credit || "" : "");
+  if (by) { ctx.font = `600 26px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillText(`— ${by}`, 70, H * 0.24 + Math.min(5, ls.length) * fs * 1.3 + 30); }
   ctx.restore();
 }
 /** Stat: a ring fills to the percentage (or a bar for a big number), the number counts up */
