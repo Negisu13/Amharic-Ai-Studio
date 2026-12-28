@@ -79,6 +79,15 @@ function normalizeSpeakers(s: Script, studio: string): Script {
   return { ...s, speakers: sp };
 }
 
+/** A/B test: is the B-hook about another story? (shares almost no words with the current script) */
+function staleHookB(d: ProjectData): boolean {
+  if (!d.variantB || !d.script) return false;
+  const keys = (x: string) => new Set(String(x).toLowerCase().replace(/[^0-9a-z\u00c0-\u024f\u1200-\u137f\s]/g, " ").split(/\s+/).filter((w) => w.length >= 3));
+  const b = keys(d.variantB), all = keys([d.script.title, d.script.hook, ...(d.script.body || [])].join(" "));
+  if (b.size < 2) return false;
+  let n = 0; b.forEach((w) => { if (all.has(w)) n++; });
+  return n / b.size < 0.15;
+}
 /** Script from transcript lines: first line hook, last line CTA. */
 function scriptFromLines(lines: { start?: number; end?: number; text: string }[], title: string): Script {
   const L = lines.map((l) => l.text.trim()).filter(Boolean);
@@ -404,7 +413,7 @@ export default function Home() {
       const s1 = signScript(data, normalizeSpeakers(s0, data.studio));
       const secs = Math.max(30, readSecs(s1));
       const src = detectSource(longText); // the story's own source → Heal Patrol rule 14 (one tap "ምንጩን በራስ-ሰር ጨምር")
-      setData((x) => ({ ...x, topic: s1.title, script: s1, seconds: Math.max(x.seconds, secs), segments: buildSegments(s1, 0), audioUrl: "", duration: 0, ownVoice: false,
+      setData((x) => ({ ...x, topic: s1.title, script: s1, seconds: Math.max(x.seconds, secs), segments: buildSegments(s1, 0), audioUrl: "", duration: 0, ownVoice: false, variantB: "", activeVariant: "A",
         ...(src && !x.newsSource?.source ? { newsSource: { title: s1.title, source: src, link: "", at: new Date().toISOString() } } : {}), ...invalidateApproval(x) }));
       setFullSugg(null);
       if ((data.language || "am") === "am") postJSON<{ titles: string[]; hooks: string[] }>("/api/amharic/full-suggest", { text: longText })
@@ -415,7 +424,7 @@ export default function Home() {
     }
     const s0 = await postJSON<Script>("/api/script-from-text", { text: cleanNewsText(longText).join("\n") || longText, brand: data.brand, seconds: data.seconds, studio: data.studio, language: data.language || "am" });
     const s1 = signScript(data, normalizeSpeakers(s0, data.studio));
-    setData((x) => ({ ...x, topic: s1.title, script: s1, segments: buildSegments(s1, 0), audioUrl: "", duration: 0, ownVoice: false, ...invalidateApproval(x) }));
+    setData((x) => ({ ...x, topic: s1.title, script: s1, segments: buildSegments(s1, 0), audioUrl: "", duration: 0, ownVoice: false, variantB: "", activeVariant: "A", ...invalidateApproval(x) }));
     setStep(2);
   });
   const uploadMedia = (file: File) => run("media-upload", async () => {
@@ -701,7 +710,7 @@ export default function Home() {
       const check = pack.check ? { ...pack.check, hashtags: cleanTags(pack.check.hashtags || []) } : null;
       // never generate an AI backdrop here: use the TikTok Mizan studio set
       const bd = d.backdrop === "ai" && !d.bgUrl ? defaultBackdrop(d.studio) : d.backdrop;
-      d = { ...d, topic, script: s, segments: buildSegments(s, 0), check: check || d.check, checkedText: check ? scriptText(s) : d.checkedText, brollQueries: pack.broll, backdrop: bd, audioUrl: "", duration: 0, ownVoice: false, prediction: null };
+      d = { ...d, topic, script: s, segments: buildSegments(s, 0), variantB: "", activeVariant: "A", check: check || d.check, checkedText: check ? scriptText(s) : d.checkedText, brollQueries: pack.broll, backdrop: bd, audioUrl: "", duration: 0, ownVoice: false, prediction: null };
       setData((x) => ({ ...x, ...d, ...invalidateApproval(x) })); setStatus("draft");
       mark(`ርዕስ፦ ${topic}`); mark("ስክሪፕትና ፍተሻ ተዘጋጅተዋል (1 የAI ጥያቄ ብቻ)");
       setOneClick({ step: "ነጻ የአማርኛ ድምጽ እና ነጻ የስቶክ ምስሎች እየተዘጋጁ ነው", done });
@@ -860,6 +869,7 @@ export default function Home() {
   const pmodel = personalModel(metrics.data || [], curFeatures);
   const previewData = useMemo<ProjectData>(() => {
     if (data.activeVariant !== "B" || !data.variantB || !data.script) return data;
+    if (staleHookB(data)) return data; // a B-hook left over from an earlier story is never shown over a new one
     const old = data.script.hook;
     return { ...data, script: { ...data.script, hook: data.variantB }, segments: data.segments.map((g) => (g.kind === "hook" && g.text === old ? { ...g, text: data.variantB! } : g)) };
   }, [data]);
