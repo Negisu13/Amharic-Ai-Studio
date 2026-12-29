@@ -35,20 +35,37 @@ export type LyricTrack = { url: string; title: string; lyrics: string };
 export type VideoExport = { name: string; title: string; caption: string; hashtags: string[]; cg?: string };
 type Cue = { text: string; start: number; end: number };
 
-/** Strip section tags ([Verse 1], (Chorus)) and empty lines. */
-const TS = /^\[\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*\]\s*/; // Lyria writes "[4.0:8.0] line"
+const TS = /^\[\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*\]\s*/; // Lyria writes "[4.0:8.0] line" (start:end in seconds)
+const LRC = /^\[\s*(\d{1,3})\s*:\s*([0-5]\d(?:\.\d{1,3})?)\s*\]\s*/; // standard lyrics "[mm:ss] line" / "[mm:ss.xx] line" (start only)
+/** empty or leftover timestamp brackets at the start of a line: [:]  []  [00:00]  [00:00.00]  [4.0:8.0] (several in a row too) */
+const STAMP = /^\s*\[[\d\s:.,]*\]\s*/;
+const cleanLine = (l: string) => { let x = l.trim(); for (let k = 0; k < 4 && STAMP.test(x); k++) x = x.replace(STAMP, "").trim(); return x; };
+const isTag = (l: string) => /^[\[(].{0,30}[\])]$/.test(l) || /^#+\s/.test(l); // [Verse 1], (Chorus), # heading
+/** Lyric lines as shown on screen: timestamps and stray [:] removed, section tags and empty lines dropped (Amharic text untouched). */
 export const lyricLines = (raw: string): string[] =>
-  String(raw || "").split(/\r?\n/).map((l) => l.trim().replace(TS, "").trim()).filter((l) => l && !/^[\[(].{0,30}[\])]$/.test(l) && !/^#+\s/.test(l));
+  String(raw || "").split(/\r?\n/).map(cleanLine).filter((l) => l && !isTag(l));
 
-/** If the model returned real timestamps ("[4.0:8.0] text"), use them: exact sync, no guessing. */
-export function timedCues(raw: string): Cue[] {
-  const out: Cue[] = [];
+/** Real timestamps in the lyrics: Lyria "[4.0:8.0] text" (start:end) or standard "[mm:ss(.xx)] text" (start; ends at the next line). */
+export function timedCues(raw: string, dur = 0): Cue[] {
+  const out: { text: string; start: number; end?: number }[] = [];
   for (const l0 of String(raw || "").split(/\r?\n/)) {
-    const l = l0.trim(), m = l.match(TS); if (!m) continue;
-    const text = l.replace(TS, "").trim(); const a = parseFloat(m[1]), b = parseFloat(m[2]);
-    if (text && !/^[\[(].{0,30}[\])]$/.test(text) && b > a) out.push({ text, start: a, end: b });
+    const l = l0.trim(), text = cleanLine(l); if (!text || isTag(text)) continue;
+    const lm = l.match(LRC), m = l.match(TS);
+    const lrcStart = lm ? parseInt(lm[1], 10) * 60 + parseFloat(lm[2]) : NaN;
+    // "[01:23]" is minutes:seconds unless that would be past the song's end (then it is Lyria start:end seconds)
+    if (lm && !/\./.test(lm[1]) && (!dur || lrcStart <= dur + 1)) out.push({ text, start: lrcStart });
+    else if (m && parseFloat(m[2]) > parseFloat(m[1])) out.push({ text, start: parseFloat(m[1]), end: parseFloat(m[2]) });
   }
-  return out;
+  out.sort((a, b) => a.start - b.start);
+  return out.map((c, i) => ({ text: c.text, start: c.start, end: c.end ?? Math.max(c.start + 0.5, out[i + 1]?.start ?? (dur > c.start ? Math.min(dur, c.start + 6) : c.start + 5)) }));
+}
+/** Tap-to-sync: the tapped lines start exactly where they were tapped; any lines not tapped yet are spread after the last tap. */
+function tappedCues(lines: string[], taps: number[], dur: number, tail: number): Cue[] {
+  const n = Math.min(taps.length, lines.length); if (n < 1) return [];
+  const rest = lines.slice(n), lastStart = taps[n - 1];
+  const restCues = rest.length ? makeCues(rest, dur, Math.min(dur * 0.95, lastStart + Math.max(2, Math.min(6, (lines[n - 1].length + 6) / 8))), tail) : [];
+  const head = lines.slice(0, n).map((text, i) => ({ text, start: taps[i], end: i + 1 < n ? taps[i + 1] : restCues[0]?.start ?? Math.min(dur || lastStart + 5, lastStart + 6) }));
+  return [...head, ...restCues];
 }
 
 /** Spread lines across [lead, dur - tail] in proportion to their length (Lyria returns no timestamps; the lead-in slider fixes drift). */
@@ -114,17 +131,31 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
   const st = useRef<any>({});
 
   const lines = useMemo(() => lyricLines(lyrics), [lyrics]);
-  const timed = useMemo(() => timedCues(lyrics), [lyrics]);
-  const cues = useMemo(() => (timed.length >= 2 ? timed : makeCues(lines, dur, lead, tail)), [timed, lines, dur, lead, tail]);
+  const timed = useMemo(() => timedCues(lyrics, dur), [lyrics, dur]);
+  // sync: tapped start times win, then timestamps in the lyrics, then an even spread; the offset moves every line.
+  // The preview and the exported video read the same cues against audio.currentTime, so they can't differ.
+  const [offset, setOffset] = useState(0);
+  const [taps, setTaps] = useState<number[]>([]);
+  const [tapping, setTapping] = useState(false);
+  const syncKey = track ? `lyricsSync:${track.url}` : "";
+  const cues = useMemo(() => {
+    const base = taps.length >= 1 && lines.length ? tappedCues(lines, taps, dur, tail) : timed.length >= 2 ? timed : makeCues(lines, dur, lead, tail);
+    return offset ? base.map((c) => ({ ...c, start: Math.max(0, c.start + offset), end: Math.max(0.2, c.end + offset) })) : base;
+  }, [taps, timed, lines, dur, lead, tail, offset]);
+  useEffect(() => { // remember the sync for this track
+    if (!syncKey) return;
+    try { localStorage.setItem(syncKey, JSON.stringify({ offset, taps, n: lines.length })); } catch { /* ignore */ }
+  }, [syncKey, offset, taps, lines.length]);
   st.current = { title, producer, cues, logo, dur, logoSc, theme, bgImg };
 
   useEffect(() => {
     if (!open || !track) return;
-    setTitle(track.title); setLyrics(track.lyrics || ""); setBgUrl(""); setThemeId((THEMES.find((x) => x.kw.test(track.lyrics || "")) || THEMES[THEMES.length - 1]).id); setFile(""); setPost(false); setRes({}); setPlaying(false);
+    setTitle(track.title); setLyrics(track.lyrics || ""); setTapping(false);
+    try { const sv = JSON.parse(localStorage.getItem(`lyricsSync:${track.url}`) || "null"); setOffset(Number(sv?.offset) || 0); setTaps(Array.isArray(sv?.taps) && sv.n === lyricLines(track.lyrics || "").length ? sv.taps.map(Number).filter(Number.isFinite) : []); } catch { setOffset(0); setTaps([]); } setBgUrl(""); setThemeId((THEMES.find((x) => x.kw.test(track.lyrics || "")) || THEMES[THEMES.length - 1]).id); setFile(""); setPost(false); setRes({}); setPlaying(false);
     setCaption(`${track.title} 🎵\nፕሮዲውሰር / Producer: Negisu Sisay • ሚዛን ሚዲያ`);
     const a = new Audio(); a.crossOrigin = "anonymous"; a.preload = "auto"; a.src = media(track.url);
     a.onloadedmetadata = () => setDur(a.duration || 0);
-    a.onended = () => { if (rec.current) stopRec(); setPlaying(false); };
+    a.onended = () => { if (rec.current) stopRec(); setPlaying(false); setTapping(false); };
     aud.current = a; actx.current = null; setDur(0);
     return () => { a.pause(); try { actx.current?.ctx.close(); } catch {} actx.current = null; aud.current = null; };
   }, [open, track]);
@@ -243,7 +274,10 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
     };
     try { x.r.stop(); } catch { setBusy(false); }
   };
-  const stopAll = () => { if (rec.current) { rec.current.r.onstop = null; try { rec.current.r.stop(); } catch {} rec.current = null; } aud.current?.pause(); setPlaying(false); };
+  const stopAll = () => { if (rec.current) { rec.current.r.onstop = null; try { rec.current.r.stop(); } catch {} rec.current = null; } aud.current?.pause(); setPlaying(false); setTapping(false); };
+  // Tap to Sync: plays the song from the start; each tap marks "this line starts now" (exact audio.currentTime)
+  const startTap = async () => { setTaps([]); setTapping(true); await start(false); };
+  const tap = () => { const a = aud.current; if (!a || !tapping) return; setTaps((x) => (x.length < lines.length ? [...x, Math.max(0, a.currentTime - offset)] : x)); };
 
   const genBg = async () => {
     setBgBusy(true);
@@ -324,7 +358,36 @@ export function LyricsVideo({ open, onOpenChange, track, logoUrl, onExported }: 
             </div>
             <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="የሙዚቃው/የቪዲዮው ርዕስ" data-testid="input-lyrics-title" />
             <Input value={producer} onChange={(e) => setProducer(e.target.value)} placeholder="የአምራች ስም (Producer)" data-testid="input-lyrics-producer" />
-            {timed.length >= 2 && <p className="text-xs text-primary">✓ የግጥሙ ጊዜ ከሙዚቃው ራሱ ተወስዷል — ማስተካከያ አያስፈልግም።</p>}
+            {timed.length >= 2 && !taps.length && <p className="text-xs text-primary">✓ የግጥሙ ጊዜ ከሙዚቃው ራሱ ተወስዷል።</p>}
+            <div className="space-y-2 rounded-lg border border-border p-2.5" data-testid="panel-lyrics-sync">
+              <div className="text-sm font-medium">የግጥም ጊዜ ማስተካከያ (Sync)</div>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span>ማዘግያ / Offset:</span>
+                <Button size="sm" variant="outline" onClick={() => setOffset((o) => Math.round((o - 0.5) * 10) / 10)} data-testid="button-lyrics-offset-minus">−0.5ሰ</Button>
+                <span className="min-w-[3.5rem] text-center font-mono" data-testid="text-lyrics-offset">{offset > 0 ? "+" : ""}{offset.toFixed(1)}ሰ</span>
+                <Button size="sm" variant="outline" onClick={() => setOffset((o) => Math.round((o + 0.5) * 10) / 10)} data-testid="button-lyrics-offset-plus">+0.5ሰ</Button>
+                {offset !== 0 && <button type="button" className="underline" onClick={() => setOffset(0)}>0</button>}
+              </div>
+              <p className="text-[11px] text-muted-foreground">ግጥሙ ከዘፋኙ ቀድሞ ከታየ <b>+</b>ን ይጫኑ፤ ዘግይቶ ከታየ <b>−</b>ን ይጫኑ።</p>
+              {!tapping ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="secondary" onClick={startTap} disabled={busy || !dur || playing || !lines.length} data-testid="button-lyrics-tap-start">👆 Tap to Sync</Button>
+                  {taps.length > 0 && <Button size="sm" variant="ghost" onClick={() => setTaps([])} data-testid="button-lyrics-tap-clear">የመታሁትን ጊዜ አጥፋ ({taps.length}/{lines.length})</Button>}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <Button className="h-14 w-full text-base" onClick={tap} disabled={taps.length >= lines.length} data-testid="button-lyrics-tap">
+                    {taps.length < lines.length ? <>መስመር {taps.length + 1}/{lines.length} ሲጀመር ይጫኑ</> : "✓ ሁሉም መስመሮች ተመዝግበዋል"}
+                  </Button>
+                  <p className="truncate text-[11px] text-muted-foreground">ቀጣዩ፦ {lines[taps.length] || "—"}</p>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => setTaps((x) => x.slice(0, -1))} disabled={!taps.length} data-testid="button-lyrics-tap-undo">↶ መልስ</Button>
+                    <Button size="sm" variant="outline" onClick={stopAll} data-testid="button-lyrics-tap-done">ጨርስ</Button>
+                  </div>
+                </div>
+              )}
+              {!tapping && taps.length > 0 && <p className="text-xs text-primary">✓ {taps.length} መስመሮች በመታ ተስተካክለዋል{taps.length < lines.length ? " (የቀሩት በራስ ተከፋፍለዋል)" : ""}።</p>}
+            </div>
             <div className="space-y-1 text-xs"><div>ግጥሙ የሚጀምርበት ሰከንድ: {lead}ሰ (ጊዜ ከሌለው ግጥም ብቻ ይሰራል)</div><Slider min={0} max={Math.max(30, Math.round(dur / 3))} step={1} value={[lead]} onValueChange={(v) => setLead(v[0])} /></div>
             <div className="space-y-1 text-xs"><div>መጨረሻ ላይ ያለ ሙዚቃ ብቻ: {tail}ሰ</div><Slider min={0} max={30} step={1} value={[tail]} onValueChange={(v) => setTail(v[0])} /></div>
             <div className="space-y-1 text-xs"><div className="flex items-center justify-between"><span>የሎጎ መጠን: {Math.round(logoSc * 100)}%</span><Button size="sm" variant="secondary" onClick={pickLogo} disabled={logoBusy} data-testid="button-lyrics-logo-upload"><Upload className="h-4 w-4" /> ሎጎ ቀይር</Button></div><Slider min={0.3} max={2.2} step={0.1} value={[logoSc]} onValueChange={(v) => setLogoSc(v[0])} data-testid="slider-lyrics-logo" /></div>
