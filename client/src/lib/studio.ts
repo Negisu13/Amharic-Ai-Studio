@@ -60,7 +60,7 @@ export type ProjectData = {
   // TikTok Mizan
   category?: string;                          // news | sport | economic | political | tech | social
   newsSource?: { title: string; titleAm?: string; summary?: string; link: string; source: string; at: string; badge?: string; ingestedAt?: string; storyId?: string; others?: { source: string; badge: string; url: string; publishedAt: string }[]; read?: AmRead } | null;
-  evidence?: { url: string; note?: string; desc?: string; caution?: string }[]; // photos shown on the studio monitor
+  evidence?: { url: string; note?: string; desc?: string; caution?: string; mediaLabel?: import("@shared/viralPlan").MediaLabel; sourceType?: "auto" | "manual" }[]; // photos shown on the studio monitor (no label = original upload)
   overlay?: { logo?: boolean; brandText?: string; clock?: boolean; weather?: boolean; ticker?: boolean }; // broadcast branding
   tickerItems?: string[];                     // extra headlines for the scrolling ticker
   backdrop?: string;                          // studio backdrop id, "ai" = generated bgUrl, "color" = solid colour

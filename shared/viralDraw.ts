@@ -1,7 +1,7 @@
 // Creative Viral Director — ONE drawing module for the phone preview / fast export (browser canvas) and the server
 // export (@napi-rs/canvas). Everything is drawn in the 720×1280 layout. The caller supplies an environment (media
 // lookup, anchor copy) so the same pixels come out on the phone and on Railway.
-import { kenBurns, figureMoments, deriveCard, stripDates, liveViral, CARD_LAYOUTS, type ViralSettings, type ViralBeat, type CardData } from "./viralPlan";
+import { kenBurns, figureMoments, deriveCard, stripDates, liveViral, mediaLabelOf, CARD_LAYOUTS, type ViralSettings, type ViralBeat, type CardData } from "./viralPlan";
 
 type Ctx = any; // CanvasRenderingContext2D (browser) or SKRSContext2D (server)
 type Seg = { start: number; end: number; kind: string; text: string; words?: [number, number][] };
@@ -57,6 +57,19 @@ function drawKB(ctx: Ctx, env: ViralEnv, el: any, x: number, y: number, w: numbe
   ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
   ctx.drawImage(el, x + (w - dw) / 2 + kb.dx * w, y + (h - dh) / 2 + kb.dy * h, dw, dh); ctx.restore();
 }
+/** "ምሳሌ" / "ILLUSTRATION": small dark pill with bold white text, drawn the same in the preview and the export */
+export function drawMediaBadge(ctx: Ctx, lang: "am" | "en", x: number, y: number, FONT: string, alpha = 1, ai = false): number {
+  // an AI-made picture keeps its AI disclosure inside the same badge
+  const text = (lang === "en" ? "ILLUSTRATION" : "ምሳሌ") + (ai ? " · AI" : "");
+  ctx.save(); ctx.globalAlpha *= alpha;
+  ctx.font = `800 ${lang === "en" ? 17 : 19}px ${FONT}`; const w = ctx.measureText(text).width + 30, h = 32;
+  ctx.fillStyle = "rgba(8,10,14,0.66)"; rr(ctx, x, y, w, h, h / 2); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.28)"; ctx.lineWidth = 1.2; rr(ctx, x + 0.6, y + 0.6, w - 1.2, h - 1.2, h / 2); ctx.stroke();
+  ctx.fillStyle = "#ffffff"; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(text, x + 15, y + h / 2 + 1);
+  ctx.restore(); return w;
+}
+/** where the badge goes on a full-screen picture: top-left, just below the top chips (x 36, y 136 + safe area) */
+export const MEDIA_BADGE_Y = (safeTop: number) => 136 + safeTop;
 function badge(ctx: Ctx, text: string, x: number, y: number, FONT: string) {
   ctx.font = `600 18px ${FONT}`; const w = ctx.measureText(text).width + 22;
   ctx.fillStyle = "rgba(0,0,0,0.55)"; rr(ctx, x, y, w, 30, 6); ctx.fill(); ctx.fillStyle = "rgba(255,255,255,0.9)"; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(text, x + 11, y + 16);
@@ -374,7 +387,6 @@ export function drawViralStage(ctx: Ctx, o: StageOpts): boolean {
         if (an) { ctx.save(); rr(ctx, SPLIT.rx, SPLIT.y, SPLIT.lw, SPLIT.h, 14); ctx.clip(); ctx.drawImage(an, SPLIT.rx, SPLIT.y, SPLIT.lw, SPLIT.h); ctx.restore(); splitFrame(ctx, accent); }
         covered = true;
       }
-      if (!server && (bb.source === "stock" || bb.source === "ai")) sourceBadge(ctx, bb, v, FONT);
     }
     ctx.restore();
   };
@@ -392,9 +404,6 @@ function splitFrame(ctx: Ctx, accent: string) {
   ctx.strokeStyle = accent; ctx.lineWidth = 3; rr(ctx, SPLIT.lx, SPLIT.y, SPLIT.lw, SPLIT.h, 14); ctx.stroke(); rr(ctx, SPLIT.rx, SPLIT.y, SPLIT.lw, SPLIT.h, 14); ctx.stroke();
   ctx.fillStyle = accent; ctx.fillRect(360 - 2, SPLIT.y + 30, 4, SPLIT.h - 60);
 }
-function sourceBadge(ctx: Ctx, b: ViralBeat, v: ViralSettings, FONT: string) {
-  badge(ctx, b.source === "ai" ? lab(v).ai : lab(v).stock, b.layout === "split" ? 36 : 28, b.layout === "split" ? 676 : 690, FONT);
-}
 
 // ---------------------------------------------------------------- overlays on top (after the chrome)
 const figCache = new WeakMap<object, { t: number; text: string }[]>();
@@ -409,10 +418,10 @@ export function drawViralTop(ctx: Ctx, o: StageOpts & { safeTop: number }) {
       ctx.save(); ctx.globalAlpha = a;
       if (b.layout === "pip" && b.url) pipFrame(ctx, v, accent, FONT);
       if (b.layout === "split" && b.url) splitFrame(ctx, accent);
-      if ((b.layout === "full" || b.layout === "pip" || b.layout === "split") && b.url && (b.source === "stock" || b.source === "ai")) sourceBadge(ctx, b, v, FONT);
       ctx.restore();
     }
   }
+  let factEnd = 36; // right edge of the FACT chip (the illustration badge sits beside it)
   if (v.progress && total > 0) {
     ctx.fillStyle = "rgba(255,255,255,0.18)"; ctx.fillRect(0, 0, W, 6);
     ctx.fillStyle = accent; ctx.fillRect(0, 0, W * clamp01(t / total), 6);
@@ -421,7 +430,14 @@ export function drawViralTop(ctx: Ctx, o: StageOpts & { safeTop: number }) {
       ctx.font = `700 20px ${FONT}`; const tx = `${T.fact} ${k + 1}/${body.length}`, w = ctx.measureText(tx).width + 26;
       ctx.fillStyle = "rgba(0,0,0,0.6)"; rr(ctx, 36, 136 + st, w, 34, 8); ctx.fill(); ctx.fillStyle = accent; ctx.fillRect(36, 136 + st, 5, 34);
       ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(tx, 50, 154 + st);
+      factEnd = 36 + w + 10;
     }
+  }
+  // ምሳሌ / ILLUSTRATION on a picture or clip marked as an illustration (full picture, picture + anchor, split) —
+  // top-left, below the header chips and beside the FACT counter: clear of the logo, pop-ups, PiP box, captions and ticker
+  if (b && b.url && (b.layout === "full" || b.layout === "pip" || b.layout === "split") && mediaLabelOf(b) === "illustration" && (env.mode === "server" || !!env.media(b))) { // preview: only once the picture is on screen
+    const u = t - b.start, len = b.end - b.start, a = Math.max(0, Math.min(1, u / 0.35, (len - u) / 0.3));
+    if (a > 0.01) drawMediaBadge(ctx, v.lang === "en" ? "en" : "am", factEnd, MEDIA_BADGE_Y(st), FONT, a, b.source === "ai");
   }
   if (v.pops && !d.viral!.beats[i]?.off && (!b || (b.layout === "studio" || b.layout === "full" || b.layout === "pip" || b.layout === "split"))) {
     let figs = figCache.get(d.segments); if (!figs) { figs = figureMoments(d.segments); figCache.set(d.segments, figs); }

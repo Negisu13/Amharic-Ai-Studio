@@ -50,7 +50,7 @@ export const GLOBAL_CATEGORIES = [
   { id: "africa", label: "Africa / Ethiopia" }, { id: "us", label: "US News" }, { id: "politics", label: "Politics" },
   { id: "economy", label: "Economy" }, { id: "tech", label: "Tech" }, { id: "sports", label: "Sports" }, { id: "analysis", label: "Analysis" },
 ];
-export type GlobalEvidence = { id: string; url: string; kind: "image" | "video"; desc: string; note: string };
+export type GlobalEvidence = { id: string; url: string; kind: "image" | "video"; desc: string; note: string; mediaLabel?: import("@shared/viralPlan").MediaLabel; sourceType?: "auto" | "manual" }; // no label (older items) = original upload
 
 export type GlobalPack = { title: string; hook: string; body: string[]; cta: string; banner: string; caption: string; hashtags: string[]; ticker: string[]; grounded?: boolean; summaryOnly?: boolean; sources?: { name: string; url: string; at?: string }[]; proof?: import("./globalProof").PackProof | null; scriptWords?: number; estSeconds?: number; read?: { primaryWords: number; corroboratingWords: number; full: boolean } | null };
 export type GlobalSeg = { text: string; start: number; end: number; kind: "hook" | "body" | "cta" | "signoff"; words?: [number, number, string][] };

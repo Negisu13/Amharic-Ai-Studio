@@ -17,7 +17,7 @@ import { bumperFile } from "./bumpers";
 import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreens";
 import { drawDeskProps } from "@shared/deskProps";
 import { mouthTarget, mouthStep, blinkAt, headPose } from "@shared/presenterMotion";
-import { SPLIT as VSPLIT } from "@shared/viralDraw";
+import { SPLIT as VSPLIT, drawMediaBadge, MEDIA_BADGE_Y } from "@shared/viralDraw";
 import type { ViralSettings } from "@shared/viralPlan";
 import { prepareViral, type ViralKit } from "./viralServerRender";
 
@@ -34,7 +34,7 @@ type Req = {
   segments: Seg[]; duration: number; audioUrl: string;
   headline: string; tag?: string; live?: string; tickerLabel?: string; ticker?: string[]; brand?: string;
   backdrop?: string; seated?: boolean; presenterA?: string; presenterB?: string; nameA?: string; nameB?: string; roleA?: string; panel?: boolean;
-  pictures?: string[]; bgVideoUrl?: string; accent?: string; logo?: boolean; smartCuts?: boolean; camera?: boolean;
+  pictures?: string[]; pictureLabels?: string[]; bgVideoUrl?: string; accent?: string; logo?: boolean; smartCuts?: boolean; camera?: boolean;
   music?: { url?: string; style?: string; volume?: number } | null; bumpers?: boolean; keyFact?: string;
   /** Creative Viral Director plan (locked studio only): beats, cards, map, pop-ups, poll, sounds */
   viral?: ViralSettings; safeTop?: number;
@@ -334,11 +334,13 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
     const segAt = (t: number) => segs.findIndex((s) => t >= s.start && t < s.end);
     // pictures, fitted on a blurred fill
     const pics: string[] = [];
-    for (const u of (b.pictures || []).slice(0, 12)) {
-      const f = local(u); if (!f) continue;
+    const picList = (b.pictures || []).slice(0, 12);
+    for (let pi = 0; pi < picList.length; pi++) {
+      const u = picList[pi]; const f = local(u); if (!f) continue;
       try { const im = await loadImage(f); const c = createCanvas(W, H), x = c.getContext("2d");
         x.filter = "blur(22px)"; cover(x, im, W, H); x.filter = "none"; x.fillStyle = "rgba(0,0,0,0.25)"; x.fillRect(0, 0, W, H);
         const s = Math.min(W / im.width, (H * 0.62) / im.height), dw = im.width * s, dh = im.height * s; x.drawImage(im, (W - dw) / 2, H * 0.36 - dh / 2, dw, dh);
+        if (b.pictureLabels?.[pi] === "illustration") drawMediaBadge(x as any, "am", 36, MEDIA_BADGE_Y(Number(b.safeTop ?? 40)), F); // same place as the preview
         const p = path.join(dir, `pic${pics.length}.png`); save(c, p); pics.push(p); } catch { /* unreadable picture */ }
     }
     const factCard = (text: string, n: number) => {

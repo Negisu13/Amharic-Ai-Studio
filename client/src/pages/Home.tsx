@@ -42,6 +42,8 @@ import { shareVideoFile, shareReadyFile, prefetchVideoFile } from "@/lib/share";
 import { ClipsPanel } from "@/components/ClipsPanel";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
 import { reportExport, useOnPageHidden } from "@/lib/exportStatus";
+import { mediaLabelOf } from "@shared/viralPlan";
+import { safeTop } from "@/components/broadcast";
 import { CameraTeleprompter } from "@/components/CameraTeleprompter";
 import {
   Sparkles, TrendingUp, FileText, Mic, Film, ShieldCheck, CheckCircle2, FolderOpen, UserCog, Loader2, Wand2,
@@ -757,11 +759,14 @@ export default function Home() {
       headline: stripSource(s0.title || d.topic || ""), tag: "ዜና", live: "ቀጥታ ዘገባ", tickerLabel: d.tickerLabel || "ሰበር ዜና", ticker: ov.ticker ? (d.tickerItems || []).slice(0, 8).map(stripSource) : [], brand: "ሚዛን ሚዲያ", nameA: d.style.lowerName || "", roleA: d.style.lowerRole || "",
       backdrop: seated ? LIVE_STUDIO_URL : backdropUrl(d), seated: seated || d.presenterMode === "none",
       presenterA: presenterId(d.stockA) || DEFAULT_A, presenterB: presenterId(d.stockB) || DEFAULT_B, panel: d.studio === "panel",
-      pictures: [...(d.evidence || []).map((e) => e.url), ...(d.showBroll !== false ? d.broll || [] : [])].filter(Boolean).slice(0, 12),
+      ...(() => { // pictures + their ምሳሌ label (evidence: the creator's choice, older uploads original; auto B-roll: illustration)
+        const items = [...(d.evidence || []).map((e) => ({ url: e.url, ill: mediaLabelOf(e, "original") === "illustration" })), ...(d.showBroll !== false ? d.broll || [] : []).map((u) => ({ url: u, ill: true }))].filter((x) => !!x.url).slice(0, 12);
+        return { pictures: items.map((x) => x.url), pictureLabels: items.map((x) => (x.ill ? "illustration" : "original")) };
+      })(),
       bgVideoUrl: d.bgVideoUrl || "", accent: d.style?.accent, logo: ov.logo, smartCuts: d.smartCuts !== false, camera: d.camera !== false,
       music: d.music && d.music.style !== "none" ? { url: d.music.style === "custom" ? d.music.url : "", style: d.music.style, volume: d.music.volume ?? 0.3 } : null,
       bumpers: !(vOn && d.viral!.loop), // seamless loop: no intro/outro
-      ...(vOn ? { viral: d.viral, safeTop: (d.safeArea ?? true) ? 40 : 0 } : {}),
+      safeTop: safeTop(d), ...(vOn ? { viral: d.viral } : {}),
     };
     setRenderStage("ወደ ሰርቨሩ እየተላከ ነው (ትንሽ መረጃ ብቻ)…"); setRenderP(0.01);
     const r = await fetch(`${API_BASE}/api/render-server`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders(), ...cgH() }, body: JSON.stringify(body) });

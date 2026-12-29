@@ -2,6 +2,17 @@
 // Splits a finished, voiced script into 5–8 s visual beats, rotates layouts (pattern interrupts), finds the figures
 // worth a kinetic pop-up and scores visual variety for the Originality Gate.
 
+export type MediaLabel = "illustration" | "original";
+/** Label of a visual. AI images are always illustrations; older items without a label: auto-fetched = illustration,
+ *  uploaded by the creator = original. */
+export function mediaLabelOf(m: { mediaLabel?: MediaLabel; source?: string; sourceType?: string } | null | undefined, fallback: MediaLabel = "illustration"): MediaLabel {
+  if (!m) return fallback;
+  if (m.source === "ai") return "illustration";
+  if (m.mediaLabel === "illustration" || m.mediaLabel === "original") return m.mediaLabel;
+  if (m.source === "upload" || m.sourceType === "manual") return "original";
+  if (m.source === "stock" || m.sourceType === "auto") return "illustration";
+  return fallback;
+}
 export type ViralLayout = "studio" | "full" | "pip" | "split" | "map" | "graphic" | "compare" | "timeline" | "quote" | "stat";
 /** animated cards drawn by the app (no picture needed) */
 export const CARD_LAYOUTS: ViralLayout[] = ["graphic", "compare", "timeline", "quote", "stat"];
@@ -15,6 +26,8 @@ export type ViralBeat = {
   id: string; start: number; end: number; layout: ViralLayout;
   /** media for full / pip / split beats */
   kind?: "image" | "clip"; url?: string; source?: "upload" | "stock" | "ai";
+  /** what viewers are told about the picture: "illustration" shows a ምሳሌ / ILLUSTRATION badge, "original" shows none */
+  mediaLabel?: MediaLabel; sourceType?: "auto" | "manual";
   /** English stock-search phrase and a cinematic image prompt for this beat (from the director) */
   query?: string; prompt?: string; text?: string;
   /** content of an animated card (compare / timeline / quote / stat) */

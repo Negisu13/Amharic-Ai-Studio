@@ -9,6 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
+import { useMediaLabelPrompt, MediaLabelToggle } from "@/components/MediaLabel";
+import { mediaLabelOf } from "@shared/viralPlan";
 import { Loader2, Radar, RefreshCw, ExternalLink, ShieldCheck, AlertTriangle, Upload, Trash2, Wand2, Tv } from "lucide-react";
 
 type Up = (p: Partial<ProjectData>) => void;
@@ -135,6 +137,7 @@ export function EvidencePanel({ data, up, uploadFile, onRewrite, busy }: { data:
   const [working, setWorking] = useState<string | null>(null);
   const inp = useRef<HTMLInputElement>(null);
   const latest = useRef(ev); latest.current = ev;
+  const labelPrompt = useMediaLabelPrompt("am");
   const describe = async (url: string, note = "") => {
     setWorking(url);
     try {
@@ -148,13 +151,15 @@ export function EvidencePanel({ data, up, uploadFile, onRewrite, busy }: { data:
     const arr = Array.from(files).filter((f) => f.type.startsWith("image/")).slice(0, room);
     let next = [...ev];
     for (const f of arr) {
+      const label = await labelPrompt.ask(f); if (!label) continue; // ኦርጅናል / ምሳሌ first — Cancel skips this photo
       setWorking("upload");
-      try { const r = await uploadFile(f); next = [...next, { url: r.url }]; up({ evidence: next }); latest.current = next; describe(r.url); } catch {}
+      try { const r = await uploadFile(f); next = [...latest.current, { url: r.url, mediaLabel: label, sourceType: "manual" as const }]; up({ evidence: next }); latest.current = next; describe(r.url); } catch {}
     }
     setWorking(null);
   };
   return (
     <div className="space-y-2 rounded-lg border border-border p-3" data-testid="panel-evidence">
+      {labelPrompt.el}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div><div className="text-sm font-medium">የማስረጃ ፎቶ (Evidence Photo)</div><div className="text-xs text-muted-foreground">በስቱዲዮው ትልቅ ስክሪን ላይ ሳይዛነፍ ይታያል፤ አቅራቢዎቹ ወደ ስክሪኑ እየጠቆሙ ይተነትናሉ (እስከ 4 ፎቶ)።</div></div>
         <input ref={inp} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { add(e.target.files); e.target.value = ""; }} data-testid="input-evidence" />
@@ -167,6 +172,7 @@ export function EvidencePanel({ data, up, uploadFile, onRewrite, busy }: { data:
               <img src={media(e.url)} alt={`ማስረጃ ${i + 1}`} className="h-16 w-16 shrink-0 rounded object-contain bg-black" />
               <div className="min-w-0 flex-1 space-y-1">
                 <Input value={e.note || ""} placeholder="ማስታወሻ (አማራጭ)፦ ለምሳሌ የሰነዱ ምንጭ" onChange={(x) => up({ evidence: ev.map((y, j) => (j === i ? { ...y, note: x.target.value } : y)) })} className="h-8 text-xs" data-testid={`input-evidence-note-${i}`} />
+                <MediaLabelToggle lang="am" value={mediaLabelOf(e, "original")} onChange={(m) => up({ evidence: ev.map((y, j) => (j === i ? { ...y, mediaLabel: m } : y)) })} testId={`toggle-evidence-label-${i}`} />
                 <div className="break-any text-xs text-muted-foreground">{working === e.url ? <span className="flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> AI ፎቶውን እያነበበ ነው...</span> : e.desc ? <>AI፦ {e.desc}{e.caution ? <span className="block text-[#a5812e]">{e.caution}</span> : null}</> : <button type="button" className="text-primary hover:underline" onClick={() => describe(e.url, e.note)} data-testid={`button-evidence-describe-${i}`}>AI ይግለጸው</button>}</div>
               </div>
               <Button size="icon" variant="ghost" aria-label="አስወግድ" onClick={() => up({ evidence: ev.filter((_, j) => j !== i) })} data-testid={`button-evidence-remove-${i}`}><Trash2 className="h-4 w-4" /></Button>

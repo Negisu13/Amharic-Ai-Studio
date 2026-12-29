@@ -8,6 +8,8 @@ import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreen
 import { drawDeskProps } from "@shared/deskProps";
 import { useBumper } from "./BumperPlayer";
 import { useViralAssets, viralOn, drawViralStage, drawViralTop, viralVideoAt, cutTimes, playSfx, sfxBed } from "@/lib/viralRender";
+import { drawMediaBadge, MEDIA_BADGE_Y } from "@shared/viralDraw";
+import { mediaLabelOf } from "@shared/viralPlan";
 import { drawBroadcast, drawNameBar, drawIntro, tickerHeads, tickerLabelOf, stackGeom, safeTop, SAFE_LIFT, type Weather } from "./broadcast";
 import { presenterId, anchorViewOf, anchorName, DEFAULT_A, DEFAULT_B, media, canvasUrl, defaultAvatar, defaultAvatarB, backdropUrl, stockUrl, defaultBackdrop, LIVE_STUDIO_URL, MIZAN_LOGO_URL, STUDIO_VIDEO, isLockedStudio, stripSource, LIVE_SEATS, PHOTO_DESKS, photoDeskName } from "@/lib/studio";
 
@@ -404,6 +406,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       else if (tr === "slide") cover(ctx, img, 0, 0, W, H, 1.02, (1 - k) * W);
       else if (tr === "zoom") { ctx.globalAlpha = k; cover(ctx, img, 0, 0, W, H, 1.25 - 0.2 * k); }
       ctx.restore();
+      drawMediaBadge(ctx, bi(d, "am", "en") as "am" | "en", 36, MEDIA_BADGE_Y(safeTop(d)), fontOf(d.style.font), k); // auto B-roll = ምሳሌ
     }
   }
 
@@ -788,10 +791,13 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     // full-frame news picture (evidence photo or B-roll) for the "full" shot of the camera plan, cross-faded
     let fullOn = false, keyCardOn = false;
     if (cyc?.kind === "full" && !vOn) { // with a Viral Director plan the beats decide the pictures
-      const evI = evList.map((e) => e.img).filter(Boolean) as HTMLImageElement[];
+      const evP = evList.filter((e) => !!e.img);
       const brI = imgs.current.broll || [];
       const si = d.segments.findIndex((g) => t >= g.start && t < g.end);
-      let pic: HTMLImageElement | null = evI.length ? evI[cyc.i % evI.length] : null;
+      const evPick = evP.length ? evP[cyc.i % evP.length] : null;
+      let pic: HTMLImageElement | null = evPick ? (evPick.img as HTMLImageElement) : null;
+      // evidence keeps the creator's choice (older uploads = original); auto B-roll is an illustration
+      const picIllus = evPick ? mediaLabelOf(evPick, "original") === "illustration" : true;
       if (!pic) { for (let k = Math.max(0, si); k >= 0 && !pic; k--) pic = brI[k] || null; if (!pic) pic = (brI.find(Boolean) as HTMLImageElement) || null; }
       if (pic) {
         const u = t - STUDIO_HOLD - cyc.start, len = cyc.end - cyc.start;
@@ -800,6 +806,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
         ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
         cover(ctx, pic, 0, 0, W, H, 1.04 + 0.08 * (u / len));
         const g = ctx.createLinearGradient(0, H * 0.55, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.6)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+        if (picIllus) drawMediaBadge(ctx, bi(d, "am", "en") as "am" | "en", 36, MEDIA_BADGE_Y(safeTop(d)), FONT);
         ctx.restore();
         fullOn = al > 0.05;
       } else if (d.smartCuts !== false && si >= 0 && keyPhrase(d.segments[si]?.text || "")) {

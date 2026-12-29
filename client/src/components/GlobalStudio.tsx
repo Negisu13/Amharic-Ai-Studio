@@ -19,6 +19,9 @@ import { ViralDirectorPanel, originalityOk } from "@/components/ViralDirectorPan
 import { useViralAssets, viralOn, drawViralStage, drawViralTop, viralVideoAt, sfxBed } from "@/lib/viralRender";
 import { authHeaders } from "@/lib/queryClient";
 import { reportExport, useOnPageHidden } from "@/lib/exportStatus";
+import { useMediaLabelPrompt, MediaLabelToggle } from "@/components/MediaLabel";
+import { drawMediaBadge } from "@shared/viralDraw";
+import { mediaLabelOf } from "@shared/viralPlan";
 import {
   GLOBAL_ANCHORS, GLOBAL_BRAND, GLOBAL_LENGTHS, GLOBAL_BACKDROPS, GLOBAL_CATEGORIES, lengthLabel, fmtSec, anchorTitleLine, loadGlobal, saveGlobal, spokenLines, spokenText, timeLines, viralChecks,
   type GlobalAnchor, type GlobalPack, type GlobalProject, type GlobalSeg, type GlobalEvidence,
@@ -56,7 +59,7 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
 }
 const ease = (x: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
 const smoothstep = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
-export type Cutaway = { el: HTMLImageElement | HTMLVideoElement; alpha: number; z: number; pan: number; note: string; kind: "image" | "video"; mode: "full" | "box" };
+export type Cutaway = { el: HTMLImageElement | HTMLVideoElement; alpha: number; z: number; pan: number; note: string; kind: "image" | "video"; mode: "full" | "box"; illus?: boolean };
 export type KeyCard = { text: string; alpha: number; n: number };
 function mediaSize(el: HTMLImageElement | HTMLVideoElement) { return el instanceof HTMLVideoElement ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight]; }
 
@@ -165,6 +168,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
         ctx.drawImage(cw.el, (W - iw) / 2 + cw.pan * Math.max(0, iw - W) * 0.5, (H - ih) / 2 - (ih - H) * 0.15, iw, ih);
         const g2 = ctx.createLinearGradient(0, H * 0.55, 0, H); g2.addColorStop(0, "rgba(0,0,0,0)"); g2.addColorStop(1, "rgba(0,0,0,0.55)"); ctx.fillStyle = g2; ctx.fillRect(0, H * 0.55, W, H * 0.45);
         sourceTag(ctx, cw.note, 20, 168);
+        if (cw.illus) drawMediaBadge(ctx, "en", 20, 120, TV); // ILLUSTRATION: top-left, under the header bar, above SOURCE
       } else {
         const bw = 260, bh = Math.max(170, Math.min(330, (bw * mh) / mw)), x0 = W - 20 - bw + (1 - ease(cw.alpha)) * 24, y0 = 176;
         ctx.globalAlpha = ease(cw.alpha);
@@ -177,6 +181,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, o: {
         ctx.font = `600 17px ${TV}`; ctx.textBaseline = "middle"; ctx.textAlign = "left";
         const lt = cw.kind === "video" ? "VIDEO" : "PHOTO"; const ltw = ctx.measureText(lt).width + 18;
         tab(ctx, x0, y0, ltw, 26, RED, 8); ctx.fillStyle = "#fff"; ctx.fillText(lt, x0 + 9, y0 + 14);
+        if (cw.illus) drawMediaBadge(ctx, "en", x0 + 8, y0 + 34, TV); // inside the box, under the PHOTO / VIDEO tab
         sourceTag(ctx, cw.note, x0, y0 + bh + 6, bw);
       }
       ctx.restore();
@@ -379,6 +384,7 @@ export default function GlobalStudio() {
   const [ui, setUi] = useState<"en" | "am">(() => { try { return localStorage.getItem("mizanGlobalUi") === "am" ? "am" : "en"; } catch { return "en"; } });
   const pickUi = (v: "en" | "am") => { setUi(v); try { localStorage.setItem("mizanGlobalUi", v); } catch { /* ignore */ } };
   const t = (en: string, am: string) => (ui === "am" ? am : en);
+  const labelPrompt = useMediaLabelPrompt("en"); // English page: Original / Illustration
   // TikTok Compliance Gate: the finished MP4 is only made with a signed "allowed" token (no override)
   const [cgTok, setCgTok] = useState<string | null>(null);
   const [aiLabel, setAiLabel] = useState(false);
@@ -531,12 +537,16 @@ export default function GlobalStudio() {
   const fileIn = useRef<HTMLInputElement>(null);
   async function addEvidence(files: FileList | null) {
     if (!files?.length) return;
+    const picked = Array.from(files).slice(0, 10);
+    if (fileIn.current) fileIn.current.value = "";
     setBusy("upload");
     try {
-      for (const f of Array.from(files).slice(0, 10)) {
+      for (const f of picked) {
+        const label = await labelPrompt.ask(f); // Original / Illustration first — Cancel skips this file
+        if (!label) continue;
         const r = await fetch(`${API_BASE}/api/global/upload`, { method: "POST", headers: { "Content-Type": f.type || "application/octet-stream" }, body: f });
         const j = await r.json(); if (!r.ok) throw new Error(j.message || "Upload failed");
-        const item: GlobalEvidence = { id: Math.random().toString(36).slice(2, 10), url: j.url, kind: j.kind, desc: f.name.replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").slice(0, 80), note: "" };
+        const item: GlobalEvidence = { id: Math.random().toString(36).slice(2, 10), url: j.url, kind: j.kind, desc: f.name.replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").slice(0, 80), note: "", mediaLabel: label, sourceType: "manual" };
         setP((x) => ({ ...x, evidence: [...x.evidence, item].slice(0, 12) }));
       }
       toast({ title: "Media added", description: "Describe each item and its source — it's shown during the report and mentioned in the script next time you tap Write." });
@@ -625,7 +635,7 @@ export default function GlobalStudio() {
       const ph = L.fallbackPhoto; if (ph) { const s = W / ph.width; ctx.drawImage(ph, 0, 165, W, ph.height * s); }
     };
     let cutaway: Cutaway | null = null;
-    if (ca) { const e = L.evidence[ca.i], el = evEls.current.get(e.id); if (el) cutaway = { el, alpha: ca.alpha, z: 1 + 0.08 * (ca.local / ca.len), pan: (ca.i % 2 ? -1 : 1) * (ca.local / ca.len - 0.5), note: e.note, kind: e.kind, mode: ca.mode }; }
+    if (ca) { const e = L.evidence[ca.i], el = evEls.current.get(e.id); if (el) cutaway = { el, alpha: ca.alpha, z: 1 + 0.08 * (ca.local / ca.len), pan: (ca.i % 2 ? -1 : 1) * (ca.local / ca.len - 0.5), note: e.note, kind: e.kind, mode: ca.mode, illus: mediaLabelOf(e, "original") === "illustration" }; }
     const vo = { W, H, t, total: L.dur, d: L.vData, SC: L.locked ? LSC : 1, A: vAssets.current, FONT, playing: isPlaying, exporting: !!target };
     drawFrame(c, { t, dur: L.dur, logo: L.logo, a: L.a, pack: L.pack, segs: L.segs, ticker: L.ticker, playing: isPlaying, stage, cutaway, keyCard: kc, tags: L.tags, locked: L.locked,
       ...(vOn ? { viralStage: (x: CanvasRenderingContext2D) => { drawViralStage(x, vo); }, viralTop: (x: CanvasRenderingContext2D) => drawViralTop(x, { ...vo, safeTop: 40 }) } : {}) });
@@ -977,6 +987,7 @@ export default function GlobalStudio() {
           <ViralDirectorPanel host={{ viral: p.viral, segments: vData.segments, duration: dur, audioUrl: voiceFresh ? p.audioUrl : "", title: p.pack?.title || p.topic, scriptText: p.pack ? spokenText(p.pack, a) : "", lang: "en" }}
             onViral={(viral) => setP((x) => ({ ...x, viral }))} upload={async (f: File) => { const r = await fetch(`${API_BASE}/api/upload?ext=${(f.name.split(".").pop() || "bin").toLowerCase()}`, { method: "POST", headers: { "Content-Type": f.type || "application/octet-stream", ...authHeaders() }, body: f }); if (!r.ok) throw new Error(`Upload failed (${r.status})`); return r.json(); }}
             projects={[]} pid={null} />
+          {labelPrompt.el}
           <section className="rounded-xl border border-border bg-card p-4 space-y-3" data-testid="panel-global-evidence">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold">{t("Supporting photos & video (evidence / B-roll)", "ደጋፊ ፎቶና ቪዲዮ (ማስረጃ / B-roll)")}</h2>
@@ -993,6 +1004,7 @@ export default function GlobalStudio() {
                 <div className="min-w-0 flex-1 space-y-1">
                   <Input value={e.desc} onChange={(x) => editEv(e.id, { desc: x.target.value })} placeholder={t("What it shows (e.g. Protesters outside the embassy)", "ምን ያሳያል (ለምሳሌ፡ Protesters outside the embassy)")} className="h-8 text-xs" />
                   <Input value={e.note} onChange={(x) => editEv(e.id, { note: x.target.value })} placeholder={t("Source (e.g. Reuters, City Police)", "ምንጭ (ለምሳሌ፡ Reuters, City Police)")} className="h-8 text-xs" />
+                  <MediaLabelToggle lang="en" value={mediaLabelOf(e, "original")} onChange={(m) => editEv(e.id, { mediaLabel: m })} testId={`toggle-global-ev-label-${i}`} />
                 </div>
                 <div className="flex flex-col gap-1">
                   <button type="button" onClick={() => moveEv(e.id, -1)} disabled={i === 0} className="rounded border border-border px-1 text-xs disabled:opacity-30">↑</button>

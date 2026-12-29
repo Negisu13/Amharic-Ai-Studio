@@ -3,7 +3,8 @@
 // the Originality Gate (visual variety + duplicate topic) for 60 s+ videos.
 import { useEffect, useRef, useState } from "react";
 import { postJSON, media } from "@/lib/studio";
-import { VIRAL_DEFAULTS, NANO_CAP, NANO_COST, MAX_CLIPS, visualVariety, cardsFor, type ViralBeat, type ViralLayout, type ViralSettings } from "@shared/viralPlan";
+import { VIRAL_DEFAULTS, NANO_CAP, NANO_COST, MAX_CLIPS, visualVariety, cardsFor, type ViralBeat, type ViralLayout, type ViralSettings, mediaLabelOf } from "@shared/viralPlan";
+import { useMediaLabelPrompt, MediaLabelToggle } from "@/components/MediaLabel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -38,6 +39,7 @@ export function ViralDirectorPanel({ host, onViral, upload, projects, pid }: {
   const { toast } = useToast();
   const [busy, setBusy] = useState<string>("");
   const [dup, setDup] = useState<DupResult>(null);
+  const labelPrompt = useMediaLabelPrompt(host.lang);
   const v = host.viral, en = host.lang === "en", tr = (am: string, eng: string) => (en ? eng : am);
   const up = (p: { viral: ViralSettings }) => onViral({ ...p.viral, lang: host.lang });
   const ready = !!host.audioUrl && host.segments.length > 0 && host.duration > 0;
@@ -64,13 +66,13 @@ export function ViralDirectorPanel({ host, onViral, upload, projects, pid }: {
     const clips = (latest.current?.beats || []).filter((x) => x.kind === "clip" && x.url && x.id !== b.id).length;
     const want = prefer || ((b.kind === "clip" || b.layout === "full" || b.layout === "pip") && clipOk.current && clips < MAX_CLIPS ? "clip" : "image");
     if (want === "clip") {
-      try { const r = await postJSON<{ url: string }>("/api/viral/clip", { query: b.query || "" }); if (r?.url) { patchBeat(b.id, { url: r.url, kind: "clip", source: "stock" }); return true; } }
+      try { const r = await postJSON<{ url: string }>("/api/viral/clip", { query: b.query || "" }); if (r?.url) { patchBeat(b.id, { url: r.url, kind: "clip", source: "stock", mediaLabel: "illustration", sourceType: "auto" }); return true; } }
       catch (e: any) { if (/PEXELS_API_KEY|PIXABAY_API_KEY/.test(String(e?.message || e))) clipOk.current = false; /* fall back to a photo */ }
     }
     const seed = Math.max(0, (latest.current?.beats || []).findIndex((x) => x.id === b.id));
     try {
       const r = await postJSON<{ url: string }>("/api/viral/photo", { query: b.query || host.title || "news", seed });
-      if (r?.url) { patchBeat(b.id, { url: r.url, kind: "image", source: "stock" }); return true; }
+      if (r?.url) { patchBeat(b.id, { url: r.url, kind: "image", source: "stock", mediaLabel: "illustration", sourceType: "auto" }); return true; }
     } catch (e: any) { lastWhy.current = String(e?.message || e); }
     return false;
   }
@@ -99,14 +101,16 @@ export function ViralDirectorPanel({ host, onViral, upload, projects, pid }: {
     setBusy(`ai-${b.id}`);
     try {
       const r = await postJSON<{ url: string }>("/api/viral/image", { prompt: b.prompt || b.query || "" });
-      const cur = latest.current!; const nv = { ...cur, aiImages: (cur.aiImages || 0) + 1, beats: cur.beats.map((x) => (x.id === b.id ? { ...x, url: r.url, kind: "image" as const, source: "ai" as const } : x)) };
+      const cur = latest.current!; const nv = { ...cur, aiImages: (cur.aiImages || 0) + 1, beats: cur.beats.map((x) => (x.id === b.id ? { ...x, url: r.url, kind: "image" as const, source: "ai" as const, mediaLabel: "illustration" as const, sourceType: "auto" as const } : x)) };
       latest.current = nv; up({ viral: nv });
     } catch (e: any) { toast({ title: tr("Nano Banana አልሠራም", "Nano Banana failed"), description: String(e?.message || e), variant: "destructive" }); }
     setBusy("");
   }
   async function onUpload(b: ViralBeat, f: File | undefined) {
-    if (!f) return; setBusy(`up-${b.id}`);
-    try { const r = await upload(f); const isV = /^video\//.test(f.type); patchBeat(b.id, { url: r.url, kind: isV ? "clip" : "image", source: "upload" }); }
+    if (!f) return;
+    const label = await labelPrompt.ask(f); if (!label) return; // nothing is attached until Original / Illustration is chosen
+    setBusy(`up-${b.id}`);
+    try { const r = await upload(f); const isV = /^video\//.test(f.type); patchBeat(b.id, { url: r.url, kind: isV ? "clip" : "image", source: "upload", mediaLabel: label, sourceType: "manual" }); }
     catch (e: any) { toast({ title: tr("መጫን አልተቻለም", "Upload failed"), description: String(e?.message || e), variant: "destructive" }); }
     setBusy("");
   }
@@ -129,6 +133,7 @@ export function ViralDirectorPanel({ host, onViral, upload, projects, pid }: {
 
   return (
     <div className="rounded-xl border border-border bg-card p-4" data-testid="panel-viral-director">
+      {labelPrompt.el}
       <div className="mb-1 flex items-center gap-2 font-semibold"><Clapperboard className="h-4 w-4 text-primary" /> Creative Viral Director</div>
       <p className="mb-3 text-xs text-muted-foreground">{tr("ከድምጹ በኋላ ስክሪፕቱን በ5–8 ሰከንድ ትዕይንቶች ከፍሎ ለእያንዳንዱ ምስል፣ ቪዲዮ፣ ካርታ ወይም የአሃዝ ካርድ ይመርጣል — ነጻ ምስሎች በነባሪ።", "After the voice, the script is split into 5–8 s scenes; each gets a picture, clip, map or animated card — free media by default.")}</p>
       {!ready ? <p className="text-sm text-muted-foreground">{tr("መጀመሪያ «ድምጽ ፍጠር» — ትክክለኛ ጊዜዎቹ ያስፈልጋሉ።", "Make the voice first — the exact timings are needed.")}</p> : (
@@ -193,7 +198,7 @@ export function ViralDirectorPanel({ host, onViral, upload, projects, pid }: {
                           <Input value={b.query || ""} onChange={(e) => setBeat(b.id, { query: e.target.value })} className="h-8 max-w-[11rem] text-xs" placeholder="search words" data-testid={`input-viral-query-${i}`} />
                           <label className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-border px-2 text-xs">
                             {busy === `up-${b.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />} {tr("የራሴ", "Mine")}
-                            <input type="file" accept="image/*,video/*" className="hidden" onChange={(e) => onUpload(b, e.target.files?.[0])} data-testid={`input-viral-upload-${i}`} />
+                            <input type="file" accept="image/*,video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void onUpload(b, f); }} data-testid={`input-viral-upload-${i}`} />
                           </label>
                           <Button size="sm" variant="outline" className="h-8 px-2 text-xs" disabled={!!busy} onClick={async () => { setBusy(`auto-${b.id}`); const ok = await autoOne(b); setBusy(""); if (!ok) toast({ title: tr("አልተገኘም", "Nothing found"), description: tr("የፍለጋ ቃሉን ይቀይሩ ወይም የራስዎን ይጫኑ።", "Change the search words or upload your own.") }); }} data-testid={`button-viral-auto-${i}`}>
                             {busy === `auto-${b.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />} Auto{b.kind === "clip" ? tr(" (ቪዲዮ)", " (video)") : ""}
@@ -201,6 +206,7 @@ export function ViralDirectorPanel({ host, onViral, upload, projects, pid }: {
                           <Button size="sm" variant="ghost" className="h-8 px-2 text-xs" disabled={!!busy || (v.aiImages || 0) >= NANO_CAP} onClick={() => nano(b)} data-testid={`button-viral-nano-${i}`}>
                             {busy === `ai-${b.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />} Nano Banana ≈${NANO_COST.toFixed(2)}
                           </Button>
+                          {b.url && <MediaLabelToggle lang={host.lang} value={mediaLabelOf(b)} aiLocked={b.source === "ai"} onChange={(m) => setBeat(b.id, { mediaLabel: m })} testId={`toggle-viral-label-${i}`} />}
                         </div>
                       )}
                     </div>
