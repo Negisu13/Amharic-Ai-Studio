@@ -24,7 +24,14 @@ const IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || "gemini-3.1-flash-image";
 /** The free-tier quota of a Gemini model ran out. The message is shown to the creator in Amharic. */
 export class QuotaError extends Error {
   constructor(public model: string, public retryAfter: number, public raw: string) {
-    super(`የGemini ነጻ ኮታ ለጊዜው ሞልቷል (${model})። ከ${Math.max(1, Math.round(retryAfter / 60))} ደቂቃ ገደማ በኋላ እንደገና ሞክር — ምንም አልተከፈለም።`);
+    super(/limit:\s*0\b/i.test(raw)
+      ? `ይህ የGemini ፕሮጀክት ለ${model} ነጻ ኮታ የለውም (limit 0) — ምንም አልተከፈለም።`
+      : /per ?day|PerDay|daily/i.test(raw)
+      ? `የ${model} የቀኑ ነጻ ኮታ አልቋል — ከሌሊቱ 1:00 (አሪዞና ሰዓት) በኋላ ይታደሳል። ምንም አልተከፈለም።`
+      : `የGemini ነጻ ኮታ ለጊዜው ሞልቷል (${model})። ከ${Math.max(1, Math.round(retryAfter / 60))} ደቂቃ ገደማ በኋላ እንደገና ሞክር — ምንም አልተከፈለም።`);
+    // Google's own short reason (no secrets in it) so the creator can see which limit was hit
+    const g = String(raw || "").replace(/\s+/g, " ").replace(/https?:\S+/g, "").trim().slice(0, 160);
+    if (g) this.message += ` [Google: ${g}]`;
   }
 }
 
@@ -108,6 +115,7 @@ export async function geminiText(system: string, prompt: string): Promise<string
     }
   }
   if (why.length) console.warn("[gemini] text failed:", why.join(" · "), lastQuota ? `| ${lastQuota.raw.slice(0, 200)}` : "");
+  if (lastQuota) { const q = new QuotaError(lastQuota.model, lastQuota.retryAfter, lastQuota.raw); if (why.length > 1) q.message += ` (${why.join(" · ")})`; throw q; }
   throw lastQuota || new Error(`Gemini ምላሽ አልሰጠም (${why.join(" · ") || "no model"})`);
 }
 
