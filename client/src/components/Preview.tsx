@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Avatar, ProjectData, Clip } from "@/lib/studio";
+import { isPersonClip } from "@/lib/studio";
 import { usePresenterAssets, useDeskAssets, drawStudioPeople, pickShot, applyShot, applyLighting, LIGHTING, FRONT_Y, type SceneLayout, type Pose, type Shot } from "./studioScene";
 import { deskOf, overlayOf, catOf, bi, textPieces, i18nOk, hookSecsOf, introOf, INTRO_DUR, STUDIO_HOLD, sponsorOf, shotCycle, keyPhrase, keyFact, type ShotKind } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
@@ -291,6 +292,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   const srcBound = useRef(false);
   // source-video sound bites: narration pauses, the clip plays with its own sound, then the studio resumes
   const inset = useRef<{ v: HTMLVideoElement; startedAt: number; len: number; clip?: Clip } | null>(null);
+  const insetOut = useRef<number>(0); // when a host / guest cut-away ended (for the wipe back to the anchor)
   const doneClips = useRef<Set<number>>(new Set());
   const clipEls = useRef<Map<string, HTMLVideoElement>>(new Map());
   // mid-roll commercial break: narration pauses, the sponsor ad plays for a few seconds, then the broadcast resumes
@@ -1254,6 +1256,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
   }
   function endInset() {
     const it = inset.current; if (!it) return;
+    if (isPersonClip(it.clip)) insetOut.current = performance.now();
     try { it.v.pause(); } catch {}
     inset.current = null;
     const a = audio.current;
@@ -1282,6 +1285,45 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     if (music.current && actx.current) music.current.gain.gain.setTargetAtTime((dataRef.current.music?.volume ?? 0.3) * music.current.scale * 0.1, actx.current.currentTime, 0.1);
   }
 
+  /** Host / guest cut-away graphics, drawn over the finished frame (so the phone recording has them too):
+   *  a branded wipe in (first 0.6 s), the name + role lower-third, and a wipe back to the anchor after it ends. */
+  const SWAP = 0.6;
+  function drawSwap() {
+    const c = canvas.current; if (!c) return;
+    const ctx = c.getContext("2d")!; const d = dataRef.current, FONT = fontOf(d.style.font), accent = d.style.accent || "#E0B53A";
+    const it = inset.current, nowMs = performance.now();
+    let k = -1; // wipe progress 0..1 (cover then uncover)
+    if (it && isPersonClip(it.clip)) {
+      const e = (nowMs - it.startedAt) / 1000;
+      if (e < SWAP) k = e / SWAP;
+      const cl = it.clip!, nm = (cl.person || "").trim(), rl = (cl.role || (cl.kind === "guest" ? "እንግዳ" : "ጋዜጠኛ")).trim();
+      if (nm && e > 0.7 && e < Math.min(it.len, 8.5)) { // lower-third slides in, holds, slides out
+        const a = Math.min(1, (e - 0.7) / 0.35, (Math.min(it.len, 8.5) - e) / 0.35);
+        const g = stackGeom(d, overlayOf(d), W, H);
+        ctx.save(); ctx.globalAlpha = a; ctx.translate(-(1 - a) * 60, 0);
+        drawNameBar(ctx, { W, y: g.top - 150, side: "left", name: nm, title: rl, accent, FONT, maxW: 460 });
+        ctx.restore();
+      }
+    } else if (insetOut.current && !it) {
+      const e = (nowMs - insetOut.current) / 1000;
+      if (e < SWAP) k = e / SWAP; else insetOut.current = 0;
+    }
+    if (k < 0) return;
+    // two-colour diagonal panels sweep in from the left, cover the frame, and sweep away to the right, with the emblem at the peak
+    const kk = k * 1.08, cl01 = (x: number) => Math.max(0, Math.min(1, x)), xs = -0.45 * H, xe = W + 0.45 * H, sk = 0.22 * H;
+    ctx.save();
+    const band = (col: string, lag: number) => {
+      const lead = xs + (xe - xs) * ease(cl01(kk * 2 - lag)), trail = xs + (xe - xs) * ease(cl01(kk * 2 - 1 - lag));
+      if (lead <= trail) return;
+      ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(trail + sk, 0); ctx.lineTo(lead + sk, 0); ctx.lineTo(lead - sk, H); ctx.lineTo(trail - sk, H); ctx.closePath(); ctx.fill();
+    };
+    band(accent, 0); band("#0f3d30", 0.14);
+    const cover = ease(cl01(kk * 2 - 0.14)) - ease(cl01(kk * 2 - 1));
+    const lg = imgs.current.logo || imgs.current.mlogo;
+    if (cover > 0.75 && lg && lg.width) { const s = 230; ctx.globalAlpha = Math.min(1, (cover - 0.75) / 0.2); ctx.drawImage(lg, W / 2 - s / 2, H / 2 - s / 2, s, s); }
+    ctx.restore();
+  }
+
   function loop() {
     if (adBreak.current) {
       const ab = adBreak.current;
@@ -1294,13 +1336,13 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
     if (inset.current) {
       const it = inset.current;
       if (it.v.ended || (performance.now() - it.startedAt) / 1000 >= it.len) endInset();
-      draw(t); raf.current = requestAnimationFrame(loop); return;
+      draw(t); drawSwap(); raf.current = requestAnimationFrame(loop); return;
     }
     const due = dueClip(t);
-    if (due >= 0) { startInset(due); draw(t); raf.current = requestAnimationFrame(loop); return; }
+    if (due >= 0) { startInset(due); draw(t); drawSwap(); raf.current = requestAnimationFrame(loop); return; }
     const v = video.current;
     if (v && dataRef.current.bgVideoUrl && dataRef.current.audioUrl && dataRef.current.ownVoice && Math.abs(v.currentTime - t) > 0.3 && v.duration > t) v.currentTime = t;
-    draw(t);
+    draw(t); if (insetOut.current) drawSwap();
     // with a voice track, play it to its real end (a too-short stored duration must never cut the sign-off)
     const a = audio.current, hasVoice = !!(a && dataRef.current.audioUrl);
     if (hasVoice ? a!.ended || (Number.isFinite(a!.duration) && t >= a!.duration - 0.02) : t >= duration()) { stopInternal(); draw(0); return; }
@@ -1329,7 +1371,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const outs = [actx.current.destination, dest.current!];
       music.current = m!.style === "custom" ? startCustomMusic(actx.current, outs, m!.url!, m!.volume ?? 0.3) : startMusic(actx.current, outs, m!.style, m!.volume ?? 0.3);
     }
-    doneClips.current = new Set(); inset.current = null; adDone.current = false; adBreak.current = null;
+    doneClips.current = new Set(); inset.current = null; insetOut.current = 0; adDone.current = false; adBreak.current = null;
     (d.clips || []).forEach((c) => c.url && clipEl(c.url)); // preload so the cut-in is instant
     const spn = sponsorOf(d); if (spn?.isVideo && spn.url) clipEl(spn.url);
     if (video.current && d.bgVideoUrl) { video.current.currentTime = 0; video.current.play().catch(() => {}); }

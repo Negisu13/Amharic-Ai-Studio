@@ -1,6 +1,6 @@
 // Source-video sound bites: the narration pauses, the clip plays full screen WITH its own sound, then the studio comes back.
 import { useRef, useState } from "react";
-import { type ProjectData, type Clip, media } from "@/lib/studio";
+import { type ProjectData, type Clip, media, isPersonClip } from "@/lib/studio";
 import { API_BASE } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -82,6 +82,14 @@ export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
   const n = data.segments.length;
   const set = (i: number, p: Partial<Clip>) => up({ clips: clips.map((c, k) => (k === i ? { ...c, ...p } : c)) });
   const num = (s: string) => { const v = parseFloat(s); return Number.isFinite(v) && v >= 0 ? v : 0; };
+  // host / guest cut-away: the whole take (up to 3 minutes) from its start; a source excerpt keeps its 30 s limit
+  const closeAt = (() => { const k = data.segments.findIndex((g) => g.kind === "cta"); return k >= 0 ? k : Math.max(0, n - 1); })();
+  async function setKind(i: number, kind: NonNullable<Clip["kind"]>) {
+    const c = clips[i]; if (!c) return;
+    if (kind === "source") return set(i, { kind, len: Math.min(30, c.len ?? 8) });
+    const dur = await probe(c.url).catch(() => 0);
+    set(i, { kind, start: 0, len: Math.max(1, Math.min(180, dur > 0 ? Math.round(dur * 10) / 10 : c.len ?? 30)), role: c.role || (kind === "guest" ? "እንግዳ" : "ጋዜጠኛ") });
+  }
 
   async function add(f: File) {
     setBusy(true);
@@ -103,7 +111,7 @@ export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
   return (
     <div className="space-y-3 rounded-lg border border-border p-3" data-testid="panel-source-clips">
       <div className="flex items-center gap-2 text-sm font-medium"><Clapperboard className="h-4 w-4 text-primary" /> የምንጭ ቪዲዮ ቅንጭብ (በራሱ ድምጽ)</div>
-      <p className="text-xs text-muted-foreground">አቅራቢው ዜናውን ሲያቀርብ በመካከል ከምንጩ ቪዲዮ ቅንጭብ በድምጹ ይጫወታል፤ ሲያልቅ ወደ ስቱዲዮ ይመለሳል። ስክሪፕቱ ባለበት መስመር ድምጽ ፍጠር፤ ቅንጭቦቹ የሚሠሩት ድምጹ ከተፈጠረ በኋላ ነው። ቅንጭቡ የሌላ ሰው ከሆነ ባለቤቱን መጥቀስና መብት ማረጋገጥ የእርስዎ ኃላፊነት ነው።</p>
+      <p className="text-xs text-muted-foreground">አቅራቢው ዜናውን ሲያቀርብ በመካከል ቪዲዮው በራሱ ድምጽ ይጫወታል፤ ሲያልቅ ወደ ስቱዲዮ ይመለሳል። የራስዎን (ጋዜጠኛ) ወይም የእንግዳ/ባለሙያ ቪዲዮ ሲጭኑ «ጋዜጠኛ» ወይም «እንግዳ» ይምረጡ፦ ሙሉው ቪዲዮ (እስከ 3 ደቂቃ) በሚዛን ሚዲያ ሽግግርና በስም መለያ ይገባል፣ ሲያልቅ አቅራቢዋ ተመልሳ ታጠቃልላለች። ስክሪፕቱ ባለበት መስመር ድምጽ ፍጠር፤ ቅንጭቦቹ የሚሠሩት ድምጹ ከተፈጠረ በኋላ ነው። ቅንጭቡ የሌላ ሰው ከሆነ ባለቤቱን መጥቀስና መብት ማረጋገጥ የእርስዎ ኃላፊነት ነው።</p>
       <input ref={file} type="file" accept="video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) add(f); e.target.value = ""; }} data-testid="input-clip-file" />
       <Button size="sm" variant="secondary" onClick={() => file.current?.click()} disabled={busy || !n} data-testid="button-add-clip">
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} ቪዲዮ ጫን (ቅንጭቡ በራሱ ይመረጣል)
@@ -114,12 +122,24 @@ export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
           <div className="flex items-center justify-between gap-2 text-sm"><span className="truncate">{c.name || `ቅንጭብ ${i + 1}`}</span>
             <Button size="icon" variant="ghost" onClick={() => up({ clips: clips.filter((_, k) => k !== i) })} aria-label="አስወግድ" data-testid={`button-remove-clip-${i}`}><Trash2 className="h-4 w-4" /></Button></div>
           <video src={media(c.url)} controls playsInline preload="metadata" className="max-h-40 w-full rounded bg-black" />
+          <div className="grid grid-cols-3 gap-1.5" data-testid={`row-clip-kind-${i}`}>
+            {([["source", "የምንጭ ቅንጭብ"], ["host", "ጋዜጠኛ (እኔ)"], ["guest", "እንግዳ / ባለሙያ"]] as const).map(([k, l]) => (
+              <button key={k} type="button" onClick={() => void setKind(i, k)} className={`rounded-md border px-2 py-1.5 text-xs font-medium ${(c.kind || "source") === k ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`button-clip-kind-${k}-${i}`}>{l}</button>
+            ))}
+          </div>
+          {isPersonClip(c) && (
+            <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
+              <label>ስም (በስክሪኑ ላይ)<Input value={c.person ?? ""} maxLength={40} placeholder="ነጊሱ ሲሳይ" onChange={(e) => set(i, { person: e.target.value })} className="mt-1 h-8" data-testid={`input-clip-person-${i}`} /></label>
+              <label>ኃላፊነት<Input value={c.role ?? ""} maxLength={40} placeholder={c.kind === "guest" ? "የኢኮኖሚ ባለሙያ" : "ጋዜጠኛ"} onChange={(e) => set(i, { role: e.target.value })} className="mt-1 h-8" data-testid={`input-clip-role-${i}`} /></label>
+            </div>
+          )}
           <label className="block text-xs text-muted-foreground">የሚገባበት ቦታ
             <select value={Math.min(c.at, n)} onChange={(e) => set(i, { at: Number(e.target.value) })} className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground" data-testid={`select-clip-at-${i}`}>
               {data.segments.map((g, k) => <option key={k} value={k}>ከመስመር {k + 1} በፊት — {g.text.slice(0, 28)}…</option>)}
               <option value={n}>ከመጨረሻው በኋላ</option>
             </select>
           </label>
+          {n > 1 && <Button size="sm" variant={c.at === closeAt ? "default" : "outline"} onClick={() => set(i, { at: closeAt })} data-testid={`button-clip-before-close-${i}`}>ከማጠቃለያው በፊት (አቅራቢዋ ከዚያ ታጠቃልላለች)</Button>}
           <label className="flex items-center justify-between gap-2 rounded-md border border-border px-2 py-1.5 text-xs">
             <span>ጥቁር ጠርዞችን በራስ ቆርጦ ክፈፉን ሙላ {c.crop ? `(ተገኝቷል: ${Math.round(c.crop.w * 100)}×${Math.round(c.crop.h * 100)}%)` : "(ምንም ጥቁር ጠርዝ አልተገኘም)"}</span>
             <input type="checkbox" checked={c.autoCrop !== false} onChange={(e) => set(i, { autoCrop: e.target.checked })} data-testid={`check-clip-crop-${i}`} />
@@ -129,7 +149,7 @@ export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
           </label>
           <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
             <label>ከሰከንድ (መጀመሪያ)<Input type="number" min={0} step={0.5} value={c.start ?? 0} onChange={(e) => set(i, { start: num(e.target.value) })} className="mt-1 h-8" data-testid={`input-clip-start-${i}`} /></label>
-            <label>ርዝመት (ሰከንድ)<Input type="number" min={1} max={30} step={0.5} value={c.len ?? 8} onChange={(e) => set(i, { len: Math.min(30, Math.max(1, num(e.target.value))) })} className="mt-1 h-8" data-testid={`input-clip-len-${i}`} /></label>
+            <label>ርዝመት (ሰከንድ{isPersonClip(c) ? "፣ እስከ 180" : ""})<Input type="number" min={1} max={isPersonClip(c) ? 180 : 30} step={0.5} value={c.len ?? 8} onChange={(e) => set(i, { len: Math.min(isPersonClip(c) ? 180 : 30, Math.max(1, num(e.target.value))) })} className="mt-1 h-8" data-testid={`input-clip-len-${i}`} /></label>
           </div>
         </div>
       ))}
