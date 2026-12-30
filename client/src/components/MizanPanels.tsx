@@ -1,7 +1,7 @@
 // TikTok Mizan UI: category tabs + AI guardrail, hourly news radar, evidence photos, broadcast branding.
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { queryClient } from "@/lib/queryClient";
+import { queryClient, API_BASE } from "@/lib/queryClient";
 import { type ProjectData, MIZAN_CATEGORIES, catOf, overlayOf, postJSON, media, introOf, i18nOk } from "@/lib/studio";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
@@ -202,9 +202,20 @@ export function BroadcastPanel({ data, up, onLogo, radarHeads, onTranslate, tran
   // ticker mode: picked headlines / our channels / off
   const tMode: "news" | "social" | "off" = data.tickerMode === "off" || !ov.ticker ? "off" : data.tickerMode === "social" ? "social" : "news";
   const setMode = (m: "news" | "social" | "off") => up({ tickerMode: m, overlay: { ...(data.overlay || {}), ticker: m !== "off" } });
+  // every story in the Ethiopia live newsroom (Amharic and English, newest first), then the world radar — the creator taps the ones to show
+  const roomQ = useQuery<any>({ queryKey: ["ticker-newsroom"], staleTime: 60 * 1000, enabled: tMode === "news",
+    queryFn: () => fetch(`${API_BASE}/api/amharic/news?cat=all&view=live`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : { items: [] })) });
   const radarQ = useQuery<any>({ queryKey: ["/api/news-radar"], staleTime: 10 * 60 * 1000, enabled: tMode === "news" });
   const picked = data.tickerItems || [];
-  const choices = Array.from(new Set([...picked, ...((radarQ.data?.items || []) as any[]).map((x) => String(x.titleAm || "")).filter(Boolean), ...radarHeads()])).slice(0, 30);
+  type Pick = { h: string; src?: string; at?: string };
+  const pool: Pick[] = [
+    ...((roomQ.data?.items || []) as any[]).map((x) => ({ h: String(x.title || "").trim(), src: x.source, at: x.publishedAt })),
+    ...((radarQ.data?.items || []) as any[]).map((x) => ({ h: String(x.titleAm || x.title || "").trim(), src: x.source, at: x.at })),
+    ...radarHeads().map((h) => ({ h })),
+  ].filter((x) => x.h);
+  const seenH = new Set<string>(), choices: Pick[] = [];
+  for (const x of [...picked.filter((h) => !pool.some((p) => p.h === h)).map((h) => ({ h })), ...pool]) { /* list order stays put when tapping */ if (seenH.has(x.h)) continue; seenH.add(x.h); choices.push(x); if (choices.length >= 40) break; }
+  const loadingList = roomQ.isLoading || radarQ.isLoading;
   const togglePick = (h: string) => up({ tickerItems: picked.includes(h) ? picked.filter((x) => x !== h) : [...picked, h].slice(0, 8) });
   const chosenCh = data.tickerChannels && data.tickerChannels.length ? data.tickerChannels : DEFAULT_TICKER_CHANNELS;
   const toggleCh = (id: string) => { const n = chosenCh.includes(id) ? chosenCh.filter((x) => x !== id) : TICKER_CHANNELS.map((c) => c.id).filter((x) => x === id || chosenCh.includes(x)); if (n.length) up({ tickerChannels: n }); };
@@ -287,11 +298,16 @@ export function BroadcastPanel({ data, up, onLogo, radarHeads, onTranslate, tran
             <Input value={data.tickerLabel ?? "ሰበር ዜና"} maxLength={16} onChange={(e) => up({ tickerLabel: e.target.value })} className="h-8" data-testid="input-ticker-label-ov" /></div>
           <div className="flex flex-wrap gap-1.5">{["ሰበር ዜና", "ሰበር መረጃ", "አዲስ ዜና", "ቀጥታ"].map((l) => <button key={l} type="button" onClick={() => up({ tickerLabel: l })} className={`rounded-full border px-2.5 py-0.5 text-xs ${(data.tickerLabel ?? "ሰበር ዜና") === l ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`button-ticker-preset-${l}`}>{l}</button>)}</div>
           <div className="text-xs text-muted-foreground">በመስመሩ ላይ እንዲሮጡ የሚፈልጓቸውን ርዕሶች ይንኩ (እስከ 8)። ያልመረጡት አይታይም፤ ምንም ካልመረጡ የዜናው ርዕስ ብቻ ይታያል።</div>
-          <div className="max-h-64 space-y-1 overflow-y-auto pr-1" data-testid="list-ticker-picks">
-            {choices.length ? choices.map((h, i) => { const on = picked.includes(h); return (
-              <button key={h} type="button" onClick={() => togglePick(h)} className={`flex w-full items-start gap-2 rounded-md border px-2.5 py-1.5 text-left text-sm ${on ? "border-primary bg-primary/10" : "border-border"}`} data-testid={`button-ticker-pick-${i}`}>
-                <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] ${on ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>{on ? "✓" : ""}</span><span>{h}</span>
-              </button>); }) : <p className="text-xs text-muted-foreground">{radarQ.isLoading ? "ርዕሶች እየተጫኑ ነው…" : "ለመምረጥ ርዕስ የለም — ከታች በእጅ መጻፍ ይችላሉ።"}</p>}
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>{choices.length ? `${choices.length} ዜናዎች · ${picked.length}/8 ተመርጠዋል` : ""}</span>
+            <button type="button" className="underline" onClick={() => { void roomQ.refetch(); void radarQ.refetch(); }} data-testid="button-ticker-refresh">{roomQ.isFetching ? "እየታደሰ…" : "አድስ"}</button>
+          </div>
+          <div className="h-80 space-y-1 overflow-y-auto overscroll-contain rounded-md border border-border bg-muted/30 p-1.5" data-testid="list-ticker-picks">
+            {choices.length ? choices.map((x, i) => { const on = picked.includes(x.h); return (
+              <button key={x.h} type="button" onClick={() => togglePick(x.h)} className={`flex w-full items-start gap-2 rounded-md border px-2.5 py-1.5 text-left text-sm ${on ? "border-primary bg-primary/10" : "border-border bg-background"}`} data-testid={`button-ticker-pick-${i}`}>
+                <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] ${on ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>{on ? "✓" : ""}</span>
+                <span className="min-w-0 flex-1"><span className="block">{x.h}</span>{(x.src || x.at) && <span className="block text-[11px] text-muted-foreground">{[x.src, x.at ? new Date(x.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : ""].filter(Boolean).join(" · ")}</span>}</span>
+              </button>); }) : <p className="p-2 text-xs text-muted-foreground">{loadingList ? "ዜናዎች እየተጫኑ ነው…" : "ለመምረጥ ዜና የለም — ከታች በእጅ መጻፍ ይችላሉ።"}</p>}
           </div>
           {picked.length > 0 && <Button size="sm" variant="ghost" onClick={() => up({ tickerItems: [] })} data-testid="button-ticker-clear">የመረጥኳቸውን አጽዳ ({picked.length})</Button>}
           <Textarea rows={2} value={heads} placeholder="ወይም በእጅ ይጻፉ — በየመስመሩ አንድ ርዕስ" onChange={(e) => setHeads(e.target.value)} onBlur={() => up({ tickerItems: heads.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 8) })} data-testid="input-ticker-items" />

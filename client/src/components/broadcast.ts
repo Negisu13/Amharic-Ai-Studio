@@ -75,10 +75,12 @@ export function crawlHeads(d: ProjectData, live: string[] = []): string[] {
   const seen = new Set<string>([active]);
   const out: string[] = [];
   for (const raw of [...(d.tickerItems || []), ...live]) {
-    let h = stripSource(String(raw || "")).replace(/\s*[([][^)\]]*[A-Za-z][^)\]]*[)\]]\s*/g, " ")   // "(English …)" / "[BBC]"
+    const r0 = stripSource(String(raw || "")).replace(/\s+/g, " ").trim();
+    // an English headline the creator picked stays as it is; Amharic ones lose English brackets / sub-headlines
+    let h = ethOf(r0) < 0.6 ? r0 : r0.replace(/\s*[([][^)\]]*[A-Za-z][^)\]]*[)\]]\s*/g, " ")   // "(English …)" / "[BBC]"
       .replace(/\s+[-–—|]\s+[A-Za-z][^\u1200-\u139f]*$/, "")                        // " — English sub-headline"
       .replace(/\s+/g, " ").trim();
-    if (!h || ethOf(h) < 0.6 || seen.has(h)) continue;
+    if (!h || seen.has(h)) continue;
     seen.add(h); out.push(h);
     if (out.length >= 12) break;
   }
