@@ -37,7 +37,24 @@ export class QuotaError extends Error {
   }
 }
 
+/** Google's "high demand / overloaded" answer (503 UNAVAILABLE) is temporary: wait and try the same model again
+ *  (same model, so the Amharic voice stays exactly the same). After 3 tries it is shown in Amharic. */
+const BUSY = /high demand|overloaded|UNAVAILABLE|try again later/i;
 async function generate(model: string, body: any, timeoutMs = 180000): Promise<any> {
+  const waits = [3000, 8000, 15000];
+  for (let i = 0; ; i++) {
+    try { return await generateOnce(model, body, timeoutMs); }
+    catch (e: any) {
+      const busy = !(e instanceof QuotaError) && (e?.busy || BUSY.test(String(e?.message || "")));
+      if (!busy) throw e;
+      if (i >= waits.length) throw new Error(`Google Gemini (${model}) አሁን በጣም ተጨናንቋል — ከ2–3 ደቂቃ በኋላ እንደገና ይሞክሩ። ምንም አልጠፋም። [Google: ${String(e?.message || "").slice(0, 120)}]`);
+      console.warn(`[gemini] ${model} busy (${e?.status || 503}), retry ${i + 1} in ${waits[i] / 1000}s`);
+      await new Promise((r) => setTimeout(r, waits[i]));
+    }
+  }
+}
+
+async function generateOnce(model: string, body: any, timeoutMs = 180000): Promise<any> {
   const c = conn();
   if (!c) throw new Error("Gemini API key አልተዘጋጀም");
   const ctrl = new AbortController();
@@ -56,7 +73,7 @@ async function generate(model: string, body: any, timeoutMs = 180000): Promise<a
         const m = msg.match(/retry in ([\d.]+)s/i) || JSON.stringify(j).match(/"retryDelay"\s*:\s*"(\d+)s"/);
         throw new QuotaError(model, m ? Math.ceil(Number(m[1])) : 60, msg);
       }
-      throw new Error(msg);
+      const err: any = new Error(msg); err.status = r.status; err.busy = r.status === 503 || BUSY.test(msg); throw err;
     }
     return j;
   } finally {
