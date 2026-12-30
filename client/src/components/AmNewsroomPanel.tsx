@@ -7,6 +7,7 @@ import { API_BASE } from "@/lib/queryClient";
 export type AmStory = {
   id: string; title: string; summary: string; url: string; source: string; sourceKey: string; group: string; badge: string;
   categories: string[]; publishedAt: string; ingestedAt: string; verifiedBy: number;
+  titleAm?: string; // Amharic title of an English headline (translated once on the server)
   others: { source: string; badge: string; url: string; publishedAt: string }[];
 };
 type Resp = { items: AmStory[]; counts: { live: number; history: number }; lastChecked: string | null; persistent: boolean };
@@ -113,7 +114,8 @@ export function AmNewsroomPanel({ onMake, busy }: { onMake: (s: AmStory, all: Am
               <span className="font-semibold">{s.source}</span>
               {s.verifiedBy > 1 && <button type="button" onClick={() => toggle(s.id)} className="flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300" data-testid="badge-am-verified"><ShieldCheck className="h-3 w-3" />በ{s.verifiedBy} ምንጮች የተረጋገጠ {open.has(s.id) ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}</button>}
             </div>
-            <h3 className="break-any text-sm font-semibold leading-snug">{s.title}</h3>
+            <h3 className="break-any text-sm font-semibold leading-snug">{s.titleAm || s.title}</h3>
+            {s.titleAm && <div className="break-any text-[11px] leading-snug text-muted-foreground" data-testid={`text-am-original-${s.id}`}>{s.title}</div>}
             {s.summary && <p className="mt-1 line-clamp-2 break-any text-xs text-muted-foreground">{s.summary}</p>}
             <div className="mt-1 text-[11px] text-muted-foreground">{amWhen(s.publishedAt, now)}</div>
             {open.has(s.id) && (

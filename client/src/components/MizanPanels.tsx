@@ -209,7 +209,7 @@ export function BroadcastPanel({ data, up, onLogo, radarHeads, onTranslate, tran
   const picked = data.tickerItems || [];
   type Pick = { h: string; src?: string; at?: string };
   const pool: Pick[] = [
-    ...((roomQ.data?.items || []) as any[]).map((x) => ({ h: String(x.title || "").trim(), src: x.source, at: x.publishedAt })),
+    ...((roomQ.data?.items || []) as any[]).map((x) => ({ h: String(x.titleAm || x.title || "").trim(), src: x.source, at: x.publishedAt })),
     ...((radarQ.data?.items || []) as any[]).map((x) => ({ h: String(x.titleAm || x.title || "").trim(), src: x.source, at: x.at })),
     ...radarHeads().map((h) => ({ h })),
   ].filter((x) => x.h);

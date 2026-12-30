@@ -88,7 +88,7 @@ export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
     const c = clips[i]; if (!c) return;
     if (kind === "source") return set(i, { kind, len: Math.min(30, c.len ?? 8) });
     const dur = await probe(c.url).catch(() => 0);
-    set(i, { kind, start: 0, len: Math.max(1, Math.min(180, dur > 0 ? Math.round(dur * 10) / 10 : c.len ?? 30)), role: c.role || (kind === "guest" ? "እንግዳ" : "ጋዜጠኛ") });
+    set(i, { kind, start: 0, len: Math.max(1, Math.min(180, dur > 0 ? Math.round(dur * 10) / 10 : c.len ?? 30)), role: c.role || (kind === "guest" ? "እንግዳ" : "ጋዜጠኛ"), ...(kind === "host" && !c.person ? { person: "ቃላአብ ሲሳይ" } : {}) });
   }
 
   async function add(f: File) {
@@ -129,7 +129,7 @@ export function ClipsPanel({ data, up }: { data: ProjectData; up: Up }) {
           </div>
           {isPersonClip(c) && (
             <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
-              <label>ስም (በስክሪኑ ላይ)<Input value={c.person ?? ""} maxLength={40} placeholder="ነጊሱ ሲሳይ" onChange={(e) => set(i, { person: e.target.value })} className="mt-1 h-8" data-testid={`input-clip-person-${i}`} /></label>
+              <label>ስም (በስክሪኑ ላይ)<Input value={c.person ?? ""} maxLength={40} placeholder={c.kind === "guest" ? "የእንግዳው ስም" : "ቃላአብ ሲሳይ"} onChange={(e) => set(i, { person: e.target.value })} className="mt-1 h-8" data-testid={`input-clip-person-${i}`} /></label>
               <label>ኃላፊነት<Input value={c.role ?? ""} maxLength={40} placeholder={c.kind === "guest" ? "የኢኮኖሚ ባለሙያ" : "ጋዜጠኛ"} onChange={(e) => set(i, { role: e.target.value })} className="mt-1 h-8" data-testid={`input-clip-role-${i}`} /></label>
             </div>
           )}

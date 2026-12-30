@@ -4,6 +4,7 @@
 import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import pg from "pg";
+import { geminiEnabled, geminiJSON } from "./gemini";
 
 // ======================================================================= groups & badges
 export type Group = "gov" | "uni" | "religious" | "institution" | "media";
@@ -168,6 +169,8 @@ function accept(title: string, summary: string, pub: Pub) {
 export type AmItem = {
   id: string; title: string; summary: string; url: string; source: string; sourceKey: string; group: Group; badge: string;
   categories: string[]; publishedAt: string; ingestedAt: string; tokens: string[];
+  /** Amharic title for an English headline (translated once on the server, stored) */
+  titleAm?: string;
   others: { source: string; badge: string; url: string; publishedAt: string }[];
 };
 const KEEP_H = 72, MAX = 1500;
@@ -208,7 +211,8 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS am_news (
   id TEXT PRIMARY KEY, url TEXT NOT NULL UNIQUE, title TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL, source_key TEXT NOT NULL, grp TEXT NOT NULL, badge TEXT NOT NULL, categories TEXT[] NOT NULL DEFAULT '{}',
   published_at TIMESTAMPTZ NOT NULL, ingested_at TIMESTAMPTZ NOT NULL DEFAULT now(), others JSONB NOT NULL DEFAULT '[]'
-); CREATE INDEX IF NOT EXISTS am_news_pub ON am_news (published_at DESC);`;
+); CREATE INDEX IF NOT EXISTS am_news_pub ON am_news (published_at DESC);
+ALTER TABLE am_news ADD COLUMN IF NOT EXISTS title_am TEXT;`;
 async function loadStored() {
   if (!pool) return;
   try {
@@ -221,7 +225,7 @@ async function loadStored() {
       const pub = PUBS[x.source_key];
       if (!pub || !accept(x.title, x.summary, pub)) { dropped++; void pool.query("DELETE FROM am_news WHERE id=$1", [x.id]).catch(() => {}); continue; }
       const it: AmItem = { id: x.id, title: x.title, summary: x.summary, url: x.url, source: x.source, sourceKey: x.source_key, group: x.grp, badge: x.badge,
-        categories: classify(x.grp, x.title, x.summary, x.source_key), publishedAt: new Date(x.published_at).toISOString(), ingestedAt: new Date(x.ingested_at).toISOString(), tokens: tokensOf(x.title), others: x.others || [] };
+        categories: classify(x.grp, x.title, x.summary, x.source_key), publishedAt: new Date(x.published_at).toISOString(), ingestedAt: new Date(x.ingested_at).toISOString(), tokens: tokensOf(x.title), others: x.others || [], ...(x.title_am ? { titleAm: x.title_am } : {}) };
       items.push(it); byUrl.set(it.url, it);
     }
     console.log(`[am-news] loaded ${items.length} stored stories, dropped ${dropped}`);
@@ -230,6 +234,8 @@ async function loadStored() {
 const save = (x: AmItem) => pool?.query(`INSERT INTO am_news (id,url,title,summary,source,source_key,grp,badge,categories,published_at,ingested_at,others) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
   ON CONFLICT (id) DO UPDATE SET others=EXCLUDED.others, categories=EXCLUDED.categories`,
   [x.id, x.url, x.title, x.summary, x.source, x.sourceKey, x.group, x.badge, x.categories, x.publishedAt, x.ingestedAt, JSON.stringify(x.others)]).catch(() => {});
+
+const saveAm = (x: AmItem) => pool?.query("UPDATE am_news SET title_am=$2 WHERE id=$1", [x.id, x.titleAm || null]).catch(() => {});
 
 // ======================================================================= SSE
 const clients = new Set<Response>();
@@ -274,6 +280,39 @@ function ingest(src: Src, list: Parsed[]): number {
   return added;
 }
 
+// ---------- Amharic titles for English headlines (ENA, EBC, Capital, AAU …): translated ONCE on the server, in batches,
+// stored with the story (Postgres when present) — a page refresh never calls Gemini. Capped per day; pauses on quota errors.
+const ETH_ALL = /[\u1200-\u137F]/g;
+const ethShare = (s: string) => { const l = s.replace(/[\s\d!-\/:-@[-`{-~\u1360-\u1368\u00ab\u00bb\u2013-\u201d\u2026]/g, ""); return l.length ? (l.match(ETH_ALL) || []).length / l.length : 0; };
+const needsAm = (x: AmItem) => !x.titleAm && !ETHIOPIC.test(x.title);
+const TR_BATCH = 25, TR_EVERY = 90_000, TR_DAY = 80;
+const TR_SYS = "You translate Ethiopian news headlines from English into Amharic (ፊደል). Write each as a short, natural Amharic news headline, faithful to the English: keep every name, place, number, date and organisation correct (well-known Ethiopian names in their usual Amharic spelling), add nothing, drop nothing important, no source names, no quotes around it. Return JSON only: {\"t\":[{\"i\":<index>,\"am\":\"<Amharic headline>\"}]}";
+let trBusy = false, trPauseUntil = 0, trDay = "", trCalls = 0;
+async function translateTitles() {
+  if (trBusy || Date.now() < trPauseUntil || !geminiEnabled()) return;
+  const day = new Date().toISOString().slice(0, 10); if (day !== trDay) { trDay = day; trCalls = 0; }
+  if (trCalls >= TR_DAY) return;
+  const cut = Date.now() - 24 * 3600e3;
+  const todo = items.filter((x) => needsAm(x) && +new Date(x.publishedAt) >= cut).slice(0, TR_BATCH);
+  if (!todo.length) return;
+  trBusy = true; trCalls++;
+  try {
+    const j = await geminiJSON(TR_SYS, JSON.stringify(todo.map((x, i) => ({ i, en: x.title }))), { maxTokens: 6000, timeoutMs: 60_000 });
+    const arr: any[] = Array.isArray(j) ? j : Array.isArray(j?.t) ? j.t : [];
+    let n = 0;
+    for (const r of arr) {
+      const x = todo[Number(r?.i)], am = String(r?.am || "").replace(/\s+/g, " ").trim();
+      if (!x || !am || am.length > 240 || ethShare(am) < 0.5) continue;
+      x.titleAm = am; void saveAm(x); broadcast("update", view(x)); n++;
+    }
+    if (!n) trPauseUntil = Date.now() + 10 * 60_000;
+  } catch (e: any) {
+    const m = String(e?.message || e);
+    trPauseUntil = Date.now() + (/429|quota|prepay|RESOURCE_EXHAUSTED/i.test(m) ? 30 : 10) * 60_000;
+    console.warn("[am-news] translate:", m.slice(0, 160));
+  } finally { trBusy = false; }
+}
+
 // ======================================================================= polling
 type St = { next: number; fails: number; running: boolean; etag?: string; lm?: string; ok?: string; err?: string; items: number; added: number };
 const state = new Map<string, St>(SOURCES.map((s, i) => [s.id, { next: Date.now() + i * 1500, fails: 0, running: false, items: 0, added: 0 }]));
@@ -307,6 +346,8 @@ function start() {
   void loadStored().then(() => {
     setInterval(() => { const now = Date.now(); for (const s of SOURCES) { const st = state.get(s.id)!; if (!st.running && st.next <= now) void poll(s); } }, 1000).unref();
     setInterval(prune, 10 * 60_000).unref();
+    setTimeout(() => void translateTitles(), 20_000).unref();
+    setInterval(() => void translateTitles(), TR_EVERY).unref();
   });
 }
 
