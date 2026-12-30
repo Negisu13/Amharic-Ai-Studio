@@ -60,7 +60,7 @@ function parts(j: any): any[] {
 }
 
 // ---- free-tier friendly text calls: pacing, cache, and fallback to other Flash models when one model's quota is used up
-const TEXT_FALLBACKS = Array.from(new Set([TEXT_MODEL, ...(process.env.GEMINI_TEXT_FALLBACKS || "gemini-2.5-flash-lite,gemini-2.5-flash").split(",").map((x) => x.trim()).filter(Boolean)]));
+const TEXT_FALLBACKS = Array.from(new Set([TEXT_MODEL, ...(process.env.GEMINI_TEXT_FALLBACKS || "gemini-3.1-flash-lite,gemini-3.6-flash,gemini-2.5-flash-lite,gemini-2.5-flash").split(",").map((x) => x.trim()).filter(Boolean)]));
 const RPM = Math.max(1, Number(process.env.GEMINI_RPM) || 10);  // stay under the free tier's requests-per-minute
 const calls: number[] = [];
 async function pace() {
@@ -72,15 +72,16 @@ async function pace() {
   }
 }
 const coolUntil = new Map<string, number>(); // model -> time its quota should be back
+const coolWhy = new Map<string, QuotaError>(); // model -> the quota error that put it to rest
 const textCache = new Map<string, { at: number; text: string }>();
 
 export async function geminiText(system: string, prompt: string): Promise<string> {
   const key = `${system.length}:${system.slice(0, 200)}|${prompt}`;
   const hit = textCache.get(key);
   if (hit && Date.now() - hit.at < 6 * 60 * 60 * 1000) return hit.text;
-  let lastQuota: QuotaError | null = null;
+  let lastQuota: QuotaError | null = null; const why: string[] = [];
   for (const model of TEXT_FALLBACKS) {
-    if ((coolUntil.get(model) || 0) > Date.now()) continue;
+    if ((coolUntil.get(model) || 0) > Date.now()) { lastQuota = lastQuota || coolWhy.get(model) || null; why.push(`${model}: quota`); continue; }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         await pace();
@@ -98,15 +99,16 @@ export async function geminiText(system: string, prompt: string): Promise<string
           lastQuota = e;
           // a short wait (per-minute limit) is worth one retry; a long one (daily limit) -> next model
           if (attempt === 0 && e.retryAfter <= 20) { await new Promise((r) => setTimeout(r, e.retryAfter * 1000 + 300)); continue; }
-          coolUntil.set(model, Date.now() + Math.min(e.retryAfter, 3600) * 1000);
+          coolUntil.set(model, Date.now() + Math.min(e.retryAfter, 3600) * 1000); coolWhy.set(model, e); why.push(`${model}: quota`);
           break;
         }
-        if (/not found|is not supported|404/i.test(String(e?.message))) break; // unknown model id -> try the next one
+        if (/not found|is not supported|404/i.test(String(e?.message))) { why.push(`${model}: not found`); break; } // unknown/retired model id -> try the next one
         throw e;
       }
     }
   }
-  throw lastQuota || new Error("Gemini ምላሽ አልሰጠም");
+  if (why.length) console.warn("[gemini] text failed:", why.join(" · "), lastQuota ? `| ${lastQuota.raw.slice(0, 200)}` : "");
+  throw lastQuota || new Error(`Gemini ምላሽ አልሰጠም (${why.join(" · ") || "no model"})`);
 }
 
 /** Strict JSON call (Heal Patrol): JSON mode, a large output budget, low temperature, no cache (a bad answer is never
