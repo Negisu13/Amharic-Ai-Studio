@@ -24,7 +24,9 @@ const IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || "gemini-3.1-flash-image";
 /** The free-tier quota of a Gemini model ran out. The message is shown to the creator in Amharic. */
 export class QuotaError extends Error {
   constructor(public model: string, public retryAfter: number, public raw: string) {
-    super(/limit:\s*0\b/i.test(raw)
+    super(/prepayment credits|prepaid/i.test(raw)
+      ? `የGoogle Gemini ቅድመ-ክፍያ (prepaid) ክሬዲት አልቋል — ይህ API key ያለበት ፕሮጀክት የሚከፈልበት ደረጃ ላይ ነው። በAI Studio ክሬዲት መሙላት ወይም ያለ billing አዲስ ነጻ key መጠቀም ያስፈልጋል።`
+      : /limit:\s*0\b/i.test(raw)
       ? `ይህ የGemini ፕሮጀክት ለ${model} ነጻ ኮታ የለውም (limit 0) — ምንም አልተከፈለም።`
       : /per ?day|PerDay|daily/i.test(raw)
       ? `የ${model} የቀኑ ነጻ ኮታ አልቋል — ከሌሊቱ 1:00 (አሪዞና ሰዓት) በኋላ ይታደሳል። ምንም አልተከፈለም።`
