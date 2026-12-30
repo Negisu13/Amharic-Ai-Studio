@@ -11,6 +11,14 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { useMediaLabelPrompt, MediaLabelToggle } from "@/components/MediaLabel";
 import { mediaLabelOf } from "@shared/viralPlan";
+import { TICKER_CHANNELS, DEFAULT_TICKER_CHANNELS, drawChannelIcon } from "@shared/tickerChannels";
+
+/** The same drawn icon the ticker uses, for the channel picker. */
+function ChannelIcon({ id, size = 22 }: { id: string; size?: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => { const c = ref.current; if (!c) return; const k = 2, x = c.getContext("2d"); if (!x) return; x.setTransform(k, 0, 0, k, 0, 0); x.clearRect(0, 0, size, size); drawChannelIcon(x, id, size / 2, size / 2, size / 2); }, [id, size]);
+  return <canvas ref={ref} width={size * 2} height={size * 2} style={{ width: size, height: size }} aria-hidden />;
+}
 import { Loader2, Radar, RefreshCw, ExternalLink, ShieldCheck, AlertTriangle, Upload, Trash2, Wand2, Tv } from "lucide-react";
 
 type Up = (p: Partial<ProjectData>) => void;
@@ -191,6 +199,15 @@ export function BroadcastPanel({ data, up, onLogo, radarHeads, onTranslate, tran
   const inp = useRef<HTMLInputElement>(null);
   const [heads, setHeads] = useState((data.tickerItems || []).join("\n"));
   useEffect(() => setHeads((data.tickerItems || []).join("\n")), [data.tickerItems?.join("|")]);
+  // ticker mode: picked headlines / our channels / off
+  const tMode: "news" | "social" | "off" = data.tickerMode === "off" || !ov.ticker ? "off" : data.tickerMode === "social" ? "social" : "news";
+  const setMode = (m: "news" | "social" | "off") => up({ tickerMode: m, overlay: { ...(data.overlay || {}), ticker: m !== "off" } });
+  const radarQ = useQuery<any>({ queryKey: ["/api/news-radar"], staleTime: 10 * 60 * 1000, enabled: tMode === "news" });
+  const picked = data.tickerItems || [];
+  const choices = Array.from(new Set([...picked, ...((radarQ.data?.items || []) as any[]).map((x) => String(x.titleAm || "")).filter(Boolean), ...radarHeads()])).slice(0, 30);
+  const togglePick = (h: string) => up({ tickerItems: picked.includes(h) ? picked.filter((x) => x !== h) : [...picked, h].slice(0, 8) });
+  const chosenCh = data.tickerChannels && data.tickerChannels.length ? data.tickerChannels : DEFAULT_TICKER_CHANNELS;
+  const toggleCh = (id: string) => { const n = chosenCh.includes(id) ? chosenCh.filter((x) => x !== id) : TICKER_CHANNELS.map((c) => c.id).filter((x) => x === id || chosenCh.includes(x)); if (n.length) up({ tickerChannels: n }); };
   return (
     <div className="space-y-3 rounded-lg border border-border p-3" data-testid="panel-broadcast">
       <div className="flex items-center gap-2 text-sm font-medium"><Tv className="h-4 w-4 text-primary" /> የቴሌቪዥን ብራንዲንግ (Broadcast Overlay)</div>
@@ -239,20 +256,45 @@ export function BroadcastPanel({ data, up, onLogo, radarHeads, onTranslate, tran
       </div>
       <div className="flex flex-wrap gap-2" data-testid="row-overlay-presets">
         <Button size="sm" variant="secondary" onClick={() => set({ clock: false, weather: false, ticker: false })} data-testid="button-overlay-simple">ቀላል እይታ (ርዕስ + ሎጎ ብቻ)</Button>
-        <Button size="sm" variant="ghost" onClick={() => set({ clock: true, weather: true, ticker: true })} data-testid="button-overlay-full">ሙሉ የዜና እይታ</Button>
+        <Button size="sm" variant="ghost" onClick={() => up({ overlay: { ...(data.overlay || {}), clock: true, weather: true, ticker: true }, ...(data.tickerMode === "off" ? { tickerMode: "news" as const } : {}) })} data-testid="button-overlay-full">ሙሉ የዜና እይታ</Button>
       </div>
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-2">
         <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">የቀጥታ ሰዓት <Switch checked={ov.clock} onCheckedChange={(v) => set({ clock: v })} data-testid="switch-overlay-clock" /></label>
         <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">የአየር ሁኔታ <Switch checked={ov.weather} onCheckedChange={(v) => set({ weather: v })} data-testid="switch-overlay-weather" /></label>
-        <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">ሰበር ዜና መስመር <Switch checked={ov.ticker} onCheckedChange={(v) => set({ ticker: v })} data-testid="switch-overlay-ticker" /></label>
       </div>
-      {ov.ticker && (
+      <div className="space-y-2 rounded-md border border-border p-2.5" data-testid="panel-ticker-mode">
+        <div className="text-sm font-medium">ከታች የሚሮጠው ቢጫ መስመር (Ticker)</div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {([["news", "ዜናዎች"], ["social", "የኛ ቻናሎች"], ["off", "ሙሉ በሙሉ ዝጋ"]] as const).map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setMode(k)} className={`rounded-md border px-2 py-2 text-xs font-medium ${tMode === k ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`button-ticker-mode-${k}`}>{l}</button>
+          ))}
+        </div>
+        {tMode === "social" && (
+          <div className="space-y-1.5" data-testid="list-ticker-channels">
+            <p className="text-xs text-muted-foreground">የሚታዩትን ቻናሎች ይንኩ (ቢያንስ አንድ)። ከአይከናቸው ጋር ይሮጣሉ።</p>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              {TICKER_CHANNELS.map((c) => { const on = chosenCh.includes(c.id); return (
+                <button key={c.id} type="button" onClick={() => toggleCh(c.id)} className={`flex items-center gap-2 rounded-md border px-2.5 py-2 text-left text-sm ${on ? "border-primary bg-primary/10" : "border-border opacity-60"}`} data-testid={`button-ticker-channel-${c.id}`}>
+                  <ChannelIcon id={c.id} /><span className="min-w-0 flex-1"><span className="block text-xs text-muted-foreground">{c.name}</span><span className="block truncate font-medium">{c.text}</span></span><span className="text-base">{on ? "✓" : ""}</span>
+                </button>); })}
+            </div>
+          </div>
+        )}
+      </div>
+      {tMode === "news" && (
         <div className="space-y-1.5">
           <div className="flex items-center gap-3"><span className="w-24 text-xs text-muted-foreground">የመስመሩ ስም</span>
             <Input value={data.tickerLabel ?? "ሰበር ዜና"} maxLength={16} onChange={(e) => up({ tickerLabel: e.target.value })} className="h-8" data-testid="input-ticker-label-ov" /></div>
           <div className="flex flex-wrap gap-1.5">{["ሰበር ዜና", "ሰበር መረጃ", "አዲስ ዜና", "ቀጥታ"].map((l) => <button key={l} type="button" onClick={() => up({ tickerLabel: l })} className={`rounded-full border px-2.5 py-0.5 text-xs ${(data.tickerLabel ?? "ሰበር ዜና") === l ? "border-primary bg-primary text-primary-foreground" : "border-border"}`} data-testid={`button-ticker-preset-${l}`}>{l}</button>)}</div>
-          <Textarea rows={3} value={heads} placeholder="ተጨማሪ አርዕስቶች — በየመስመሩ አንድ" onChange={(e) => setHeads(e.target.value)} onBlur={() => up({ tickerItems: heads.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 8) })} data-testid="input-ticker-items" />
-          <Button size="sm" variant="ghost" onClick={() => up({ tickerItems: radarHeads().slice(0, 6) })} data-testid="button-ticker-from-radar"><Radar className="h-4 w-4" /> ከትኩስ ክስተቶች ሙላ</Button>
+          <div className="text-xs text-muted-foreground">በመስመሩ ላይ እንዲሮጡ የሚፈልጓቸውን ርዕሶች ይንኩ (እስከ 8)። ያልመረጡት አይታይም፤ ምንም ካልመረጡ የዜናው ርዕስ ብቻ ይታያል።</div>
+          <div className="max-h-64 space-y-1 overflow-y-auto pr-1" data-testid="list-ticker-picks">
+            {choices.length ? choices.map((h, i) => { const on = picked.includes(h); return (
+              <button key={h} type="button" onClick={() => togglePick(h)} className={`flex w-full items-start gap-2 rounded-md border px-2.5 py-1.5 text-left text-sm ${on ? "border-primary bg-primary/10" : "border-border"}`} data-testid={`button-ticker-pick-${i}`}>
+                <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] ${on ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>{on ? "✓" : ""}</span><span>{h}</span>
+              </button>); }) : <p className="text-xs text-muted-foreground">{radarQ.isLoading ? "ርዕሶች እየተጫኑ ነው…" : "ለመምረጥ ርዕስ የለም — ከታች በእጅ መጻፍ ይችላሉ።"}</p>}
+          </div>
+          {picked.length > 0 && <Button size="sm" variant="ghost" onClick={() => up({ tickerItems: [] })} data-testid="button-ticker-clear">የመረጥኳቸውን አጽዳ ({picked.length})</Button>}
+          <Textarea rows={2} value={heads} placeholder="ወይም በእጅ ይጻፉ — በየመስመሩ አንድ ርዕስ" onChange={(e) => setHeads(e.target.value)} onBlur={() => up({ tickerItems: heads.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 8) })} data-testid="input-ticker-items" />
         </div>
       )}
       <p className="text-xs text-muted-foreground">የሰዓቱ እና የቀኑ መረጃ የአዲስ አበባ ሰዓት (EAT) እና የኢትዮጵያ ዘመን አቆጣጠር ነው፤ የአየር ሁኔታው ከOpen-Meteo በየ30 ደቂቃው ይታደሳል።</p>

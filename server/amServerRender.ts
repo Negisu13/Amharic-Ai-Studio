@@ -16,6 +16,7 @@ const loadImage = (f: string) => NC!.loadImage(f);
 import { bumperFile } from "./bumpers";
 import { STUDIO3D, drawStudioScreens, deskTransform } from "@shared/studioScreens";
 import { drawDeskProps } from "@shared/deskProps";
+import { channelsOf, channelItemWidth, drawChannelItem } from "@shared/tickerChannels";
 import { mouthTarget, mouthStep, blinkAt, headPose } from "@shared/presenterMotion";
 import { SPLIT as VSPLIT, drawMediaBadge, MEDIA_BADGE_Y } from "@shared/viralDraw";
 import type { ViralSettings } from "@shared/viralPlan";
@@ -33,6 +34,8 @@ type Seg = { text: string; start: number; end: number; speaker?: "A" | "B"; kind
 type Req = {
   segments: Seg[]; duration: number; audioUrl: string;
   headline: string; tag?: string; live?: string; tickerLabel?: string; ticker?: string[]; brand?: string;
+  /** ticker: picked headlines (default) / our channels with icons / hidden */
+  tickerMode?: "news" | "social" | "off"; tickerChannels?: string[];
   backdrop?: string; seated?: boolean; presenterA?: string; presenterB?: string; nameA?: string; nameB?: string; roleA?: string; panel?: boolean;
   pictures?: string[]; pictureLabels?: string[]; bgVideoUrl?: string; accent?: string; logo?: boolean; smartCuts?: boolean; camera?: boolean;
   music?: { url?: string; style?: string; volume?: number } | null; bumpers?: boolean; keyFact?: string;
@@ -288,9 +291,11 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
       x.fillStyle = "rgba(6,14,24,0.92)"; x.fillRect(0, bb, W, bh2); x.fillStyle = "#1d4ed8"; x.fillRect(0, bb, 120, bh2);
       x.fillStyle = "#fff"; x.font = `700 ${LOCK ? 16 : 18}px ${F}`; x.textBaseline = "middle"; x.fillText(b.brand || "ሚዛን ሚዲያ", 14, bb + bh2 / 2);
       x.fillStyle = "#e5e7eb"; x.font = `600 ${LOCK ? 15 : 17}px ${F}`; x.fillText("MIZAN MEDIA · mmizanmedia.com", 136, bb + bh2 / 2);
-      x.fillStyle = accent; x.fillRect(0, tky, W, tkh);
       x.font = `700 ${LOCK ? 17 : 20}px ${F}`; const tl = `• ${b.tickerLabel || "ሰበር ዜና"}`, tlw = x.measureText(tl).width + 34;
-      x.fillStyle = "#c8102e"; x.beginPath(); x.moveTo(0, tky); x.lineTo(tlw + 14, tky); x.lineTo(tlw, tky + tkh); x.lineTo(0, tky + tkh); x.fill(); x.fillStyle = "#fff"; x.fillText(tl, 12, tky + tkh / 2);
+      if (b.tickerMode !== "off") { // "ሙሉ በሙሉ ዝጋ": no ticker bar at all
+        x.fillStyle = accent; x.fillRect(0, tky, W, tkh);
+        x.fillStyle = "#c8102e"; x.beginPath(); x.moveTo(0, tky); x.lineTo(tlw + 14, tky); x.lineTo(tlw, tky + tkh); x.lineTo(0, tky + tkh); x.fill(); x.fillStyle = "#fff"; x.fillText(tl, 12, tky + tkh / 2);
+      }
       // compact name tag (locked studio): bottom-left under the left wall, over the desk edge — same place as the preview
       if (LOCK && b.nameA && !b.panel) {
         const ny = 744; x.font = `700 22px ${F}`; x.textBaseline = "middle";
@@ -306,6 +311,15 @@ export function registerAmServerRender(app: Express, MEDIA: string, PUB: string,
     // ticker text strip (scrolls)
     const tickerTxt = [...(b.ticker || []), b.headline].filter(Boolean).map((s) => String(s).trim()).join("   •   ") + "   •   ";
     const tickerPng = path.join(dir, "ticker.png"); let tickerW = 0;
+    if (b.tickerMode === "off") { tickerW = 4; save(createCanvas(4, 4), tickerPng); } // nothing scrolls
+    else if (b.tickerMode === "social") { // our channels: icon + address, the same drawing as the phone preview
+      const th = (job as any).tickerH || 52, font = `800 ${LOCK ? 20 : 23}px ${F}`, ih = th * 0.78, chans = channelsOf(b.tickerChannels);
+      const m = createCanvas(10, 10).getContext("2d"); m.font = font; const sepW = m.measureText("   •   ").width;
+      const ws = chans.map((ch) => channelItemWidth(m, ch, ih, font)); tickerW = Math.min(16000, Math.ceil(ws.reduce((a, w) => a + w + sepW, 0)) + 10);
+      const c = createCanvas(tickerW, th), x = c.getContext("2d"); let cx = 0;
+      chans.forEach((ch, i) => { cx += drawChannelItem(x, ch, cx, th / 2, ih, font, "#111"); x.font = font; x.fillStyle = "#b3261e"; x.textBaseline = "middle"; x.textAlign = "left"; x.fillText("   •   ", cx, th / 2 + 1); cx += sepW; void ws[i]; });
+      save(c, tickerPng);
+    } else
     { const m = createCanvas(10, 10).getContext("2d"); m.font = `700 24px ${F}`; tickerW = Math.min(16000, Math.ceil(m.measureText(tickerTxt).width) + 10);
       const th = (job as any).tickerH || 52;
       const c = createCanvas(tickerW, th), x = c.getContext("2d"); x.font = `700 ${LOCK ? 21 : 24}px ${F}`; x.fillStyle = "#111"; x.textBaseline = "middle"; x.fillText(tickerTxt, 0, th / 2 + 1); save(c, tickerPng); }

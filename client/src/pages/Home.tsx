@@ -756,7 +756,8 @@ export default function Home() {
     const ov = overlayOf(d);
     const body = {
       segments: d.segments.map((g) => ({ text: g.text, start: g.start, end: g.end, speaker: g.speaker, kind: g.kind, ...(g.words ? { words: g.words.map(([a, b]) => [+a.toFixed(2), +b.toFixed(2)]) } : {}) })), duration: d.duration, audioUrl: d.audioUrl,
-      headline: stripSource(s0.title || d.topic || ""), tag: "ዜና", live: "ቀጥታ ዘገባ", tickerLabel: d.tickerLabel || "ሰበር ዜና", ticker: ov.ticker ? (d.tickerItems || []).slice(0, 8).map(stripSource) : [], brand: "ሚዛን ሚዲያ", nameA: d.style.lowerName || "", roleA: d.style.lowerRole || "",
+      headline: stripSource(s0.title || d.topic || ""), tag: "ዜና", live: "ቀጥታ ዘገባ", tickerLabel: d.tickerMode === "social" ? "ይከተሉን" : d.tickerLabel || "ሰበር ዜና", ticker: ov.ticker && d.tickerMode !== "social" ? (d.tickerItems || []).slice(0, 8).map(stripSource) : [],
+      tickerMode: d.tickerMode === "off" ? "off" : d.tickerMode === "social" && ov.ticker ? "social" : "news", tickerChannels: d.tickerChannels, brand: "ሚዛን ሚዲያ", nameA: d.style.lowerName || "", roleA: d.style.lowerRole || "",
       backdrop: seated ? LIVE_STUDIO_URL : backdropUrl(d), seated: seated || d.presenterMode === "none",
       presenterA: presenterId(d.stockA) || DEFAULT_A, presenterB: presenterId(d.stockB) || DEFAULT_B, panel: d.studio === "panel",
       ...(() => { // pictures + their ምሳሌ label (evidence: the creator's choice, older uploads original; auto B-roll: illustration)
@@ -932,7 +933,6 @@ export default function Home() {
     const patch: Partial<ProjectData> = {
       topic, category: it.category, studio: data.studio === "solo" ? "news" : data.studio,
       newsSource: { title: it.title, titleAm: it.titleAm, summary: it.summary, link: it.link, source: it.source, at: it.at },
-      tickerItems: all.filter((x) => x.id !== it.id && x.titleAm).slice(0, 5).map((x) => x.titleAm),
     };
     setCustomTopic(""); setGuard(null); up(patch); setStep(2); genScript({ ...data, ...patch }, topic);
   };
@@ -944,7 +944,6 @@ export default function Home() {
     const patch: Partial<ProjectData> = {
       topic: it.title, category: cat, studio: data.studio === "solo" ? "news" : data.studio,
       newsSource: { title: it.title, titleAm: am ? it.title : undefined, summary: it.summary, link: it.url, source: it.source, at: it.publishedAt, badge: it.badge, ingestedAt: it.ingestedAt, storyId: it.id, others: it.others },
-      tickerItems: all.filter((x) => x.id !== it.id && /[\u1200-\u137F]/.test(x.title)).slice(0, 5).map((x) => x.title),
     };
     setCustomTopic(""); setGuard(null); up(patch); setStep(2); writeFromArticle({ ...data, ...patch });
   };

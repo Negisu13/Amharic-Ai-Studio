@@ -1,6 +1,7 @@
 // Broadcast overlay for TikTok Mizan: brand logo (top-right), live clock + Ethiopian date,
 // weather strip for major Ethiopian cities, and a red/yellow scrolling breaking-news ticker.
 import { type ProjectData, bi, langShow, introOf, INTRO_DUR, realOther, hookSecsOf, isLockedStudio, stripSource } from "@/lib/studio";
+import { channelsOf, channelItemWidth, drawChannelItem } from "@shared/tickerChannels";
 
 export type Weather = { cities: { name: string; temp: number; text: string }[]; observed_at: string };
 type Ov = { logo: boolean; brandText: string; clock: boolean; weather: boolean; ticker: boolean };
@@ -226,7 +227,8 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.fillRect(0, ty + tickH - 3, W, 3);
     // red label tab with pulsing live dot, sitting on the bar
     // while the opening BREAKING NEWS lower-third is up, the crawl is labelled "latest" so the tag is not shown twice
-    const label = t < hookSecsOf(d) && !d.tickerLabel ? bi(d, "ትኩስ ዜናዎች", "LATEST") : tickerLabelOf(d), tabY = ty - tabH;
+    const social = d.tickerMode === "social";
+    const label = social ? bi(d, "ይከተሉን", "FOLLOW US") : t < hookSecsOf(d) && !d.tickerLabel ? bi(d, "ትኩስ ዜናዎች", "LATEST") : tickerLabelOf(d), tabY = ty - tabH;
     ctx.font = `800 ${g.compact ? 17 : 21}px ${FONT}`;
     const lw = Math.ceil(ctx.measureText(label).width) + (g.compact ? 44 : 56);
     ctx.fillStyle = "#c4161c"; ctx.fillRect(0, tabY, lw, tabH);
@@ -244,8 +246,27 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, o: { W: number; H: 
     }
     // live headlines: one continuous right-to-left crawl of bold Amharic headlines for the whole video,
     // clipped before TikTok's right-side buttons
-    const heads = crawlHeads(d, o.liveHeads);
-    if (heads.length) {
+    // only the headlines the creator picked (no automatic feed) — or, in "our channels" mode, her channels with icons
+    const heads = social ? [] : crawlHeads(d);
+    const chans = social ? channelsOf(d.tickerChannels) : [];
+    if (chans.length) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(10, ty, right - 10, tickH - 3); ctx.clip();
+      const font = `800 ${g.compact ? 21 : 26}px ${FONT}`, ih = (tickH - 3) * 0.78;
+      ctx.font = font; const sep = "   •   ", sepW = ctx.measureText(sep).width;
+      const widths = chans.map((c) => channelItemWidth(ctx, c, ih, font)), loop = widths.reduce((a, b) => a + b + sepW, 0);
+      const off = (t * 85) % loop, y = ty + (tickH - 3) / 2 + 1;
+      let x = 22 - off;
+      for (let rep = 0; x < right && rep < 40; rep++) {
+        for (let k = 0; k < chans.length && x < right; k++) {
+          if (x + widths[k] > 10) drawChannelItem(ctx, chans[k], x, y, ih, font, "#111");
+          x += widths[k];
+          if (x + sepW > 10) { ctx.font = font; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = "#b3261e"; ctx.fillText(sep, x, y); }
+          x += sepW;
+        }
+      }
+      ctx.restore();
+    } else if (heads.length) {
       ctx.save();
       ctx.beginPath(); ctx.rect(10, ty, right - 10, tickH - 3); ctx.clip();
       ctx.font = `800 ${g.compact ? 22 : 28}px ${FONT}`; ctx.fillStyle = "#111"; ctx.textBaseline = "middle";

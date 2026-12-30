@@ -876,7 +876,7 @@ export const Preview = forwardRef<PreviewHandle, { data: ProjectData }>(({ data 
       const cat = catOf(d.category);
       if (cat && cat.id !== "news") { const cl = bi(d, cat.label, cat.en); ctx.font = `700 22px ${FONT}`; const cw = ctx.measureText(cl).width + 32; ctx.fillStyle = cat.color; roundRect(ctx, 36, 88 + st, cw, 40, 8); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(cl, 52, 109 + st); }
     }
-    if (d.studio === "news" && !ov.ticker) {
+    if (d.studio === "news" && !ov.ticker && d.tickerMode !== "off") { // "ሙሉ በሙሉ ዝጋ" hides this small strip too
       const ty = H - 92 - stackGeom(d, ov, W, H).lift;
       ctx.fillStyle = "#0f3d30"; ctx.fillRect(0, ty, W, 60);
       ctx.font = `700 24px ${FONT}`;

@@ -63,6 +63,8 @@ export type ProjectData = {
   evidence?: { url: string; note?: string; desc?: string; caution?: string; mediaLabel?: import("@shared/viralPlan").MediaLabel; sourceType?: "auto" | "manual" }[]; // photos shown on the studio monitor (no label = original upload)
   overlay?: { logo?: boolean; brandText?: string; clock?: boolean; weather?: boolean; ticker?: boolean }; // broadcast branding
   tickerItems?: string[];                     // extra headlines for the scrolling ticker
+  tickerMode?: "news" | "social" | "off";     // ticker: picked headlines / our channels / hidden (unset = news)
+  tickerChannels?: string[];                  // "our channels" ticker: picked channel ids (shared/tickerChannels)
   backdrop?: string;                          // studio backdrop id, "ai" = generated bgUrl, "color" = solid colour
   bgColor?: string; bgTint?: number;          // backdrop colour / tint strength 0..1
   platforms?: string[];                       // multi-platform targets
