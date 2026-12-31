@@ -6,7 +6,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { SCENE_SEC, USD_PER_IMAGE, USD_PER_SEC, type Clip, type Engine } from "@shared/ads/types";
 import { dbPool } from "../complianceGate";
-import { makeImage, NoBilling, pollVideo, startVideo, type Ref } from "./google";
+import { makeImage, NoBilling, makeVideo, pollVideo, type Ref } from "./google";
 import { ff, oneAtATime, run, UserError } from "./util";
 
 type Item = { id: string; prompt: string; search: string; state: "wait" | "run" | "done" | "error"; op?: string; at?: number; clip?: Clip; message?: string };
@@ -102,7 +102,7 @@ async function one(dir: string, j: SceneJob, it: Item, used: Set<string>) {
     if (spent(dir) + COST[j.engine] > DAILY + 1e-6) throw new NoBilling(`የዛሬው የAI ወጪ ገደብ ($${DAILY}) ሞልቷል። ነገ ሞክር፤ ወይም በRailway ላይ ADS_AI_DAILY_USD ከፍ አድርግ።`, 402);
     spend(dir, COST[j.engine]);
     // a clear refusal costs nothing; a lost connection may have started the work, so it stays counted
-    try { return await fn(); } catch (e) { if (e instanceof UserError) spend(dir, -COST[j.engine]); throw e; }
+    try { return await fn(); } catch (e) { if (e instanceof UserError && !(e as any).counted) spend(dir, -COST[j.engine]); throw e; }
   };
   try {
     if (j.engine === "stock") { it.state = "run"; save(dir, j); it.clip = await stock(dir, it.search || it.prompt.slice(0, 60), used); }
@@ -112,11 +112,10 @@ async function one(dir: string, j: SceneJob, it: Item, used: Set<string>) {
     } else {
       if (!it.op) {
         it.state = "run"; it.at = Date.now(); save(dir, j); const ref = await refOf(dir, j.ref);
-        const start = (r: Ref | null) => paidStep(() => startVideo(promptOf(j, it, !!r), SCENE_SEC, r));
-        it.op = await start(ref).catch((e) => { if (ref && e instanceof UserError && !(e instanceof NoBilling)) return start(null); throw e; }); // a refused reference picture: once more without it
-        save(dir, j); await stored;
-      }
-      for (let miss = 0; ;) {
+        const make = (r: Ref | null) => paidStep(() => makeVideo(promptOf(j, it, !!r), SCENE_SEC, r));
+        const v = await make(ref).catch((e) => { if (ref && e instanceof UserError && !(e instanceof NoBilling) && !(e as any).counted) return make(null); throw e; }); // a refused reference picture: once more without it
+        it.clip = await keep(dir, v.data, "video", true); it.op = v.id || undefined;
+      } else for (let miss = 0; ;) {
         await new Promise((r) => setTimeout(r, Number(process.env.ADS_POLL_MS) || 6000));
         if (Date.now() - (it.at || 0) > 15 * 60_000) throw new UserError("Google ከ15 ደቂቃ በላይ ወሰደ። ይህን ትዕይንት እንደገና ሞክር።", 504);
         let r; try { r = await pollVideo(it.op!); miss = 0; } catch (e) { if (++miss > 8) throw e; continue; }
