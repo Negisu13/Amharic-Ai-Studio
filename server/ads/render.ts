@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { drawFrame, END_LOGO, type Media } from "@shared/ads/draw";
 import { buildShots, hasEndCard, videoLength, type Shot } from "@shared/ads/timeline";
+import { mix } from "./sound";
 import { FPS, H, W, type AdProject } from "@shared/ads/types";
 
 type NCmod = typeof import("@napi-rs/canvas");
@@ -38,10 +39,10 @@ function reader(file: string, shot: Shot, n: number) {
 export async function renderAd(p: AdProject, dir: string, pub: string, out: string, onPct: (n: number) => void) {
   const N = await canvas(pub), shots = buildShots(p), total = videoLength(p), frames = Math.round(total * FPS);
   const li = hasEndCard(p) ? await N.loadImage(path.join(pub, "ads", END_LOGO)) : null, logo: Media = li && { el: li, w: li.width, h: li.height };
-  const photos = new Map<string, any>();
-  for (const c of p.clips) if (c.kind === "photo") photos.set(c.id, await N.loadImage(path.join(dir, c.id)));
+  const photos = new Map<string, any>(), sound = await mix(dir, p); // music, effects and voice: the file the preview played
+  for (const { clip: c } of shots) if (c.kind === "photo" && !photos.has(c.id)) photos.set(c.id, await N.loadImage(path.join(dir, c.id)));
   const cv = N.createCanvas(W, H), ctx = cv.getContext("2d"), small = N.createCanvas(27, 48), tmp = `${out}.part.mp4`;
-  const enc = spawn("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`, "-r", String(FPS), "-i", "pipe:0", "-i", path.join(dir, p.voice.audio),
+  const enc = spawn("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`, "-r", String(FPS), "-i", "pipe:0", "-i", path.join(dir, sound),
     "-map", "0:v", "-map", "1:a", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "9M", "-bufsize", "18M",
     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-af", "apad", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-t", total.toFixed(3), "-map_metadata", "-1", "-movflags", "+faststart", tmp], { stdio: ["pipe", "ignore", "pipe"] });
   let err = "", dead = false; enc.stderr.on("data", (d) => (err = (err + d).slice(-600)));

@@ -18,10 +18,24 @@ const plain = (s: string) => String(s || "").replace(new RegExp("[\\p{Extended_P
 export function drawMedia(ctx: Ctx, m: Media, shot: Shot, t: number, small: any) {
   ctx.fillStyle = "#0E1A24"; ctx.fillRect(0, 0, W, H);
   if (!m || !m.w || !m.h) return;
-  const k = clamp((t - shot.start) / Math.max(0.1, shot.end - shot.start));
-  const amt = shot.clip.kind === "photo" ? 0.09 : 0.03, drift = shot.n % 2 ? 1 + amt * (1 - k) : 1 + amt * k;
-  const punch = 1 + 0.05 * Math.pow(1 - clamp((t - shot.start) / 0.22), 2), z = drift * punch;
-  const place = (scale: number) => { const w = m.w * scale, h = m.h * scale; ctx.drawImage(m.el, CX - w / 2, H / 2 - h / 2, w, h); };
+  const k = clamp((t - shot.start) / Math.max(0.1, shot.end - shot.start)), still = shot.clip.kind === "photo";
+  // camera on a still: push in, pull out, or glide sideways / upwards; real footage only gets a gentle push
+  const move = shot.n % 4, amt = still ? 0.12 : 0.03, e = k * k * (3 - 2 * k);
+  let z = (move === 1 ? 1 + amt * (1 - e) : move === 0 || !still ? 1 + amt * e : 1 + amt) * shot.crop, dx = 0, dy = 0;
+  if (still && move === 2) dx = (0.5 - e) * W * 0.1; if (still && move === 3) dy = (e - 0.5) * H * 0.07;
+  // transitions: the picture whips or punches in for a few frames, with a smear like a fast camera move
+  const a = clamp((t - shot.start) / 0.2), b = clamp((shot.end - t) / 0.11), dir = shot.n % 2 ? 1 : -1; let whip = 0, punch = 0;
+  if (shot.inn === "whip") whip += dir * (1 - a) ** 2; if (shot.out === "whip") whip += dir * (1 - b) ** 2;
+  if (shot.inn === "zoom") punch += (1 - a) ** 2; if (shot.out === "zoom") punch += 0.5 * (1 - b) ** 2;
+  if (shot.inn === "cut" && shot.n) z *= 1 + 0.04 * (1 - a) ** 2;
+  const smear = Math.abs(whip) > 0.02 || punch > 0.02 ? 6 : 1;
+  const place = (scale: number) => {
+    for (let i = 0; i < smear; i++) {
+      const f = i / 6, s = scale * (1 + Math.abs(whip) * 0.9 + punch * (0.35 + 0.25 * f)), w = m.w * s, h = m.h * s;
+      ctx.globalAlpha = 1 / (i + 1); ctx.drawImage(m.el, CX - w / 2 + dx + whip * W * (0.3 + 0.16 * f), H / 2 - h / 2 + dy, w, h);
+    }
+    ctx.globalAlpha = 1;
+  };
   if (m.h / m.w >= 1.3) return place(Math.max(W / m.w, H / m.h) * z);        // tall: fills the frame
   // wide or square: the whole product stays visible over a soft copy of itself
   const s = small.getContext("2d"), c = Math.max(small.width / m.w, small.height / m.h);
@@ -118,13 +132,15 @@ export function ctaText(p: AdProject): string {
 function badges(ctx: Ctx, p: AdProject, t: number) {
   const { product: q, style: s, voice: v } = p, am = q.lang === "am", room = W - SAFE.left - SAFE.right;
   const start = (id: string) => v.parts.find((x) => x.id === id)?.start ?? Infinity;
+  // a story opens clean, like a film: offer badges wait for the product, and the last twist is not covered by the price
+  const film = s.story !== "slideshow" && p.scenes.some((y) => y.clip), from = film ? start("demo") : 0;
   let x = SAFE.left;
   const inn = (at: number) => back((t - at) / 0.28);
-  if (s.badgeOffer && plain(q.discount) && t > 0.35) x += pill(ctx, { text: q.discount.toUpperCase(), size: 50, bg: "#FF5A1F", fg: "#fff", max: room * 0.62 }, x, SAFE.top, "left", inn(0.35)) + 18;
+  if (s.badgeOffer && plain(q.discount) && t > from + 0.35) x += pill(ctx, { text: q.discount.toUpperCase(), size: 50, bg: "#FF5A1F", fg: "#fff", max: room * 0.62 }, x, SAFE.top, "left", inn(from + 0.35)) + 18;
   // "Trending" is a popularity claim: only with proof the seller typed
-  if (s.badgeTrending && q.proof.trim() && t > 0.7) pill(ctx, { text: am ? "ተወዳጅ" : "TRENDING", size: 50, bg: "#fff", fg: "#12202B", icon: "flame", max: SAFE.left + room - x }, x, SAFE.top, "left", inn(0.7));
+  if (s.badgeTrending && q.proof.trim() && t > from + 0.7) pill(ctx, { text: am ? "ተወዳጅ" : "TRENDING", size: 50, bg: "#fff", fg: "#12202B", icon: "flame", max: SAFE.left + room - x }, x, SAFE.top, "left", inn(from + 0.7));
   const o = start("offer");
-  if (t >= o && plain(q.price)) {
+  if (t >= o && (!film || t < start("cta")) && plain(q.price)) {
     const k = inn(o); ctx.save(); ctx.translate(CX, 480); ctx.scale(k, k);
     let size = 132; ctx.font = `${size}px ${FONT}`; const price = plain(q.price).toUpperCase();
     while (size > 60 && ctx.measureText(price).width > HALF * 2 - 90) { size -= 4; ctx.font = `${size}px ${FONT}`; }
@@ -137,7 +153,7 @@ function badges(ctx: Ctx, p: AdProject, t: number) {
     ctx.font = `${size}px ${FONT}`; ctx.fillStyle = "#12202B"; ctx.fillText(price, 0, old ? 42 : 4); ctx.restore();
   }
   const c = start("cta");
-  if (s.badgeCta && t >= c) {
+  if (s.badgeCta && q.cta !== "organic" && t >= c) {
     if (plain(q.shop)) pill(ctx, { text: q.shop, size: 40, bg: "#12202B", fg: "#fff", max: HALF * 2 }, CX, 640, "center", inn(c));
     pill(ctx, { text: ctaText(p), size: 58, bg: s.accent, fg: "#12202B", icon: "arrow", max: HALF * 2 }, CX, 1300, "center", inn(c + 0.15) * (1 + 0.025 * Math.sin((t - c) * 7)));
   }
@@ -153,5 +169,10 @@ function endCard(ctx: Ctx, logo: Media, t: number) {
 }
 export function drawFrame(ctx: Ctx, p: AdProject, shot: Shot, m: Media, t: number, small: any, logo: Media = null) {
   if (hasEndCard(p) && t >= adLength(p)) return endCard(ctx, logo, t - adLength(p));
-  drawMedia(ctx, m, shot, t, small); badges(ctx, p, t); caption(ctx, p, t);
+  drawMedia(ctx, m, shot, t, small); badges(ctx, p, t);
+  if (shot.clip.ai && p.style.aiLabel) {
+    ctx.font = `26px ${FONT}`; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.lineJoin = "round"; ctx.lineWidth = 6; ctx.strokeStyle = "rgba(11,20,27,.75)"; ctx.fillStyle = "rgba(255,255,255,.92)";
+    const l = p.product.lang === "am" ? "በAI የተሠራ ትዕይንት" : "AI DRAMATIZATION"; ctx.strokeText(l, SAFE.left, 334); ctx.fillText(l, SAFE.left, 334);
+  }
+  caption(ctx, p, t);
 }

@@ -4,13 +4,16 @@ import { buildShots, shotAt, videoLength } from "@shared/ads/timeline";
 import { H, W, type AdProject } from "@shared/ads/types";
 import { media } from "./api";
 
+/** `sound` is the finished mix (voice, music, effects, full length); until it is ready the voice alone plays. */
+
 const fmt = (s: number) => `0:${String(Math.floor(s)).padStart(2, "0")}`;
 /** Live preview: the voice is the clock; the same drawing code as the export paints every frame. */
-export default function Player({ project }: { project: AdProject }) {
+export default function Player({ project, sound }: { project: AdProject; sound: string }) {
   const cv = useRef<HTMLCanvasElement>(null), audio = useRef<HTMLAudioElement>(null);
   const [play, setPlay] = useState(false), [safe, setSafe] = useState(false), [t, setT] = useState(0), [note, setNote] = useState("");
   const shots = useMemo(() => buildShots(project), [project]), total = videoLength(project);
-  const now = useRef({ project, shots, t: 0, play: false, wall: 0 }); now.current.project = project; now.current.shots = shots;
+  const src = sound || project.voice.audio, until = sound ? total : project.voice.total;
+  const now = useRef({ project, shots, until, t: 0, play: false, wall: 0 }); now.current.project = project; now.current.shots = shots; now.current.until = until;
 
   useEffect(() => {
     // two video players take turns: one is on screen while the other waits at the start of the next shot
@@ -28,8 +31,8 @@ export default function Player({ project }: { project: AdProject }) {
       raf = requestAnimationFrame(loop);
       const n = now.current, c = cv.current, a = audio.current; if (!c || !a || !n.shots.length) return;
       if (n.play) {
-        if (!a.ended && !a.paused && n.t < n.project.voice.total) n.t = a.currentTime;
-        else if (a.ended || n.t >= n.project.voice.total) n.t += (performance.now() - n.wall) / 1000; // the short ending after the last word
+        if (!a.ended && !a.paused && n.t < n.until - 0.05) n.t = a.currentTime;
+        else if (a.ended || n.t >= n.until - 0.05) n.t += (performance.now() - n.wall) / 1000; // the short ending after the last word
         n.wall = performance.now();
         if (n.t >= videoLength(n.project)) { n.play = false; n.t = 0; a.currentTime = 0; setPlay(false); }
       }
@@ -54,15 +57,15 @@ export default function Player({ project }: { project: AdProject }) {
     Promise.all([document.fonts.load("40px GlovasLatin", "A"), document.fonts.load("40px GlovasEth", "ሀ")]).catch(() => {}).finally(() => { raf = requestAnimationFrame(loop); });
     return () => { cancelAnimationFrame(raf); vids.forEach((p) => { p.v.pause(); p.v.removeAttribute("src"); p.v.load(); }); };
   }, []);
-  useEffect(() => { now.current.play = false; now.current.t = 0; setPlay(false); setT(0); }, [project.voice.audio]);
+  useEffect(() => { now.current.play = false; now.current.t = 0; setPlay(false); setT(0); }, [src]);
 
   const toggle = async () => {
     const a = audio.current!, n = now.current; setNote("");
     if (n.play) { n.play = false; a.pause(); setPlay(false); return; }
-    try { a.currentTime = Math.min(n.t, project.voice.total - 0.05); if (n.t < project.voice.total) await a.play(); n.wall = performance.now(); n.play = true; setPlay(true); }
+    try { a.currentTime = Math.min(n.t, until - 0.05); if (n.t < until - 0.05) await a.play(); n.wall = performance.now(); n.play = true; setPlay(true); }
     catch { setNote("ድምፁን ማጫወት አልተቻለም። ገጹን አድስና ድምፁን እንደገና ፍጠር።"); }
   };
-  const seek = (v: number) => { now.current.t = v; if (audio.current) audio.current.currentTime = Math.min(v, project.voice.total - 0.05); setT(v); };
+  const seek = (v: number) => { now.current.t = v; if (audio.current) audio.current.currentTime = Math.min(v, until - 0.05); setT(v); };
   const pc = (n: number, of: number) => `${(100 * n) / of}%`;
   return (
     <div className="player">
@@ -70,7 +73,7 @@ export default function Player({ project }: { project: AdProject }) {
         <canvas ref={cv} width={540} height={960} onClick={toggle} aria-label="የማስታወቂያው ቅድመ-እይታ" />
         {safe && <div className="safe" style={{ top: pc(SAFE.top, H), bottom: pc(SAFE.bottom, H), left: pc(SAFE.left, W), right: pc(SAFE.right, W) }}><span>Safe Zone</span></div>}
       </div>
-      <audio ref={audio} src={media(project.voice.audio)} preload="auto" />
+      <audio ref={audio} src={media(src)} preload="auto" />
       <div className="transport">
         <button type="button" className="round" onClick={toggle} aria-label={play ? "አቁም" : "አጫውት"}>{play ? <svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z" /></svg> : <svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" /></svg>}</button>
         <input type="range" min={0} max={total} step={0.05} value={Math.min(t, total)} onChange={(e) => seek(+e.target.value)} aria-label="ጊዜ" />

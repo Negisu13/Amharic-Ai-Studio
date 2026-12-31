@@ -6,7 +6,7 @@
 const URL_VAR = process.env.GEMINI_PROXY_URL_VAR || "CUSTOM_CRED_GENERATIVELANGUAGE_GOOGLEAPIS_COM_URL";
 const TOKEN_VAR = process.env.GEMINI_PROXY_TOKEN_VAR || "CUSTOM_CRED_GENERATIVELANGUAGE_GOOGLEAPIS_COM_PROXY_AUTH_KEY";
 
-function conn(): { base: string; headers: Record<string, string> } | null {
+export function conn(): { base: string; headers: Record<string, string> } | null {
   const pBase = URL_VAR ? process.env[URL_VAR] : undefined;
   const pTok = TOKEN_VAR ? process.env[TOKEN_VAR] : undefined;
   if (pBase && pTok) return { base: pBase.replace(/\/$/, ""), headers: { "x-api-key": pTok } };

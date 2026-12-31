@@ -9,7 +9,7 @@ type Rule = { re: RegExp; safe: string; why: string; when?: (p: Product) => bool
 const MED = "የሕክምና ጥያቄ (medical claim)", GUAR = "ፍጹም ዋስትና (absolute guarantee)", MIR = "የተጋነነ ውጤት (exaggerated result)";
 const TOP = "ያልተረጋገጠ «ምርጥ/ቁጥር 1» ንጽጽር", SCAR = "ያልተረጋገጠ «ሊያልቅ ነው» ጥድፊያ", PROOF = "ያልተረጋገጠ የሰዎች ተወዳጅነት", OFF = "ከTikTok Shop ውጭ መምራት";
 const ILL = "(?:diseases?|illness(?:es)?|cancer|diabetes|arthritis|depression|anxiety|insomnia|fatigue|stress|headaches?|allerg(?:y|ies)|inflammation|eczema|psoriasis|acne|infections?|covid(?:-19)?|migraines?|(?:back|joint|chronic|knee|neck) pain|high blood pressure)";
-const noLimit = (p: Product) => !p.limited, noProof = (p: Product) => !p.proof.trim(), inShop = (p: Product) => p.cta === "shop";
+const noLimit = (p: Product) => !p.limited, noProof = (p: Product) => !p.proof.trim(), inShop = (p: Product) => p.cta === "shop", organic = (p: Product) => p.cta === "organic";
 
 const RULES: Rule[] = [
   // --- English
@@ -32,6 +32,8 @@ const RULES: Rule[] = [
   { re: /\b(?:everyone|everybody)(?:'s| is)\s+(?:obsessed(?: with)?|buying|talking about|raving about)\b/gi, safe: "take a look at", why: PROOF, when: noProof },
   { re: /\b(?:tiktok made me buy it|best[- ]?sell(?:er|ing)|top[- ]rated|5[- ]star|five[- ]star|viral|trending)\b/gi, safe: "useful", why: PROOF, when: noProof },
   { re: /\b(?:link in (?:my |the |our )?bio|dm (?:me|us)|message us on \w+|whats\s?app|telegram)\b|https?:\/\/\S+|\bwww\.\S+/gi, safe: "the orange cart below", why: OFF, when: inShop },
+  { re: /\b(?:tap|click|hit|press|grab it (?:from|in))\b[^.?!]{0,40}\b(?:cart|link|button|basket)\b[^.?!]*/gi, safe: "tell me in the comments", why: "ኦርጋኒክ ፖስት ላይ ጋሪ ወይም ሊንክ የለም", when: organic },
+  { re: /\b(?:link in (?:my |the |our )?bio|dm (?:me|us))\b|https?:\/\/\S+|\bwww\.\S+/gi, safe: "the comments", why: "ኦርጋኒክ ፖስት ላይ ጋሪ ወይም ሊንክ የለም", when: organic },
   // --- Amharic (Ethiopic has no \b, so the phrases are written out)
   { re: /(?:ማንኛውንም\s+)?(?:በሽታ|ህመም|ሕመም|ካንሰር|ስኳር በሽታ|ደም ግፊት)(?:ን|ዎችን|ዎች)?\s+(?:ሙሉ በሙሉ\s+)?(?:ይፈውሳል|ያድናል|ያጠፋል|ይከላከላል|ያስወግዳል)/g, safe: "ለዕለት ተዕለት ኑሮ ይጠቅማል", why: MED },
   { re: /ይፈውሳል|ፈዋሽ|ፈውስ/g, safe: "ይጠቅማል", why: MED },
