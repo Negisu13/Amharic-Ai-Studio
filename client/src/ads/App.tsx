@@ -115,7 +115,7 @@ export default function App() {
 
   const okProduct = !!p.name.trim() && !!p.benefits.trim() && (p.cta === "shop" || !!p.contact.trim()), okScript = s.parts.every((x) => x.text.trim());
   const reach = [true, okProduct, !!project, !!project], live = s.parts.map((x) => guard(x.text, p).hits), odd = unknownNumbers(s.parts.map((x) => x.text), p);
-  const words = s.parts.reduce((n, x) => n + x.text.split(/\s+/).filter(Boolean).length, 0), est = Math.round(words / (p.lang === "am" ? 1.75 : 2.85)), secs = project ? videoLength(project) : 0;
+  const words = s.parts.reduce((n, x) => n + x.text.split(/\s+/).filter(Boolean).length, 0), est = Math.round(words / (p.lang === "am" ? 1.85 : 3.05) + 2), secs = project ? videoLength(project) : 0;
   const uploading = ups.some((u) => !u.err);
 
   return (
@@ -138,6 +138,7 @@ export default function App() {
           <section>
             <h2>ቪዲዮዎችና ፎቶዎች</h2>
             <label className="drop"><input type="file" accept="video/*,image/*" multiple disabled={s.clips.length >= 15} onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} /><b>ፋይሎች ምረጥ</b><small>እስከ 15 ክሊፕ፤ ከእያንዳንዱ ቪዲዮ የመጀመሪያው 60 ሰከንድ ይወሰዳል</small></label>
+            <p className="quiet">የምርቱን ንጹህ ፎቶ ወይም ቪዲዮ ተጠቀም። የሌላ ሱቅ ገጽ screenshot የሌላ ሻጭ ዋጋና ስም በማስታወቂያህ ላይ ያሳያል።</p>
             {ups.map((u) => <div className="up" key={u.id}><span>{u.name}</span>{u.err ? <><em>{u.err}</em><button type="button" onClick={() => setUps((x) => x.filter((y) => y.id !== u.id))}>ዝጋ</button></> : <><progress max={100} value={u.pct} /><small>{u.pct < 100 ? `${u.pct}%` : "እያዘጋጀ ነው…"}</small></>}</div>)}
             <ul className="clips">{s.clips.map((c) => <li key={c.id}>
               {c.kind === "photo" ? <img src={media(c.id)} alt={c.label} loading="lazy" /> : <video src={`${media(c.id)}#t=0.3`} muted playsInline preload="metadata" aria-label={c.label} />}

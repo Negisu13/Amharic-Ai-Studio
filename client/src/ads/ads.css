@@ -1,7 +1,7 @@
 @font-face { font-family: GlovasLatin; src: url("/ads/fonts/latin-black.woff2") format("woff2"); font-display: swap; }
 @font-face { font-family: GlovasEth; src: url("/ads/fonts/eth-900.woff2") format("woff2"); font-display: swap; }
 @font-face { font-family: GlovasText; src: url("/ads/fonts/eth-500.woff2") format("woff2"); font-display: swap; unicode-range: U+1200-139F, U+2D80-2DDF, U+AB00-AB2F; }
-:root { --ink: #12202b; --soft: #4d5f6d; --paper: #eaf0f4; --card: #fff; --line: #c3d0da; --cart: #ff6a2b; --warn: #8a3a00; --warnbg: #ffeadd; --bad: #a3182b; --badbg: #fde7ea; }
+:root { color-scheme: light; --ink: #12202b; --soft: #4d5f6d; --paper: #eaf0f4; --card: #fff; --line: #c3d0da; --cart: #ff6a2b; --warn: #8a3a00; --warnbg: #ffeadd; --bad: #a3182b; --badbg: #fde7ea; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 500 16px/1.55 GlovasText, system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -33,7 +33,8 @@ textarea { resize: vertical; field-sizing: content; display: block; } ::placehol
 .drop input, .file input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; } .file { position: relative; cursor: pointer; }
 .drop:focus-within, .file:focus-within { outline: 3px solid #1c7ed6; }
 .up { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .up span { flex: 1 1 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; } .up em { font-style: normal; color: var(--bad); flex: 1; } .up button { min-height: 40px; }
-progress { flex: 1; height: 10px; accent-color: var(--cart); }
+progress { flex: 1; height: 10px; appearance: none; border: 0; border-radius: 5px; overflow: hidden; background: var(--line); }
+progress::-webkit-progress-bar { background: var(--line); } progress::-webkit-progress-value { background: var(--cart); } progress::-moz-progress-bar { background: var(--cart); }
 .clips { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; } .clips:empty { display: none; } .clips li { display: flex; gap: 12px; }
 .clips img, .clips video { width: 76px; height: 116px; object-fit: cover; border-radius: 10px; background: var(--ink); flex: none; } .clips li > div { flex: 1; min-width: 0; display: grid; align-content: center; justify-items: start; gap: 2px; }
 .check { display: flex; gap: 10px; align-items: center; min-height: 44px; } .check input { width: 22px; height: 22px; flex: none; accent-color: var(--ink); margin: 0; }
@@ -43,7 +44,7 @@ details { border-top: 1px solid var(--line); padding-top: 6px; } summary { min-h
 .guard ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; } .guard small { display: block; color: inherit; }
 .script label { display: grid; gap: 5px; } .script label > span { font-size: 14px; color: var(--soft); } .script b { color: var(--ink); font-size: 16px; margin-right: 4px; }
 .player { display: grid; gap: 10px; margin-bottom: 16px; } .screen { position: relative; width: min(100%, 340px, calc((100dvh - 250px) * .5625)); min-width: 220px; margin: 0 auto; border-radius: 16px; overflow: hidden; background: var(--ink); aspect-ratio: 9/16; } .screen canvas { width: 100%; height: 100%; display: block; cursor: pointer; }
-.safe { position: absolute; border: 2px dashed #fff; pointer-events: none; box-shadow: 0 0 0 999px rgba(255, 60, 40, .32); } .safe span { position: absolute; left: 0; bottom: 0; background: #fff; font-size: 12px; padding: 0 6px; }
+.safe { position: absolute; border: 2px dashed #fff; outline: 2px dashed var(--ink); pointer-events: none; box-shadow: 0 0 0 999px rgba(255, 60, 40, .32); } .safe span { position: absolute; left: 0; bottom: 0; background: #fff; font-size: 12px; padding: 0 6px; }
 .transport { display: flex; align-items: center; gap: 12px; } .transport input { flex: 1; min-width: 0; accent-color: var(--ink); height: 40px; } .time { font-size: 14px; font-variant-numeric: tabular-nums; }
 .round { width: 52px; height: 52px; border-radius: 50%; border: 0; background: var(--cart); display: grid; place-items: center; flex: none; } .round svg { width: 24px; fill: var(--ink); }
 .swatches { display: flex; gap: 12px; } .swatches button { width: 46px; height: 46px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1.5px var(--line); } .swatches [aria-pressed=true] { box-shadow: 0 0 0 4px var(--ink); }

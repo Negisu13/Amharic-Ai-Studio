@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { geminiEnabled, geminiTTS } from "../gemini";
 import { speakableAmharic } from "../amNumbers";
-import { END_CARD, MAX_SEC, TAIL, type ScriptPart, type TimedPart, type Voice, type Word } from "@shared/ads/types";
+import { END_CARD, MAX_SEC, MIN_SEC, TAIL, type ScriptPart, type TimedPart, type Voice, type Word } from "@shared/ads/types";
 import { ff, UserError } from "./util";
 
 const SR = 24000;
@@ -97,9 +97,11 @@ function alignWhole(parts: ScriptPart[], pcm: Buffer): TimedPart[] {
 
 /** Loudness for social video, WAV, and (only when it is a little too long) a gentle speed-up to stay within 45 s. */
 async function finish(dir: string, pcm: Buffer, parts: TimedPart[], engine: string): Promise<Voice> {
-  const len = secs(pcm), k = Math.min(1.12, Math.max(1, len / (MAX_SEC - TAIL - END_CARD)));
+  const len = secs(pcm), room = TAIL + END_CARD, most = len / (MAX_SEC - room), least = len / (MIN_SEC + 0.3 - room);
+  // a little too long: slightly faster; a little too short: slightly calmer
+  const k = most > 1 ? Math.min(1.12, most) : least < 1 ? Math.max(0.9, least) : 1;
   const audio = `voice-${crypto.randomBytes(8).toString("hex")}.wav`;
-  await ff(["-f", "s16le", "-ar", String(SR), "-ac", "1", "-i", "pipe:0", "-af", `${k > 1.001 ? `atempo=${k.toFixed(4)},` : ""}loudnorm=I=-14:TP=-1.5:LRA=11`, "-ar", "48000", "-ac", "1", path.join(dir, audio)], pcm);
+  await ff(["-f", "s16le", "-ar", String(SR), "-ac", "1", "-i", "pipe:0", "-af", `${Math.abs(k - 1) > 0.001 ? `atempo=${k.toFixed(4)},` : ""}loudnorm=I=-14:TP=-1.5:LRA=11`, "-ar", "48000", "-ac", "1", path.join(dir, audio)], pcm);
   const r = (x: number) => +(x / k).toFixed(3);
   return { audio, engine, total: r(len), parts: parts.map((p) => ({ ...p, start: r(p.start), end: r(p.end), words: p.words.map((w) => ({ w: w.w, s: r(w.s), e: r(w.e) })) })) };
 }
