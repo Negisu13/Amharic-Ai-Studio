@@ -43,18 +43,20 @@ export const spendReady = (dir: string) => (loaded ||= (async () => {
   } catch (e: any) { loaded = null; console.error("[ads] spend:", e?.message || e); }
 })());
 
-export async function toClip(dir: string, raw: string, kind: "video" | "photo", ai: boolean): Promise<Clip> {
+/** `fill` cuts a wide picture to 9:16 so it covers the whole screen (stock scenes; a product is never cropped). */
+export async function toClip(dir: string, raw: string, kind: "video" | "photo", ai: boolean, fill = false): Promise<Clip> {
   const name = kind === "video" ? `clip-${crypto.randomBytes(8).toString("hex")}.mp4` : `photo-${crypto.randomBytes(8).toString("hex")}.jpg`, f = path.join(dir, name);
+  const cut = fill ? "crop='min(iw,trunc(ih*9/16/2)*2)':ih," : "";
   await oneAtATime(() => kind === "video"
-    ? ff(["-i", raw, "-t", "20", "-map", "0:v:0", "-an", "-vf", "scale='if(gt(iw,ih),-2,min(1080,iw))':'if(gt(iw,ih),min(1080,ih),-2)',scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "15", "-movflags", "+faststart", f])
-    : ff(["-i", raw, "-vf", "scale='min(2160,iw)':-1", "-frames:v", "1", "-q:v", "2", f]));
+    ? ff(["-i", raw, "-t", "20", "-map", "0:v:0", "-an", "-vf", cut + "scale='if(gt(iw,ih),-2,min(1080,iw))':'if(gt(iw,ih),min(1080,ih),-2)',scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "15", "-movflags", "+faststart", f])
+    : ff(["-i", raw, "-vf", cut + "scale='min(2160,iw)':-1", "-frames:v", "1", "-q:v", "2", f]));
   const j = JSON.parse(String(await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", f]))), s = j.streams?.[0];
   if (!s?.width) { fs.rmSync(f, { force: true }); throw new Error("no picture"); }
   return { id: name, kind, dur: kind === "video" ? Number(j.format?.duration) || 0 : 0, w: s.width, h: s.height, use: "auto", label: "", ...(ai ? { ai: true } : {}) };
 }
-async function keep(dir: string, data: Buffer, kind: "video" | "photo", ai: boolean) {
+async function keep(dir: string, data: Buffer, kind: "video" | "photo", ai: boolean, fill = false) {
   const raw = path.join(dir, `take-${crypto.randomBytes(8).toString("hex")}.bin`); fs.writeFileSync(raw, data);
-  try { return await toClip(dir, raw, kind, ai); } finally { fs.rmSync(raw, { force: true }); }
+  try { return await toClip(dir, raw, kind, ai, fill); } finally { fs.rmSync(raw, { force: true }); }
 }
 /** A frame of the first scene keeps the same person and mood in the next ones. */
 async function refOf(dir: string, clip: string): Promise<Ref | null> {
@@ -67,24 +69,28 @@ const promptOf = (j: SceneJob, it: Item, ref: boolean) => `${ref ? "Use the atta
 
 // ---- free stock ----
 async function getJSON(url: string, headers: Record<string, string> = {}) { const r = await fetch(url, { headers: { "user-agent": "GlovasStudio/1.0", ...headers }, signal: AbortSignal.timeout(20_000) }); if (!r.ok) throw new Error(`${new URL(url).hostname} ${r.status}`); return r.json() as Promise<any>; }
+/** Drawn or rendered footage has no place next to a real product, whatever the site calls it. */
+const DRAWN = /cartoon|animat|anime\b|illustrat|\b[23]-?d\b|render|cgi|vector|clip ?art|drawing|sketch|mascot|character|motion graphic|green ?screen|chroma|emoji|avatar|pixel|game/i;
 async function stock(dir: string, q: string, used: Set<string>): Promise<Clip> {
   const c: { url: string; kind: "video" | "photo" }[] = [], e = encodeURIComponent(q), why: string[] = [];
   if (process.env.PEXELS_API_KEY) try {
     const j = await getJSON(`https://api.pexels.com/videos/search?query=${e}&orientation=portrait&per_page=10`, { Authorization: process.env.PEXELS_API_KEY });
-    for (const v of j.videos || []) { const f = (v.video_files || []).filter((x: any) => x.height > x.width && x.width >= 540 && x.width <= 1440).sort((a: any, b: any) => Math.abs(a.width - 1080) - Math.abs(b.width - 1080))[0]; if (f && v.duration >= 3) c.push({ url: f.link, kind: "video" }); }
+    for (const v of j.videos || []) { if (DRAWN.test(String(v.url || ""))) continue; const f = (v.video_files || []).filter((x: any) => x.height > x.width && x.width >= 540 && x.width <= 1440).sort((a: any, b: any) => Math.abs(a.width - 1080) - Math.abs(b.width - 1080))[0]; if (f && v.duration >= 3) c.push({ url: f.link, kind: "video" }); }
   } catch (x: any) { why.push(x.message); }
   if (!c.length && process.env.PIXABAY_API_KEY) try {
-    const j = await getJSON(`https://pixabay.com/api/videos/?key=${process.env.PIXABAY_API_KEY}&q=${e}&safesearch=true&per_page=10`);
-    for (const h of j.hits || []) { const f = h.videos?.medium || h.videos?.small; if (f?.url) c.push({ url: f.url, kind: "video" }); }
+    const j = await getJSON(`https://pixabay.com/api/videos/?key=${process.env.PIXABAY_API_KEY}&q=${e}&video_type=film&safesearch=true&per_page=30`);
+    const real = (j.hits || []).filter((h: any) => h.type !== "animation" && !DRAWN.test(`${h.tags || ""} ${h.pageURL || ""}`));
+    // upright footage first
+    for (const h of real.sort((a: any, b: any) => (b.videos?.medium?.height > b.videos?.medium?.width ? 1 : 0) - (a.videos?.medium?.height > a.videos?.medium?.width ? 1 : 0))) { const f = h.videos?.medium?.url ? h.videos.medium : h.videos?.small; if (f?.url) c.push({ url: f.url, kind: "video" }); }
   } catch (x: any) { why.push(x.message); }
   if (!c.length) for (const s of [q, q.split(" ").slice(-2).join(" ")]) { if (c.length) break; try {
     const j = await getJSON(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(s)}&license=cc0,pdm&category=photograph&mature=false&page_size=12`);
-    for (const r of j.results || []) if (r.url && (r.width || 1000) >= 700) c.push({ url: r.url, kind: "photo" });
+    for (const r of j.results || []) if (r.url && (r.width || 1000) >= 700 && !DRAWN.test(`${r.title || ""} ${(r.tags || []).map((x: any) => x.name).join(" ")}`)) c.push({ url: r.url, kind: "photo" });
   } catch (x: any) { why.push(x.message); } }
   for (const x of c.filter((x) => !used.has(x.url)).slice(0, 5)) try {
     used.add(x.url);
     const r = await fetch(x.url, { headers: { "user-agent": "GlovasStudio/1.0" }, signal: AbortSignal.timeout(60_000) }); if (!r.ok || Number(r.headers.get("content-length") || 0) > 120 << 20) continue;
-    return await keep(dir, Buffer.from(await r.arrayBuffer()), x.kind, false);
+    return await keep(dir, Buffer.from(await r.arrayBuffer()), x.kind, false, true);
   } catch (y: any) { why.push(y.message); }
   if (why.length) console.warn("[ads] stock:", q, why.join(" · "));
   throw new UserError("ለዚህ ትዕይንት ነጻ ቪዲዮ አልተገኘም፤ በምርትህ ፎቶ ይተካል።", 404);

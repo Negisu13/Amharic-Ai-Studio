@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { drawFrame, END_LOGO, SAFE, type Media } from "@shared/ads/draw";
-import { buildShots, shotAt, videoLength } from "@shared/ads/timeline";
-import { H, W, type AdProject } from "@shared/ads/types";
+import { buildShots, ownSounds, shotAt, videoLength, type Plan } from "@shared/ads/timeline";
+import { H, W } from "@shared/ads/types";
 import { media } from "./api";
 
 /** `sound` is the finished mix (voice, music, effects, full length); until it is ready the voice alone plays. */
 
 const fmt = (s: number) => `0:${String(Math.floor(s)).padStart(2, "0")}`;
 /** Live preview: the voice is the clock; the same drawing code as the export paints every frame. */
-export default function Player({ project, sound }: { project: AdProject; sound: string }) {
+export default function Player({ project, sound }: { project: Plan; sound: string }) {
   const cv = useRef<HTMLCanvasElement>(null), audio = useRef<HTMLAudioElement>(null);
   const [play, setPlay] = useState(false), [safe, setSafe] = useState(false), [t, setT] = useState(0), [note, setNote] = useState("");
   const shots = useMemo(() => buildShots(project), [project]), total = videoLength(project);
-  const src = sound || project.voice.audio, until = sound ? total : project.voice.total;
+  // with the seller's own scene voices only the finished mix is right
+  const wait = !sound && ownSounds(project), src = sound || project.voice.audio, until = sound ? total : project.voice.total;
   const now = useRef({ project, shots, until, t: 0, play: false, wall: 0 }); now.current.project = project; now.current.shots = shots; now.current.until = until;
 
   useEffect(() => {
@@ -60,7 +61,7 @@ export default function Player({ project, sound }: { project: AdProject; sound: 
   useEffect(() => { now.current.play = false; now.current.t = 0; setPlay(false); setT(0); }, [src]);
 
   const toggle = async () => {
-    const a = audio.current!, n = now.current; setNote("");
+    if (wait) return; const a = audio.current!, n = now.current; setNote("");
     if (n.play) { n.play = false; a.pause(); setPlay(false); return; }
     try { a.currentTime = Math.min(n.t, until - 0.05); if (n.t < until - 0.05) await a.play(); n.wall = performance.now(); n.play = true; setPlay(true); }
     catch { setNote("ድምፁን ማጫወት አልተቻለም። ገጹን አድስና ድምፁን እንደገና ፍጠር።"); }
@@ -75,11 +76,12 @@ export default function Player({ project, sound }: { project: AdProject; sound: 
       </div>
       <audio ref={audio} src={media(src)} preload="auto" />
       <div className="transport">
-        <button type="button" className="round" onClick={toggle} aria-label={play ? "አቁም" : "አጫውት"}>{play ? <svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z" /></svg> : <svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" /></svg>}</button>
+        <button type="button" className="round" disabled={wait} onClick={toggle} aria-label={play ? "አቁም" : "አጫውት"}>{play ? <svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z" /></svg> : <svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" /></svg>}</button>
         <input type="range" min={0} max={total} step={0.05} value={Math.min(t, total)} onChange={(e) => seek(+e.target.value)} aria-label="ጊዜ" />
         <span className="time">{fmt(t)} / {fmt(total)}</span>
       </div>
       <label className="check"><input type="checkbox" checked={safe} onChange={(e) => setSafe(e.target.checked)} /> የTikTok Safe Zone አሳይ</label>
+      {wait && <p className="quiet" role="status">ድምፆቹ እየተቀናበሩ ነው…</p>}
       {note && <p className="err" role="alert">{note}</p>}
     </div>
   );

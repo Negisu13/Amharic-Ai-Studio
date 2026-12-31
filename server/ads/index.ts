@@ -9,7 +9,7 @@ import { Transform } from "node:stream";
 import { guard, type Hit } from "@shared/ads/policy";
 import { moneyInText, tidy } from "@shared/ads/money";
 import { MAX_STORY, SECTION_IDS, type AdProject, type Clip, type Product, type Scene, type ScriptPart } from "@shared/ads/types";
-import { videoLength } from "@shared/ads/timeline";
+import { plan, videoLength } from "@shared/ads/timeline";
 import { registerAdsPin } from "./pin";
 import { readProduct, writeScript } from "./script";
 import { DAILY, sceneJob, spendReady, spent, startScenes, type SceneJob } from "./scenes";
@@ -19,8 +19,8 @@ import { makeVoice, ownVoice, VOICES } from "./voice";
 import { renderAd } from "./render";
 import { ff, oneAtATime, run, UserError } from "./util";
 
-const MB = 1 << 20, LIMIT = { video: 250 * MB, photo: 15 * MB, shot: 15 * MB, audio: 30 * MB }, DISK = 4096 * MB, TTL = 24 * 3600_000;
-const NAME = /^(?:clip|photo|voice|take|ad|mix|shot)-[0-9a-f]{16}\.(?:mp4|jpg|wav|bin)$/;
+const MB = 1 << 20, LIMIT = { video: 250 * MB, photo: 15 * MB, shot: 15 * MB, audio: 30 * MB, own: 250 * MB, mine: 30 * MB }, DISK = 4096 * MB, TTL = 24 * 3600_000;
+const NAME = /^(?:clip|photo|voice|take|ad|mix|shot|snd)-[0-9a-f]{16}\.(?:mp4|jpg|wav|bin)$/;
 const id = () => crypto.randomBytes(8).toString("hex");
 const str = (x: unknown, n: number) => String(x ?? "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, n);
 type Job = { state: "wait" | "run" | "done" | "error"; pct: number; file?: string; message?: string; at: number };
@@ -85,17 +85,30 @@ export function registerAds(app: Express, MEDIA: string, PUB: string) {
         try { await oneAtATime(() => ff(["-i", rf, "-vf", "scale='min(1600,iw)':-1", "-frames:v", "1", "-q:v", "3", f])); } catch { throw new UserError("ይህን ምስል ማንበብ አልተቻለም።", 415); }
         return res.json({ id: n });
       }
-      const name = kind === "video" ? `clip-${id()}.mp4` : `photo-${id()}.jpg`, f = path.join(DIR, name);
+      // a sound for one scene: cleaned up, same loudness as the narrator
+      const sound = async (from: string, voice: boolean) => {
+        const n = `snd-${id()}.wav`, f = path.join(DIR, n);
+        try {
+          await ff(["-i", from, "-t", voice ? "30" : "20", "-map", "0:a:0", "-af", `${voice ? "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.1,areverse," : ""}loudnorm=I=-14:TP=-1.5:LRA=11`, "-ar", "48000", "-ac", "1", f]);
+          const dur = Number(JSON.parse(String(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "json", f]))).format?.duration) || 0;
+          if (dur >= 0.4) return { id: n, dur: +dur.toFixed(3) };
+        } catch { /* no usable sound */ }
+        fs.rmSync(f, { force: true }); return null;
+      };
+      if (kind === "mine") { const s = await sound(rf, true); if (!s) throw new UserError("በዚህ ፋይል ውስጥ ድምፅ አልተሰማም። MP3፣ M4A ወይም WAV ሞክር፤ ወይም እንደገና ቅዳ።", 415); return res.json(s); }
+      const video = kind === "video" || kind === "own";
+      const name = video ? `clip-${id()}.mp4` : `photo-${id()}.jpg`, f = path.join(DIR, name);
       // phone clips come in many formats (HEVC, HDR, variable frame rate): one light H.264 copy serves the preview and the export
       try {
-        await oneAtATime(() => kind === "video"
+        await oneAtATime(() => video
           ? ff(["-i", rf, "-t", "60", "-map", "0:v:0", "-an", "-vf", "scale='if(gt(iw,ih),-2,min(1080,iw))':'if(gt(iw,ih),min(1080,ih),-2)',scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "15", "-movflags", "+faststart", f])
           : ff(["-i", rf, "-vf", "scale='min(2160,iw)':-1", "-frames:v", "1", "-q:v", "2", f]));
       } catch { fs.rmSync(f, { force: true }); throw new UserError("ይህን ፋይል ማንበብ አልተቻለም። MP4፣ WebM ወይም ፎቶ ሞክር።", 415); }
       const j = JSON.parse(String(await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", f])));
-      const s = j.streams?.[0], dur = kind === "video" ? Number(j.format?.duration) || 0 : 0;
-      if (!s?.width || (kind === "video" && dur < 0.5)) { fs.rmSync(f, { force: true }); throw new UserError("ክሊፑ በጣም አጭር ነው ወይም ምስል የለውም።", 415); }
-      const clip: Clip = { id: name, kind: kind as "video" | "photo", dur, w: s.width, h: s.height, use: "auto", label: "" };
+      const s = j.streams?.[0], dur = video ? Number(j.format?.duration) || 0 : 0;
+      if (!s?.width || (video && dur < 0.5)) { fs.rmSync(f, { force: true }); throw new UserError("ክሊፑ በጣም አጭር ነው ወይም ምስል የለውም።", 415); }
+      const clip: Clip = { id: name, kind: video ? "video" : "photo", dur, w: s.width, h: s.height, use: "auto", label: "" };
+      if (kind === "own") return res.json({ clip, sound: await sound(rf, false) }); // the video's own sound, kept apart so it can be switched
       res.json(clip);
     } finally { if (kind !== "audio" || !res.headersSent) fs.rmSync(rf, { force: true }); }
   }));
@@ -103,7 +116,7 @@ export function registerAds(app: Express, MEDIA: string, PUB: string) {
   // the phone sends back a file it kept, under its own name (after a redeploy emptied this folder)
   app.post("/api/ads/restore/:name", wrap(async (req, res) => {
     const n = String(req.params.name), f = path.join(DIR, n), part = `${f}.${id()}.part`;
-    if (!/^(?:clip|photo|voice|ad)-[0-9a-f]{16}\.(?:mp4|jpg|wav)$/.test(n)) throw new UserError("ያልታወቀ ፋይል።");
+    if (!/^(?:clip|photo|voice|ad|snd)-[0-9a-f]{16}\.(?:mp4|jpg|wav)$/.test(n)) throw new UserError("ያልታወቀ ፋይል።");
     if (fs.existsSync(f)) return res.json({ ok: true });
     let size = 0;
     try {
@@ -164,19 +177,22 @@ export function registerAds(app: Express, MEDIA: string, PUB: string) {
       if (!(w > 0 && w <= 4096 && h > 0 && h <= 8192) || w / h > 5 || h / w > 5 || (kind === "video" && !(dur > 0 && dur <= 61))) throw new UserError("ከክሊፖቹ አንዱ ተበላሽቷል ወይም ቅርጹ አይሆንም። አስወግደው እንደገና ጫን።");
       return { id: have(c?.id, kind === "photo" ? /^photo-[0-9a-f]{16}\.jpg$/ : /^clip-[0-9a-f]{16}\.mp4$/), kind, dur, w, h, use: SECTION_IDS.includes(c?.use) ? c.use : "auto", label: "", ...(c?.ai === true ? { ai: true } : {}) };
     };
+    const soundOf = (x: any) => { if (!x) return null; const dur = num(x.dur); if (dur < 0.3 || dur > 31) throw new UserError("የትዕይንቱ ድምፅ ተበላሽቷል። እንደገና ጫነው።"); return { id: have(x.id, /^snd-[0-9a-f]{16}\.wav$/), dur }; };
     const clips = (Array.isArray(b.clips) ? b.clips : []).slice(0, 15).map(clipOf);
-    const scenes: Scene[] = (Array.isArray(b.scenes) ? b.scenes : []).slice(0, 10).filter((x: any) => SECTION_IDS.includes(x?.part)).map((x: any) => ({ id: str(x.id, 8), part: x.part, kind: x.kind === "story" ? "story" : "product", shot: "", prompt: "", search: "", clip: x.kind === "story" && x.clip ? clipOf(x.clip) : null }));
+    const scenes: Scene[] = (Array.isArray(b.scenes) ? b.scenes : []).slice(0, 10).filter((x: any) => SECTION_IDS.includes(x?.part)).map((x: any) => ({ id: str(x.id, 8), part: x.part, kind: x.kind === "story" ? "story" : "product", shot: "", prompt: "", search: "", clip: x.clip ? clipOf(x.clip) : null, own: x.own === true, clipSound: soundOf(x.clipSound), clipMode: ["under", "voice"].includes(x.clipMode) ? x.clipMode : "mute", voice: soundOf(x.voice), voiceMode: ["replace", "add"].includes(x.voiceMode) ? x.voiceMode : "read" }));
     if (!clips.length) throw new UserError("ቢያንስ አንድ ቪዲዮ ወይም ፎቶ ጫን።");
     const st = b.style || {};
-    return { product: p, clips, voice: { audio: have(v.audio, /^voice-[0-9a-f]{16}\.wav$/), total, engine: "", parts }, style: { accent: /^#[0-9a-f]{6}$/i.test(st.accent) ? st.accent : "#FFC533", badgeOffer: st.badgeOffer !== false, badgeTrending: st.badgeTrending === true, badgeCta: st.badgeCta !== false, endLogo: st.endLogo !== false, pace: st.pace === "normal" ? "normal" : "fast", story: ["cinematic", "pov"].includes(st.story) ? st.story : "slideshow", music: ["cinematic", "upbeat"].includes(st.music) ? st.music : "off", sfx: st.sfx === true, aiLabel: st.aiLabel !== false }, scenes };
+    const made: AdProject = { product: p, clips, voice: { audio: have(v.audio, /^voice-[0-9a-f]{16}\.wav$/), total, engine: "", parts }, style: { accent: /^#[0-9a-f]{6}$/i.test(st.accent) ? st.accent : "#FFC533", badgeOffer: st.badgeOffer !== false, badgeTrending: st.badgeTrending === true, badgeCta: st.badgeCta !== false, endLogo: st.endLogo !== false, pace: st.pace === "normal" ? "normal" : "fast", story: ["cinematic", "pov"].includes(st.story) ? st.story : "slideshow", music: ["cinematic", "upbeat"].includes(st.music) ? st.music : "off", sfx: st.sfx === true, aiLabel: st.aiLabel !== false }, scenes };
+    if (videoLength(plan(made)) > 100) throw new UserError("ከራስህ ድምፆች ጋር ቪዲዮው ከ100 ሰከንድ በላይ ሆኗል። አንዳንዶቹን አሳጥር።");
+    return made;
   };
-  app.post("/api/ads/mix", wrap(async (req, res) => { const p = project(req.body); res.json({ audio: await mix(DIR, p), total: videoLength(p) }); }));
+  app.post("/api/ads/mix", wrap(async (req, res) => { const p = plan(project(req.body)); res.json({ audio: await mix(DIR, p), total: videoLength(p) }); }));
 
   app.post("/api/ads/render", wrap(async (req, res) => {
     if (Array.from(jobs.values()).some((j) => j.state === "wait" || j.state === "run")) throw new UserError("ሌላ ማስታወቂያ እየተሠራ ነው። ሲያልቅ ሞክር።", 429);
     const proj = project(req.body);
     const jid = id(), job: Job = { state: "wait", pct: 0, at: Date.now() }, file = `ad-${jid}.mp4`; jobs.set(jid, job);
-    res.json({ job: jid, seconds: videoLength(proj) });
+    res.json({ job: jid, seconds: videoLength(plan(proj)) });
     oneAtATime(async () => { job.state = "run"; await renderAd(proj, DIR, PUB, path.join(DIR, file), (n) => (job.pct = n)); job.file = file; job.state = "done"; })
       .catch((e) => { console.error("[ads] render", e); job.state = "error"; job.message = "ቪዲዮውን መሥራት አልተቻለም። እንደገና ሞክር።"; });
   }));

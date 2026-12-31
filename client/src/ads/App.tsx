@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SCENE_SEC, SECTION_IDS, MAX_SEC, MIN_SEC, USD_PER_IMAGE, USD_PER_SEC, type AdProject, type Clip, type Engine, type Scene, type StoryStyle, type PostKit, type Product, type ScriptPart, type SectionId, type Style, type Voice } from "@shared/ads/types";
 import { guard, unknownNumbers, type Hit } from "@shared/ads/policy";
 import { amount, discountNote, money, tidy } from "@shared/ads/money";
-import { isGlovas, videoLength } from "@shared/ads/timeline";
+import { isGlovas, plan, shares, spoken, videoLength } from "@shared/ads/timeline";
 import { aiInfo, askMix, askScript, askVoice, media, readShots, renderState, sceneState, shrinkPhoto, startRender, startScenes, upload } from "./api";
 import Player from "./Player";
+import SceneMine from "./SceneMine";
 import { keep, prune, restore } from "./vault";
 
 const PART: Record<SectionId, [string, string]> = { hook: ["መክፈቻ", "Hook"], problem: ["ችግሩ", "Problem"], demo: ["ምርቱ ሲሠራ", "Demo"], offer: ["ዋጋና ቅናሽ", "Offer"], cta: ["የግዢ ጥሪ", "CTA"] };
@@ -48,14 +49,14 @@ export default function App() {
   const look = (x: Partial<Style>) => { setJob(null); setS((o) => ({ ...o, style: { ...o.style, ...x } })); };
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode: the draft is just not kept */ } }, [s]);
   const ops = useRef(s.ops), latest = useRef(s); ops.current = s.ops; latest.current = s;
-  const files = (o: Saved) => [...o.clips.map((c) => c.id), ...o.scenes.flatMap((c) => (c.clip ? [c.clip.id] : [])), ...(o.voice ? [o.voice.audio] : []), ...(o.job?.file ? [o.job.file] : [])];
+  const files = (o: Saved) => [...o.clips.map((c) => c.id), ...o.scenes.flatMap((c) => [c.clip?.id, c.spare?.id, c.clipSound?.id, c.voice?.id].filter((x): x is string => !!x)), ...(o.voice ? [o.voice.audio] : []), ...(o.job?.file ? [o.job.file] : [])];
   const names = files(s).join(" ");
   useEffect(() => { if (names) keep(names.split(" ")); }, [names]);
   /** Puts missing files back from the phone; true when the ad is whole again. What is gone for good is taken out and said plainly. */
   const mend = async (o: Saved): Promise<boolean> => {
     const lost = await restore(files(o)); if (!lost.length) return true;
     const clip = o.clips.some((c) => lost.includes(c.id)), voice = !!o.voice && lost.includes(o.voice.audio);
-    setS((x) => ({ ...x, clips: x.clips.filter((c) => !lost.includes(c.id)), scenes: x.scenes.map((c) => (c.clip && lost.includes(c.clip.id) ? { ...c, clip: null } : c)), voice: voice ? null : x.voice, job: x.job?.file && lost.includes(x.job.file) ? null : x.job, step: clip ? 0 : voice ? Math.min(x.step, 1) : x.step }));
+    setS((x) => ({ ...x, clips: x.clips.filter((c) => !lost.includes(c.id)), scenes: x.scenes.map((c) => ({ ...c, clip: c.clip && lost.includes(c.clip.id) ? null : c.clip, own: c.own && !lost.includes(c.clip?.id || ""), spare: c.spare && lost.includes(c.spare.id) ? null : c.spare, clipSound: c.clipSound && lost.includes(c.clipSound.id) ? null : c.clipSound, voice: c.voice && lost.includes(c.voice.id) ? null : c.voice })), voice: voice ? null : x.voice, job: x.job?.file && lost.includes(x.job.file) ? null : x.job, step: clip ? 0 : voice ? Math.min(x.step, 1) : x.step }));
     if (clip || voice) setErr(clip ? "ሰርቨሩ ስለታደሰ አንዳንድ ክሊፖች ጠፍተዋል። ስክሪፕትህ አለ፤ ቪዲዮና ፎቶዎቹን ብቻ እንደገና ጫን።" : "ሰርቨሩ ስለታደሰ ድምፁ ጠፍቷል። «ድምፁን ፍጠርና አሳየኝ» ንካ።");
     return !(clip || voice);
   };
@@ -89,7 +90,9 @@ export default function App() {
   });
 
   // ---- storyboard scenes ----
-  const storyOn = style.story !== "slideshow" && s.scenes.length > 0, todo = s.scenes.filter((x) => x.kind === "story" && !x.clip);
+  const storyOn = style.story !== "slideshow" && s.scenes.length > 0, todo = s.scenes.filter((x) => x.kind === "story" && !x.clip), stories = s.scenes.filter((x) => x.kind === "story" && !x.own);
+  /** the words of the script heard over one scene */
+  const line = (x: Scene) => { const list = s.scenes.filter((y) => y.part === x.part), w = spoken(s.parts.find((y) => y.id === x.part)?.text || ""), i = list.findIndex((y) => y.id === x.id), c = shares(w, list.length); return w.slice(c[i], c[i + 1]).join(" "); };
   useEffect(() => { if (s.step === 1) aiInfo().then(setAi).catch(() => {}); }, [s.step, s.filming]);
   const film = (list: Scene[]) => {
     const price = COST[s.engine] * list.length;
@@ -97,7 +100,7 @@ export default function App() {
     task("film", async () => {
       const first = s.scenes.find((x) => x.kind === "story" && x.clip?.ai && !list.some((y) => y.id === x.id)); // keeps the same person when one scene is remade
       const r = await sure(() => startScenes(s.engine, s.cast, s.engine === "stock" ? "" : first?.clip?.id || "", list)); if (!r) return;
-      setJob(null); setS((o) => ({ ...o, filming: r.job, sceneErr: {}, ops: {}, scenes: o.scenes.map((x) => (list.some((y) => y.id === x.id) ? { ...x, clip: null } : x)) }));
+      setJob(null); setS((o) => ({ ...o, filming: r.job, sceneErr: {}, ops: {}, scenes: o.scenes.map((x) => (list.some((y) => y.id === x.id) ? { ...x, clip: null, own: false, spare: null, clipSound: null, clipMode: "mute" as const } : x)) }));
     });
   };
   useEffect(() => {
@@ -141,7 +144,7 @@ export default function App() {
   };
   const recUrl = useMemo(() => (rec.blob ? URL.createObjectURL(rec.blob) : ""), [rec.blob]); useEffect(() => () => { if (recUrl) URL.revokeObjectURL(recUrl); }, [recUrl]);
 
-  const project = useMemo<AdProject | null>(() => (s.voice && s.clips.length ? { product: tidy(p), clips: s.clips, voice: s.voice, style, scenes: style.story === "slideshow" ? [] : s.scenes } : null), [p, s.clips, s.voice, style, s.scenes]);
+  const project = useMemo<AdProject | null>(() => (s.voice && s.clips.length ? { product: tidy(p), clips: s.clips, voice: s.voice, style, scenes: style.story === "slideshow" ? [] : s.scenes } : null), [p, s.clips, s.voice, style, s.scenes]), planned = useMemo(() => project && plan(project), [project]);
   // the sound follows the picture: a new mix whenever the cuts, the music or the voice change
   useEffect(() => {
     if (s.step !== 2 || !project) return; let off = false;
@@ -177,7 +180,7 @@ export default function App() {
 
   const okProduct = !!p.name.trim() && !!p.benefits.trim() && (p.cta === "shop" || p.cta === "organic" || !!p.contact.trim()), okScript = s.parts.every((x) => x.text.trim());
   const reach = [true, okProduct, !!project, !!project], live = s.parts.map((x) => guard(x.text, p).hits), odd = unknownNumbers(s.parts.map((x) => x.text), { ...p, benefits: `${p.benefits} ${tidy(p).discount}` });
-  const words = s.parts.reduce((n, x) => n + x.text.split(/\s+/).filter(Boolean).length, 0), est = Math.round(words / (p.lang === "am" ? 1.85 : 3.05) + 2), secs = project ? videoLength(project) : 0;
+  const words = s.parts.reduce((n, x) => n + x.text.split(/\s+/).filter(Boolean).length, 0), est = Math.round(words / (p.lang === "am" ? 1.85 : 3.05) + 2), secs = planned ? videoLength(planned) : 0;
   const uploading = ups.some((u) => !u.err);
 
   return (
@@ -249,12 +252,13 @@ export default function App() {
             {s.engine !== "stock" && ai && <p className="quiet">{ai.paidKey ? "" : "ይህ billing ያለው Google key ይፈልጋል (በRailway ላይ ADS_GEMINI_API_KEY)። ነጻው key ከሆነ ያለክፍያ ይቆማል። "}ዛሬ {usd(ai.spent)} ከ{usd(ai.daily)} ገደብ።</p>}
             {s.engine === "stock" && ai && !ai.stockVideo && <p className="quiet">አሁን የሚገኙት የሕዝብ ፎቶዎች ናቸው። ለነጻ ቪዲዮ በRailway ላይ PEXELS_API_KEY ጨምር (pexels.com/api፣ ነጻ)።</p>}
             <ol className="board">{s.scenes.map((x) => <li key={x.id}>
-              <div className="thumb">{x.kind === "product" ? (s.clips[0] ? s.clips[0].kind === "photo" ? <img src={media(s.clips[0].id)} alt="" /> : <video src={`${media(s.clips[0].id)}#t=0.3`} muted playsInline preload="metadata" /> : null) : x.clip ? x.clip.kind === "photo" ? <img src={media(x.clip.id)} alt="" /> : <video src={`${media(x.clip.id)}#t=1`} muted playsInline preload="metadata" /> : <span>{s.filming && !s.sceneErr[x.id] ? "እየተሠራ…" : "—"}</span>}</div>
-              <div><small>{PART[x.part][0]} · {x.kind === "product" ? "የራስህ ምርት" : x.clip ? (x.clip.ai ? "AI" : "ስቶክ") : "ታሪክ"}</small><p>{x.shot}</p>
+              <div className="thumb">{x.kind === "product" && !x.clip ? (s.clips[0] ? s.clips[0].kind === "photo" ? <img src={media(s.clips[0].id)} alt="" /> : <video src={`${media(s.clips[0].id)}#t=0.3`} muted playsInline preload="metadata" /> : null) : x.clip ? x.clip.kind === "photo" ? <img src={media(x.clip.id)} alt="" /> : <video src={`${media(x.clip.id)}#t=1`} muted playsInline preload="metadata" /> : <span>{s.filming && !s.sceneErr[x.id] ? "እየተሠራ…" : "—"}</span>}</div>
+              <div><small>{PART[x.part][0]} · {x.own ? "የራስህ ፋይል" : x.kind === "product" ? "የራስህ ምርት" : x.clip ? (x.clip.ai ? "AI" : "ስቶክ") : "ታሪክ"}</small><p>{x.shot}</p>
                 {s.sceneErr[x.id] && <small className="warn">{s.sceneErr[x.id]}</small>}
-                {x.kind === "story" && <details><summary>መግለጫውን ቀይር</summary><textarea rows={3} lang="en" value={s.engine === "stock" ? x.search : x.prompt} maxLength={s.engine === "stock" ? 60 : 900} aria-label="የትዕይንቱ መግለጫ" onChange={(e) => scene(x.id, s.engine === "stock" ? { search: e.target.value } : { prompt: e.target.value })} /><button type="button" className="second" disabled={!!s.filming || !!busy} onClick={() => film([x])}>ይህን ብቻ ሥራ{COST[s.engine] ? ` · ${usd(COST[s.engine])}` : ""}</button></details>}</div>
+                {x.kind === "story" && <details><summary>መግለጫውን ቀይር</summary><textarea rows={3} lang="en" value={s.engine === "stock" ? x.search : x.prompt} maxLength={s.engine === "stock" ? 60 : 900} aria-label="የትዕይንቱ መግለጫ" onChange={(e) => scene(x.id, s.engine === "stock" ? { search: e.target.value } : { prompt: e.target.value })} /><button type="button" className="second" disabled={!!s.filming || !!busy} onClick={() => film([x])}>ይህን ብቻ ሥራ{COST[s.engine] ? ` · ${usd(COST[s.engine])}` : ""}</button></details>}
+                <SceneMine scene={x} line={line(x)} disabled={!!s.filming || !!busy} set={(y) => scene(x.id, y)} /></div>
             </li>)}</ol>
-            <button type="button" className={todo.length ? "main" : "second"} disabled={!!s.filming || !!busy} onClick={() => film(todo.length ? todo : s.scenes.filter((x) => x.kind === "story"))}>{s.filming ? "ትዕይንቶቹ እየተሠሩ ነው…" : `${todo.length ? "ትዕይንቶቹን ሥራ" : "ሁሉንም እንደገና ሥራ"}${COST[s.engine] ? ` · ወደ ${usd(COST[s.engine] * (todo.length || s.scenes.filter((x) => x.kind === "story").length))}` : ""}`}</button>
+            <button type="button" className={todo.length ? "main" : "second"} disabled={!!s.filming || !!busy || (!todo.length && !stories.length)} onClick={() => film(todo.length ? todo : stories)}>{s.filming ? "ትዕይንቶቹ እየተሠሩ ነው…" : `${todo.length ? "ትዕይንቶቹን ሥራ" : "ሁሉንም እንደገና ሥራ"}${COST[s.engine] ? ` · ወደ ${usd(COST[s.engine] * (todo.length || stories.length))}` : ""}`}</button>
             {s.filming && <p className="quiet">ገጹን ብትዘጋውም ይቀጥላል። እስከዚያ ድምፁን መፍጠር ትችላለህ።</p>}
             {!s.filming && todo.length > 0 && <p className="quiet">ያልተሠሩ ትዕይንቶች በምርትህ ምስል ይተካሉ።</p>}
           </section>}
@@ -272,7 +276,7 @@ export default function App() {
         </>}
 
         {s.step === 2 && project && <div className="split">
-          <Player project={project} sound={sound} />
+          <Player project={planned!} sound={sound} />
           <div>
             <h1>ቅድመ-እይታ</h1>
             {(secs > MAX_SEC + 0.5 || secs < MIN_SEC) && <p className="warn">ቪዲዮው {Math.round(secs)} ሰከንድ ነው። ለ25–45 ሰከንድ ስክሪፕቱን {secs < MIN_SEC ? "አስረዝም" : "አሳጥር"}።</p>}

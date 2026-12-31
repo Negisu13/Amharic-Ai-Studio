@@ -18,7 +18,13 @@ export type Product = {
 };
 export type Clip = { id: string; kind: "video" | "photo"; dur: number; w: number; h: number; use: "auto" | SectionId; label: string; /** made by AI (a person or place that is not real) */ ai?: boolean };
 /** One storyboard beat. "story" = a generated or stock scene; "product" = the seller's own footage. */
-export type Scene = { id: string; part: SectionId; kind: "story" | "product"; shot: string; prompt: string; search: string; clip: Clip | null };
+export type Scene = { id: string; part: SectionId; kind: "story" | "product"; shot: string; prompt: string; search: string; clip: Clip | null;
+  /** the seller put their own file here: never replaced by AI or stock, never cut away from */ own?: boolean;
+  /** what was there before (perhaps paid for), to go back to */ spare?: Clip | null;
+  /** the sound that came with the seller's video: off, softly under the narrator, or instead of the narrator */ clipSound?: Sound | null; clipMode?: "mute" | "under" | "voice";
+  /** the seller's own voice for this scene. read = they read the same line (captions stay), replace = other words, add = heard before the narrator goes on */
+  voice?: Sound | null; voiceMode?: "read" | "replace" | "add" };
+export type Sound = { id: string; dur: number };
 export type ScriptPart = { id: SectionId; text: string };
 export type Word = { w: string; s: number; e: number };
 export type TimedPart = ScriptPart & { start: number; end: number; words: Word[] };

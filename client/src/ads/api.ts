@@ -26,7 +26,7 @@ export const startRender = (p: AdProject) => call<{ job: string }>("/api/ads/ren
 export const renderState = (job: string) => call<{ state: "wait" | "run" | "done" | "error"; pct: number; file?: string; message?: string }>(`/api/ads/render/${job}`);
 
 /** Upload with progress (fetch cannot report it). */
-export function upload<T = Clip>(kind: "video" | "photo" | "audio" | "shot", data: Blob, onPct: (n: number) => void): Promise<T> {
+export function upload<T = Clip>(kind: "video" | "photo" | "audio" | "shot" | "own" | "mine", data: Blob, onPct: (n: number) => void): Promise<T> {
   return new Promise((ok, bad) => {
     const x = new XMLHttpRequest(); x.open("POST", `/api/ads/upload?kind=${kind}`); x.setRequestHeader("content-type", "application/octet-stream");
     x.upload.onprogress = (e) => e.lengthComputable && onPct(Math.round((100 * e.loaded) / e.total));

@@ -4,7 +4,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { drawFrame, END_LOGO, type Media } from "@shared/ads/draw";
-import { buildShots, hasEndCard, videoLength, type Shot } from "@shared/ads/timeline";
+import { buildShots, hasEndCard, plan, videoLength, type Shot } from "@shared/ads/timeline";
 import { mix } from "./sound";
 import { FPS, H, W, type AdProject } from "@shared/ads/types";
 
@@ -36,8 +36,8 @@ function reader(file: string, shot: Shot, n: number) {
   };
 }
 
-export async function renderAd(p: AdProject, dir: string, pub: string, out: string, onPct: (n: number) => void) {
-  const N = await canvas(pub), shots = buildShots(p), total = videoLength(p), frames = Math.round(total * FPS);
+export async function renderAd(raw: AdProject, dir: string, pub: string, out: string, onPct: (n: number) => void) {
+  const p = plan(raw), N = await canvas(pub), shots = buildShots(p), total = videoLength(p), frames = Math.round(total * FPS);
   const li = hasEndCard(p) ? await N.loadImage(path.join(pub, "ads", END_LOGO)) : null, logo: Media = li && { el: li, w: li.width, h: li.height };
   const photos = new Map<string, any>(), sound = await mix(dir, p); // music, effects and voice: the file the preview played
   for (const { clip: c } of shots) if (c.kind === "photo" && !photos.has(c.id)) photos.set(c.id, await N.loadImage(path.join(dir, c.id)));
