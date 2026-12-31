@@ -46,7 +46,7 @@ export function moneyInText(text: string, p: Product): string {
   for (const v of [p.price, p.oldPrice]) {
     const n = amount(v), good = money(v, p); if (n === null || OTHER.test(p.cur === "ETB" ? v.replace(/ብር|birr|etb/gi, "") : v)) continue;
     const plain = String(n).replace(".", "\\."), comma = n.toLocaleString("en-US").replace(".", "\\.");
-    const re = new RegExp(`(^|[^\\d.,$])\\$?\\s?(?:${comma}|${plain})(?:\\.0+)?(?![\\d]|[.,]\\d)(?!${UNIT})(?:\\s?(?:dollars?|usd|ብር|ዶላር))?`, "gi");
+    const re = new RegExp(`(^|[^\\d.,$])(?:\\$\\s?)?(?:${comma}|${plain})(?:\\.0+)?(?![\\d]|[.,]\\d)(?!${UNIT})(?:\\s?(?:dollars?|usd|ብር|ዶላር))?`, "gi");
     out = out.replace(re, (_m, pre) => `${pre === "$" ? "" : pre}${pre && !/\s$/.test(pre) && new RegExp("\\p{L}", "u").test(pre) ? " " : ""}${good}`);
   }
   return out;
