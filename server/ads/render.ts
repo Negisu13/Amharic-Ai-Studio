@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { drawFrame, type Media } from "@shared/ads/draw";
-import { buildShots, videoLength, type Shot } from "@shared/ads/timeline";
+import { drawFrame, END_LOGO, type Media } from "@shared/ads/draw";
+import { buildShots, hasEndCard, videoLength, type Shot } from "@shared/ads/timeline";
 import { FPS, H, W, type AdProject } from "@shared/ads/types";
 
 type NCmod = typeof import("@napi-rs/canvas");
@@ -37,6 +37,7 @@ function reader(file: string, shot: Shot, n: number) {
 
 export async function renderAd(p: AdProject, dir: string, pub: string, out: string, onPct: (n: number) => void) {
   const N = await canvas(pub), shots = buildShots(p), total = videoLength(p), frames = Math.round(total * FPS);
+  const li = hasEndCard(p) ? await N.loadImage(path.join(pub, "ads", END_LOGO)) : null, logo: Media = li && { el: li, w: li.width, h: li.height };
   const photos = new Map<string, any>();
   for (const c of p.clips) if (c.kind === "photo") photos.set(c.id, await N.loadImage(path.join(dir, c.id)));
   const cv = N.createCanvas(W, H), ctx = cv.getContext("2d"), small = N.createCanvas(27, 48), tmp = `${out}.part.mp4`;
@@ -58,7 +59,7 @@ export async function renderAd(p: AdProject, dir: string, pub: string, out: stri
         for (; f < to; f++) {
           if (dead) await done;
           if (rd) { const b = await rd.next(); if (!b) throw new Error("clip could not be read"); mc.getContext("2d").putImageData(new N.ImageData(new Uint8ClampedArray(b), rd.w, rd.h), 0, 0); }
-          drawFrame(ctx, p, s, media, f / FPS, small);
+          drawFrame(ctx, p, s, media, f / FPS, small, logo);
           if (!enc.stdin.write(Buffer.from(cv.data())) && !dead) await Promise.race([once(enc.stdin, "drain"), done]);
           if (f % 15 === 0) { onPct(Math.round((98 * f) / frames)); await new Promise((r) => setImmediate(r)); } // let other pages' requests through
         }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { drawFrame, SAFE, type Media } from "@shared/ads/draw";
+import { drawFrame, END_LOGO, SAFE, type Media } from "@shared/ads/draw";
 import { buildShots, shotAt, videoLength } from "@shared/ads/timeline";
 import { H, W, type AdProject } from "@shared/ads/types";
 import { media } from "./api";
@@ -16,6 +16,7 @@ export default function Player({ project }: { project: AdProject }) {
     // two video players take turns: one is on screen while the other waits at the start of the next shot
     const vids = [0, 1].map(() => { const v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto"; return { v, shot: -1, key: "" }; });
     const photos = new Map<string, HTMLImageElement>(), small = Object.assign(document.createElement("canvas"), { width: 27, height: 48 });
+    const logo = new Image(); logo.src = `/ads/${END_LOGO}`;
     const held = document.createElement("canvas"); let heldFor = "", raf = 0, tick = 0;
     const ready = (i: number, at: number) => {
       const s = now.current.shots[i]; if (!s || s.clip.kind !== "video") return null;
@@ -27,8 +28,8 @@ export default function Player({ project }: { project: AdProject }) {
       raf = requestAnimationFrame(loop);
       const n = now.current, c = cv.current, a = audio.current; if (!c || !a || !n.shots.length) return;
       if (n.play) {
-        if (!a.ended && !a.paused) n.t = a.currentTime;
-        else if (a.ended) n.t += (performance.now() - n.wall) / 1000; // the short ending after the last word
+        if (!a.ended && !a.paused && n.t < n.project.voice.total) n.t = a.currentTime;
+        else if (a.ended || n.t >= n.project.voice.total) n.t += (performance.now() - n.wall) / 1000; // the short ending after the last word
         n.wall = performance.now();
         if (n.t >= videoLength(n.project)) { n.play = false; n.t = 0; a.currentTime = 0; setPlay(false); }
       }
@@ -47,7 +48,7 @@ export default function Player({ project }: { project: AdProject }) {
         if (heldFor) m = { el: held, w: held.width, h: held.height }; // while a clip loads, the last picture stays
       }
       const other = ready(i + 1, now.current.shots[i + 1]?.start ?? 0); if (other && !other.v.paused) other.v.pause();
-      const x = c.getContext("2d")!; x.setTransform(c.width / W, 0, 0, c.height / H, 0, 0); drawFrame(x, n.project, s, m, n.t, small);
+      const x = c.getContext("2d")!; x.setTransform(c.width / W, 0, 0, c.height / H, 0, 0); drawFrame(x, n.project, s, m, n.t, small, logo.naturalWidth ? { el: logo, w: logo.naturalWidth, h: logo.naturalHeight } : null);
       if (++tick % 6 === 0) setT(n.t);
     };
     Promise.all([document.fonts.load("40px GlovasLatin", "A"), document.fonts.load("40px GlovasEth", "ሀ")]).catch(() => {}).finally(() => { raf = requestAnimationFrame(loop); });
@@ -58,7 +59,7 @@ export default function Player({ project }: { project: AdProject }) {
   const toggle = async () => {
     const a = audio.current!, n = now.current; setNote("");
     if (n.play) { n.play = false; a.pause(); setPlay(false); return; }
-    try { a.currentTime = Math.min(n.t, project.voice.total - 0.05); await a.play(); n.wall = performance.now(); n.play = true; setPlay(true); }
+    try { a.currentTime = Math.min(n.t, project.voice.total - 0.05); if (n.t < project.voice.total) await a.play(); n.wall = performance.now(); n.play = true; setPlay(true); }
     catch { setNote("ድምፁን ማጫወት አልተቻለም። ገጹን አድስና ድምፁን እንደገና ፍጠር።"); }
   };
   const seek = (v: number) => { now.current.t = v; if (audio.current) audio.current.currentTime = Math.min(v, project.voice.total - 0.05); setT(v); };

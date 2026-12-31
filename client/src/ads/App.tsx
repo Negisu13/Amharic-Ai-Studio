@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SECTION_IDS, MAX_SEC, MIN_SEC, type AdProject, type Clip, type PostKit, type Product, type ScriptPart, type SectionId, type Style, type Voice } from "@shared/ads/types";
 import { guard, unknownNumbers, type Hit } from "@shared/ads/policy";
-import { videoLength } from "@shared/ads/timeline";
+import { isGlovas, videoLength } from "@shared/ads/timeline";
 import { askScript, askVoice, media, renderState, shrinkPhoto, startRender, upload } from "./api";
 import Player from "./Player";
 
@@ -15,7 +15,7 @@ type Job = { id: string; pct: number; file?: string };
 const START: Saved = {
   step: 0, clips: [], parts: SECTION_IDS.map((id) => ({ id, text: "" })), kit: { caption: "", hashtags: [] }, voice: null, voiceId: "ava", variant: 0, job: null,
   product: { shop: "Glovas Pickup", name: "", price: "", oldPrice: "", discount: "", benefits: "", lang: "en", cta: "shop", contact: "", limited: false, proof: "" },
-  style: { accent: "#FFC533", badgeOffer: true, badgeTrending: false, badgeCta: true, pace: "fast" },
+  style: { accent: "#FFC533", badgeOffer: true, badgeTrending: false, badgeCta: true, endLogo: true, pace: "fast" },
 };
 const KEY = "glovas-draft-1";
 const load = (): Saved => { try { const s = JSON.parse(localStorage.getItem(KEY) || "null"); return s ? { ...START, ...s, product: { ...START.product, ...s.product }, style: { ...START.style, ...s.style } } : START; } catch { return START; } };
@@ -198,6 +198,7 @@ export default function App() {
               <label className="check"><input type="checkbox" checked={style.badgeOffer} disabled={!p.discount.trim()} onChange={(e) => look({ badgeOffer: e.target.checked })} /> የቅናሽ ባጅ</label>
               <label className="check"><input type="checkbox" checked={style.badgeTrending && !!p.proof.trim()} disabled={!p.proof.trim()} onChange={(e) => look({ badgeTrending: e.target.checked })} /> «{p.lang === "am" ? "ተወዳጅ" : "Trending"}» ባጅ{!p.proof.trim() && " (በደረጃ 1 ማስረጃ ይፈልጋል)"}</label>
               <label className="check"><input type="checkbox" checked={style.badgeCta} onChange={(e) => look({ badgeCta: e.target.checked })} /> የግዢ ጥሪ ባጅ</label>
+              <label className="check"><input type="checkbox" checked={style.endLogo && isGlovas(p.shop)} disabled={!isGlovas(p.shop)} onChange={(e) => look({ endLogo: e.target.checked })} /> የGlovas Pickup ሎጎ በመጨረሻ{!isGlovas(p.shop) && " (ለGlovas Pickup ሱቅ ብቻ)"}</label>
             </section>
             <div className="act"><button type="button" className="main" onClick={() => go(3)}>ወደ ማውጫ</button></div>
           </div>

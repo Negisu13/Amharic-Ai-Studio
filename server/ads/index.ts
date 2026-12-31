@@ -126,7 +126,7 @@ export function registerAds(app: Express, MEDIA: string, PUB: string) {
     });
     if (!clips.length) throw new UserError("ቢያንስ አንድ ቪዲዮ ወይም ፎቶ ጫን።");
     const st = b.style || {};
-    const proj: AdProject = { product: p, clips, voice: { audio: have(v.audio, /^voice-[0-9a-f]{16}\.wav$/), total, engine: "", parts }, style: { accent: /^#[0-9a-f]{6}$/i.test(st.accent) ? st.accent : "#FFC533", badgeOffer: st.badgeOffer !== false, badgeTrending: st.badgeTrending === true, badgeCta: st.badgeCta !== false, pace: st.pace === "normal" ? "normal" : "fast" } };
+    const proj: AdProject = { product: p, clips, voice: { audio: have(v.audio, /^voice-[0-9a-f]{16}\.wav$/), total, engine: "", parts }, style: { accent: /^#[0-9a-f]{6}$/i.test(st.accent) ? st.accent : "#FFC533", badgeOffer: st.badgeOffer !== false, badgeTrending: st.badgeTrending === true, badgeCta: st.badgeCta !== false, endLogo: st.endLogo !== false, pace: st.pace === "normal" ? "normal" : "fast" } };
     const jid = id(), job: Job = { state: "wait", pct: 0, at: Date.now() }, file = `ad-${jid}.mp4`; jobs.set(jid, job);
     res.json({ job: jid, seconds: videoLength(proj) });
     oneAtATime(async () => { job.state = "run"; await renderAd(proj, DIR, PUB, path.join(DIR, file), (n) => (job.pct = n)); job.file = file; job.state = "done"; })

@@ -1,7 +1,7 @@
 // The one drawing routine of Glovas Studio: the live preview (browser canvas) and the MP4 (server canvas) both call it,
 // so what is previewed is what is exported. Coordinates are always 1080×1920.
 import { W, H, type AdProject, type TimedPart, type Word } from "./types";
-import type { Shot } from "./timeline";
+import { adLength, hasEndCard, type Shot } from "./timeline";
 
 /** TikTok's own buttons and the shop cart cover the edges: all text and badges stay inside this box. */
 export const SAFE = { top: 210, right: 170, bottom: 500, left: 70 };
@@ -143,6 +143,15 @@ function badges(ctx: Ctx, p: AdProject, t: number) {
   }
 }
 
-export function drawFrame(ctx: Ctx, p: AdProject, shot: Shot, m: Media, t: number, small: any) {
+export const END_LOGO = "glovas-pickup-3d.webp";
+function endCard(ctx: Ctx, logo: Media, t: number) {
+  const bg = ctx.createRadialGradient(CX, 860, 80, CX, 860, 1100); bg.addColorStop(0, "#1D2F3D"); bg.addColorStop(1, "#0C141B");
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  if (!logo || !logo.w) return;
+  const k = 0.86 + 0.14 * back(t / 0.3), w = HALF * 2 * k, h = (w * logo.h) / logo.w;
+  ctx.drawImage(logo.el, CX - w / 2, 860 - h / 2, w, h);
+}
+export function drawFrame(ctx: Ctx, p: AdProject, shot: Shot, m: Media, t: number, small: any, logo: Media = null) {
+  if (hasEndCard(p) && t >= adLength(p)) return endCard(ctx, logo, t - adLength(p));
   drawMedia(ctx, m, shot, t, small); badges(ctx, p, t); caption(ctx, p, t);
 }

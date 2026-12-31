@@ -17,9 +17,9 @@ export type ScriptPart = { id: SectionId; text: string };
 export type Word = { w: string; s: number; e: number };
 export type TimedPart = ScriptPart & { start: number; end: number; words: Word[] };
 export type Voice = { audio: string; total: number; engine: string; parts: TimedPart[] };
-export type Style = { accent: string; badgeOffer: boolean; badgeTrending: boolean; badgeCta: boolean; pace: "fast" | "normal" };
+export type Style = { accent: string; badgeOffer: boolean; badgeTrending: boolean; badgeCta: boolean; endLogo: boolean; pace: "fast" | "normal" };
 export type AdProject = { product: Product; clips: Clip[]; voice: Voice; style: Style };
 export type PostKit = { caption: string; hashtags: string[] };
 
-export const W = 1080, H = 1920, FPS = 30, TAIL = 0.6;
+export const W = 1080, H = 1920, FPS = 30, TAIL = 0.6, END_CARD = 1.5;
 export const MIN_SEC = 25, MAX_SEC = 45;

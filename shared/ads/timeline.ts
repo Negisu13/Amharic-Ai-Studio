@@ -1,5 +1,5 @@
 // Which clip is on screen at every moment. Pure and deterministic: the phone preview and the server MP4 build the same list.
-import { TAIL, type AdProject, type Clip, type SectionId, type TimedPart } from "./types";
+import { END_CARD, TAIL, type AdProject, type Clip, type SectionId, type TimedPart } from "./types";
 
 export type Shot = { start: number; end: number; clip: Clip; offset: number; part: SectionId; n: number };
 
@@ -16,7 +16,7 @@ function cuts(p: TimedPart, end: number, target: number): number[] {
 }
 
 export function buildShots(p: AdProject): Shot[] {
-  const { parts } = p.voice, total = videoLength(p);
+  const { parts } = p.voice, total = adLength(p);
   if (!p.clips.length || !parts.length) return [];
   const shots: Shot[] = [], used = new Map<string, number>(), at = new Map<string, number>();
   let last = "";
@@ -42,5 +42,10 @@ export function buildShots(p: AdProject): Shot[] {
   });
   return shots;
 }
-export const videoLength = (p: AdProject) => p.voice.total + TAIL;
+/** The Glovas Pickup logo closes the shop's own ads only: another seller's video never carries it. */
+export const isGlovas = (shop: string) => shop.replace(/\s+/g, "").toLowerCase() === "glovaspickup";
+export const hasEndCard = (p: AdProject) => p.style.endLogo && isGlovas(p.product.shop);
+/** the ad itself, then the logo card */
+export const adLength = (p: AdProject) => p.voice.total + TAIL;
+export const videoLength = (p: AdProject) => adLength(p) + (hasEndCard(p) ? END_CARD : 0);
 export const shotAt = (shots: Shot[], t: number) => { let r = shots[0]; for (const s of shots) if (s.start <= t + 1e-6) r = s; return r; };
