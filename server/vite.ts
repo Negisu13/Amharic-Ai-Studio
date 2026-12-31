@@ -39,7 +39,7 @@ export async function setupVite(server: Server, app: Express) {
         import.meta.dirname,
         "..",
         "client",
-        "index.html",
+        url.split("?")[0] === "/ads" ? "ads.html" : "index.html",
       );
 
       // always reload the index.html file from disk incase it changes

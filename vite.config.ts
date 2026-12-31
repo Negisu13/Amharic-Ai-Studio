@@ -16,6 +16,8 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
+    // two separate pages: the studios (index.html) and Glovas Studio (ads.html, served at /ads)
+    rollupOptions: { input: [path.resolve(import.meta.dirname, "client/index.html"), path.resolve(import.meta.dirname, "client/ads.html")] },
   },
   server: {
     fs: {

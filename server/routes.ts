@@ -14,6 +14,7 @@ import { registerGlobal } from "./global";
 import { registerDesk } from "./desk";
 import { addBumpers } from "./bumpers";
 import { registerReward } from "./reward";
+import { registerAds } from "./ads";
 import { registerNotary } from "./notary";
 import { registerNetworkFeed } from "./networkFeed";
 import { registerNetworkVideo } from "./networkVideo";
@@ -208,6 +209,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerAmServerRender(app, MEDIA, PUB, requireCompliance("amharic_page")); // Amharic page server render: JSON in, finished MP4 out
   registerAmVoice(app, MEDIA, audioDuration); // Amharic page voice: whole parts at -8 %, sample-exact caption timing (separate module)
   registerNetworkFeed(app); // "ሚዛን ኔትወርክ" tab: published stories from network.mmizanmedia.com (separate module, read-only)
+  registerAds(app, MEDIA, PUB); // "Glovas Studio" product-ad videos: /ads (separate page, routes and media/ads folder)
   registerReward(app, { fail }); // "Mizan Reward / ሚዛን ሪዋርድ" giveaway: /reward + hidden admin (separate routes + reward.db)
 
   app.get("/api/trends", async (_req, res) => {

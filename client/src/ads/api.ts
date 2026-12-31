@@ -1,0 +1,35 @@
+import type { AdProject, Clip, PostKit, Product, ScriptPart, Voice } from "@shared/ads/types";
+import type { Hit } from "@shared/ads/policy";
+
+const NET = "ከሰርቨሩ ጋር መገናኘት አልተቻለም። ኢንተርኔትህን አረጋግጠህ እንደገና ሞክር።";
+async function call<T>(url: string, body?: unknown): Promise<T> {
+  let r: Response;
+  try { r = await fetch(url, body === undefined ? undefined : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); } catch { throw new Error(NET); }
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j) throw new Error(j?.message || `ሰርቨሩ አልመለሰም (${r.status})። እንደገና ሞክር።`);
+  return j as T;
+}
+export const media = (n: string) => `/api/ads/media/${n}`;
+export const askScript = (product: Product, variant: number) => call<{ parts: ScriptPart[]; kit: PostKit; hits: Hit[]; unknown: string[] }>("/api/ads/script", { product, variant });
+export const askVoice = (product: Product, parts: ScriptPart[], voice: string, fast: boolean, take?: string) => call<{ voice: Voice; hits: Hit[] }>("/api/ads/voice", { product, parts, voice, fast, take });
+export const startRender = (p: AdProject) => call<{ job: string }>("/api/ads/render", p);
+export const renderState = (job: string) => call<{ state: "wait" | "run" | "done" | "error"; pct: number; file?: string; message?: string }>(`/api/ads/render/${job}`);
+
+/** Upload with progress (fetch cannot report it). */
+export function upload<T = Clip>(kind: "video" | "photo" | "audio", data: Blob, onPct: (n: number) => void): Promise<T> {
+  return new Promise((ok, bad) => {
+    const x = new XMLHttpRequest(); x.open("POST", `/api/ads/upload?kind=${kind}`); x.setRequestHeader("content-type", "application/octet-stream");
+    x.upload.onprogress = (e) => e.lengthComputable && onPct(Math.round((100 * e.loaded) / e.total));
+    x.onload = () => { let j: any = null; try { j = JSON.parse(x.responseText); } catch { /* not JSON */ } x.status < 300 && j ? ok(j) : bad(new Error(j?.message || `ፋይሉ አልተጫነም (${x.status})።`)); };
+    x.onerror = () => bad(new Error(NET)); x.send(data);
+  });
+}
+/** Photos are turned upright and made smaller on the phone (also opens formats only the phone can read). */
+export async function shrinkPhoto(f: File): Promise<Blob> {
+  try {
+    const b = await createImageBitmap(f, { imageOrientation: "from-image" }), k = Math.min(1, 2000 / Math.max(b.width, b.height));
+    const c = document.createElement("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k);
+    const x = c.getContext("2d")!; x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0, c.width, c.height); b.close();
+    return await new Promise((ok) => c.toBlob((o) => ok(o || f), "image/jpeg", 0.92));
+  } catch { return f; }
+}
