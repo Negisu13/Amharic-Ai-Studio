@@ -2,13 +2,17 @@ import type { AdProject, Clip, PostKit, Product, ScriptPart, Voice } from "@shar
 import type { Hit } from "@shared/ads/policy";
 
 const NET = "ከሰርቨሩ ጋር መገናኘት አልተቻለም። ኢንተርኔትህን አረጋግጠህ እንደገና ሞክር።";
+const locked = () => window.dispatchEvent(new Event("glovas-locked"));
 async function call<T>(url: string, body?: unknown): Promise<T> {
   let r: Response;
   try { r = await fetch(url, body === undefined ? undefined : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); } catch { throw new Error(NET); }
   const j = await r.json().catch(() => null);
+  if (r.status === 401 && j?.locked) locked();
   if (!r.ok || !j) throw new Error(j?.message || `ሰርቨሩ አልመለሰም (${r.status})። እንደገና ሞክር።`);
   return j as T;
 }
+export const session = () => call<{ open: boolean; ready: boolean }>("/api/ads/session");
+export const enter = (pin: string) => call<{ open: boolean }>("/api/ads/session", { pin });
 export const media = (n: string) => `/api/ads/media/${n}`;
 export const askScript = (product: Product, variant: number) => call<{ parts: ScriptPart[]; kit: PostKit; hits: Hit[]; unknown: string[] }>("/api/ads/script", { product, variant });
 export const askVoice = (product: Product, parts: ScriptPart[], voice: string, fast: boolean, take?: string) => call<{ voice: Voice; hits: Hit[] }>("/api/ads/voice", { product, parts, voice, fast, take });
@@ -20,7 +24,7 @@ export function upload<T = Clip>(kind: "video" | "photo" | "audio", data: Blob, 
   return new Promise((ok, bad) => {
     const x = new XMLHttpRequest(); x.open("POST", `/api/ads/upload?kind=${kind}`); x.setRequestHeader("content-type", "application/octet-stream");
     x.upload.onprogress = (e) => e.lengthComputable && onPct(Math.round((100 * e.loaded) / e.total));
-    x.onload = () => { let j: any = null; try { j = JSON.parse(x.responseText); } catch { /* not JSON */ } x.status < 300 && j ? ok(j) : bad(new Error(j?.message || `ፋይሉ አልተጫነም (${x.status})።`)); };
+    x.onload = () => { let j: any = null; try { j = JSON.parse(x.responseText); } catch { /* not JSON */ } if (x.status === 401 && j?.locked) locked(); x.status < 300 && j ? ok(j) : bad(new Error(j?.message || `ፋይሉ አልተጫነም (${x.status})።`)); };
     x.onerror = () => bad(new Error(NET)); x.send(data);
   });
 }

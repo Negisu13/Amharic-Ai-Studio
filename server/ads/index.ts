@@ -9,6 +9,7 @@ import { Transform } from "node:stream";
 import { guard, type Hit } from "@shared/ads/policy";
 import { SECTION_IDS, type AdProject, type Clip, type Product, type ScriptPart } from "@shared/ads/types";
 import { videoLength } from "@shared/ads/timeline";
+import { registerAdsPin } from "./pin";
 import { writeScript } from "./script";
 import { makeVoice, ownVoice, VOICES } from "./voice";
 import { renderAd } from "./render";
@@ -65,6 +66,7 @@ export function registerAds(app: Express, MEDIA: string, PUB: string) {
     res.setHeader("Cache-Control", "no-cache"); res.sendFile(f);
   });
 
+  registerAdsPin(app); // everything below needs the PIN
   app.post("/api/ads/upload", wrap(async (req, res) => {
     const kind = String(req.query.kind) as keyof typeof LIMIT, max = LIMIT[kind];
     if (!max) throw new UserError("ያልታወቀ የፋይል ዓይነት።");
