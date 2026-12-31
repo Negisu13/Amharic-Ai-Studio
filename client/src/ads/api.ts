@@ -8,7 +8,7 @@ async function call<T>(url: string, body?: unknown): Promise<T> {
   try { r = await fetch(url, body === undefined ? undefined : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); } catch { throw new Error(NET); }
   const j = await r.json().catch(() => null);
   if (r.status === 401 && j?.locked) locked();
-  if (!r.ok || !j) throw new Error(j?.message || `ሰርቨሩ አልመለሰም (${r.status})። እንደገና ሞክር።`);
+  if (!r.ok || !j) throw Object.assign(new Error(j?.message || `ሰርቨሩ አልመለሰም (${r.status})። እንደገና ሞክር።`), { status: r.status });
   return j as T;
 }
 export const session = () => call<{ open: boolean; ready: boolean }>("/api/ads/session");
@@ -17,8 +17,8 @@ export const media = (n: string) => `/api/ads/media/${n}`;
 export const askScript = (product: Product, variant: number, style: StoryStyle) => call<{ parts: ScriptPart[]; kit: PostKit; hits: Hit[]; scenes: Scene[]; cast: string; name: string }>("/api/ads/script", { product, variant, style });
 export const readShots = (shots: string[]) => call<Pick<Product, "name" | "price" | "oldPrice" | "discount" | "benefits" | "proof">>("/api/ads/read", { shots });
 export const aiInfo = () => call<{ paidKey: boolean; daily: number; spent: number; stockVideo: boolean }>("/api/ads/ai");
-export type SceneState = { job: string; done: boolean; items: { id: string; state: "wait" | "run" | "done" | "error"; clip: Clip | null; message: string }[] };
-export const startScenes = (engine: Engine, cast: string, ref: string, scenes: Scene[]) => call<SceneState>("/api/ads/scenes", { engine, cast, ref, scenes: scenes.map(({ id, prompt, search }) => ({ id, prompt, search })) });
+export type SceneState = { job: string; done: boolean; items: { id: string; state: "wait" | "run" | "done" | "error"; clip: Clip | null; message: string; op: string }[] };
+export const startScenes = (engine: Engine, cast: string, ref: string, scenes: Scene[], ops: Record<string, string> = {}) => call<SceneState>("/api/ads/scenes", { engine, cast, ref, scenes: scenes.map(({ id, prompt, search }) => ({ id, prompt, search, op: ops[id] })) });
 export const sceneState = (job: string) => call<SceneState>(`/api/ads/scenes/${job}`);
 export const askMix = (p: AdProject) => call<{ audio: string }>("/api/ads/mix", p);
 export const askVoice = (product: Product, parts: ScriptPart[], voice: string, fast: boolean, take?: string) => call<{ voice: Voice; hits: Hit[] }>("/api/ads/voice", { product, parts, voice, fast, take });

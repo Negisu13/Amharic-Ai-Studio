@@ -5,6 +5,7 @@ import { amount, discountNote, money, tidy } from "@shared/ads/money";
 import { isGlovas, videoLength } from "@shared/ads/timeline";
 import { aiInfo, askMix, askScript, askVoice, media, readShots, renderState, sceneState, shrinkPhoto, startRender, startScenes, upload } from "./api";
 import Player from "./Player";
+import { keep, prune, restore } from "./vault";
 
 const PART: Record<SectionId, [string, string]> = { hook: ["መክፈቻ", "Hook"], problem: ["ችግሩ", "Problem"], demo: ["ምርቱ ሲሠራ", "Demo"], offer: ["ዋጋና ቅናሽ", "Offer"], cta: ["የግዢ ጥሪ", "CTA"] };
 const VOICES = { en: [["ava", "Ava · ሴት"], ["emma", "Emma · ሴት"], ["andrew", "Andrew · ወንድ"], ["brian", "Brian · ወንድ"]], am: [["mekdes", "መቅደስ · ሴት"], ["ameha", "አምሃ · ወንድ"]] } as const;
@@ -14,11 +15,11 @@ const COST: Record<Engine, number> = { video: SCENE_SEC * USD_PER_SEC, image: US
 const usd = (n: number) => `$${n.toFixed(2)}`;
 const ACCENTS = [["#FFC533", "ቢጫ"], ["#5CE1A5", "አረንጓዴ"], ["#6FD3FF", "ሰማያዊ"], ["#FF9FC4", "ሮዝ"]];
 const STEPS = ["ምርት", "ስክሪፕት", "ቅድመ-እይታ", "ማውጫ"];
-type Saved = { step: number; product: Product; clips: Clip[]; parts: ScriptPart[]; kit: PostKit; voice: Voice | null; voiceId: string; style: Style; variant: number; job: Job | null; scenes: Scene[]; cast: string; engine: Engine; filming: string; sceneErr: Record<string, string> };
+type Saved = { step: number; product: Product; clips: Clip[]; parts: ScriptPart[]; kit: PostKit; voice: Voice | null; voiceId: string; style: Style; variant: number; job: Job | null; scenes: Scene[]; cast: string; engine: Engine; filming: string; sceneErr: Record<string, string>; ops: Record<string, string> };
 /** The export runs on the server: it is remembered, so leaving the page or opening TikTok does not lose the video. */
 type Job = { id: string; pct: number; file?: string };
 const START: Saved = {
-  step: 0, clips: [], parts: SECTION_IDS.map((id) => ({ id, text: "" })), kit: { caption: "", hashtags: [] }, voice: null, voiceId: "ava", variant: 0, job: null, scenes: [], cast: "", engine: "stock", filming: "", sceneErr: {},
+  step: 0, clips: [], parts: SECTION_IDS.map((id) => ({ id, text: "" })), kit: { caption: "", hashtags: [] }, voice: null, voiceId: "ava", variant: 0, job: null, scenes: [], cast: "", engine: "stock", filming: "", sceneErr: {}, ops: {},
   product: { shop: "Glovas Pickup", name: "", price: "", oldPrice: "", discount: "", benefits: "", lang: "en", cur: "USD", cta: "shop", contact: "", limited: false, proof: "" },
   style: { accent: "#FFC533", badgeOffer: true, badgeTrending: false, badgeCta: true, endLogo: true, pace: "fast", story: "cinematic", music: "cinematic", sfx: true, aiLabel: true },
 };
@@ -46,14 +47,21 @@ export default function App() {
   const prod = (x: Partial<Product>) => { setJob(null); setS((o) => ({ ...o, product: { ...o.product, ...x } })); };
   const look = (x: Partial<Style>) => { setJob(null); setS((o) => ({ ...o, style: { ...o.style, ...x } })); };
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode: the draft is just not kept */ } }, [s]);
-  useEffect(() => { // clips and voices live 24 h on the server: a returning visitor is told, not shown a black video
-    const gone = async (n: string) => { try { return (await fetch(media(n), { method: "HEAD" })).status === 410; } catch { return false; } };
-    (async () => {
-      const lost = (await Promise.all(s.clips.map(async (c) => ((await gone(c.id)) ? c.id : "")))).filter(Boolean), lostScenes = (await Promise.all(s.scenes.map(async (c) => (c.clip && (await gone(c.clip.id)) ? c.id : "")))).filter(Boolean), noVoice = !!s.voice && (await gone(s.voice.audio)); if (s.job?.file && (await gone(s.job.file))) setJob(null);
-      if (lostScenes.length) setS((o) => ({ ...o, scenes: o.scenes.map((c) => (lostScenes.includes(c.id) ? { ...c, clip: null } : c)) }));
-      if (lost.length || noVoice) { setS((o) => ({ ...o, step: lost.length ? 0 : Math.min(o.step, 1), clips: o.clips.filter((c) => !lost.includes(c.id)), voice: noVoice ? null : o.voice })); setErr("የቀድሞ ፋይሎችህ ጊዜያቸው አልፎ ጠፍተዋል (24 ሰዓት)። ክሊፖቹን ወይም ድምፁን እንደገና አስገባ።"); }
-    })();
-  }, []);
+  const ops = useRef(s.ops), latest = useRef(s); ops.current = s.ops; latest.current = s;
+  const files = (o: Saved) => [...o.clips.map((c) => c.id), ...o.scenes.flatMap((c) => (c.clip ? [c.clip.id] : [])), ...(o.voice ? [o.voice.audio] : []), ...(o.job?.file ? [o.job.file] : [])];
+  const names = files(s).join(" ");
+  useEffect(() => { if (names) keep(names.split(" ")); }, [names]);
+  /** Puts missing files back from the phone; true when the ad is whole again. What is gone for good is taken out and said plainly. */
+  const mend = async (o: Saved): Promise<boolean> => {
+    const lost = await restore(files(o)); if (!lost.length) return true;
+    const clip = o.clips.some((c) => lost.includes(c.id)), voice = !!o.voice && lost.includes(o.voice.audio);
+    setS((x) => ({ ...x, clips: x.clips.filter((c) => !lost.includes(c.id)), scenes: x.scenes.map((c) => (c.clip && lost.includes(c.clip.id) ? { ...c, clip: null } : c)), voice: voice ? null : x.voice, job: x.job?.file && lost.includes(x.job.file) ? null : x.job, step: clip ? 0 : voice ? Math.min(x.step, 1) : x.step }));
+    if (clip || voice) setErr(clip ? "ሰርቨሩ ስለታደሰ አንዳንድ ክሊፖች ጠፍተዋል። ስክሪፕትህ አለ፤ ቪዲዮና ፎቶዎቹን ብቻ እንደገና ጫን።" : "ሰርቨሩ ስለታደሰ ድምፁ ጠፍቷል። «ድምፁን ፍጠርና አሳየኝ» ንካ።");
+    return !(clip || voice);
+  };
+  /** Runs a call; if the server lost its files, mends them and tries once more. */
+  const sure = async <T,>(fn: () => Promise<T>): Promise<T | null> => { try { return await fn(); } catch (e) { if ((e as { status?: number }).status !== 410) throw e; return (await mend(latest.current)) ? fn() : null; } };
+  useEffect(() => { prune(files(s)).then(() => mend(s)); }, []);
   const go = (n: number) => { setErr(""); patch({ step: n }); requestAnimationFrame(() => { window.scrollTo(0, 0); top.current?.focus({ preventScroll: true }); }); };
   const task = async (name: string, fn: () => Promise<void>) => { setBusy(name); setErr(""); try { await fn(); } catch (e) { setErr(msg(e)); } finally { setBusy(""); } };
 
@@ -88,8 +96,8 @@ export default function App() {
     if (price && !confirm(`${list.length} ትዕይንት · ወደ ${usd(price)} ከGoogle አካውንትህ ይከፈላል። ልጀምር?`)) return;
     task("film", async () => {
       const first = s.scenes.find((x) => x.kind === "story" && x.clip?.ai && !list.some((y) => y.id === x.id)); // keeps the same person when one scene is remade
-      const r = await startScenes(s.engine, s.cast, s.engine === "stock" ? "" : first?.clip?.id || "", list);
-      setJob(null); setS((o) => ({ ...o, filming: r.job, sceneErr: {}, scenes: o.scenes.map((x) => (list.some((y) => y.id === x.id) ? { ...x, clip: null } : x)) }));
+      const r = await sure(() => startScenes(s.engine, s.cast, s.engine === "stock" ? "" : first?.clip?.id || "", list)); if (!r) return;
+      setJob(null); setS((o) => ({ ...o, filming: r.job, sceneErr: {}, ops: {}, scenes: o.scenes.map((x) => (list.some((y) => y.id === x.id) ? { ...x, clip: null } : x)) }));
     });
   };
   useEffect(() => {
@@ -98,9 +106,15 @@ export default function App() {
       while (!off) {
         try {
           const r = await sceneState(id); miss = 0; if (off) return;
-          setS((o) => (o.filming !== id ? o : { ...o, filming: r.done ? "" : id, sceneErr: Object.fromEntries(r.items.filter((x) => x.message).map((x) => [x.id, x.message])), scenes: o.scenes.map((x) => { const y = r.items.find((z) => z.id === x.id); return y?.clip && x.clip?.id !== y.clip.id ? { ...x, clip: { ...y.clip, label: x.shot.slice(0, 40) } } : x; }) }));
+          setS((o) => (o.filming !== id ? o : { ...o, filming: r.done ? "" : id, ops: Object.fromEntries(r.items.filter((x) => x.op && x.state === "run").map((x) => [x.id, x.op])), sceneErr: Object.fromEntries(r.items.filter((x) => x.message).map((x) => [x.id, x.message])), scenes: o.scenes.map((x) => { const y = r.items.find((z) => z.id === x.id); return y?.clip && x.clip?.id !== y.clip.id ? { ...x, clip: { ...y.clip, label: x.shot.slice(0, 40) } } : x; }) }));
           if (r.done) return;
-        } catch (e) { if (++miss > 5) { setS((o) => (o.filming === id ? { ...o, filming: "" } : o)); setErr(msg(e)); return; } }
+        } catch (e) {
+          if ((e as { status?: number }).status === 410) { // the server lost the job; clips Google is already making are picked up by their number, not bought again
+            const left = s.scenes.filter((x) => x.id in ops.current); // only those with a number: anything else might already have been started
+            const r = left.length ? await sure(() => startScenes(s.engine, s.cast, s.engine === "stock" ? "" : latest.current.scenes.find((x) => x.clip?.ai)?.clip?.id || "", left, ops.current)).catch(() => null) : null;
+            setS((o) => (o.filming === id ? { ...o, filming: r?.job || "" } : o)); if (!r) setErr("ሰርቨሩ ስለታደሰ የትዕይንት ሥራው ተቋርጧል። የቀሩትን ትዕይንቶች እንደገና ጀምር።"); return;
+          }
+          if (++miss > 5) { setS((o) => (o.filming === id ? { ...o, filming: "" } : o)); setErr(msg(e)); return; } }
         await new Promise((r) => setTimeout(r, 4000));
       }
     })();
@@ -131,11 +145,11 @@ export default function App() {
   // the sound follows the picture: a new mix whenever the cuts, the music or the voice change
   useEffect(() => {
     if (s.step !== 2 || !project) return; let off = false;
-    const t = setTimeout(() => askMix(project).then((r) => !off && setSound(r.audio)).catch((e) => { if (!off) { setSound(""); setErr(msg(e)); } }), 500);
+    const t = setTimeout(() => sure(() => askMix(project)).then((r) => !off && setSound(r?.audio || "")).catch((e) => { if (!off) { setSound(""); setErr(msg(e)); } }), 500);
     return () => { off = true; clearTimeout(t); };
   }, [project, s.step]);
   const make = () => task("render", async () => {
-    if (project) setJob({ id: (await startRender(project)).job, pct: 0 });
+    if (!project) return; const r = await sure(() => startRender(project)); if (r) setJob({ id: r.job, pct: 0 });
   });
   const running = !!job && !job.file;
   useEffect(() => {
@@ -148,7 +162,7 @@ export default function App() {
           const j = await renderState(id); miss = 0;
           if (j.state === "error") throw Object.assign(new Error(j.message), { final: true });
           put({ id, pct: j.pct, file: j.file }); if (j.state === "done") return;
-        } catch (e) { if ((e as { final?: boolean }).final || ++miss > 4) { put(null); setErr(msg(e)); return; } }
+        } catch (e) { if ((e as { final?: boolean }).final || (e as { status?: number }).status === 410 || ++miss > 4) { put(null); setErr(msg(e)); return; } }
       }
     })();
     return () => { off = true; };

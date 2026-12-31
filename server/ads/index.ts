@@ -12,7 +12,7 @@ import { MAX_STORY, SECTION_IDS, type AdProject, type Clip, type Product, type S
 import { videoLength } from "@shared/ads/timeline";
 import { registerAdsPin } from "./pin";
 import { readProduct, writeScript } from "./script";
-import { DAILY, sceneJob, spent, startScenes, type SceneJob } from "./scenes";
+import { DAILY, sceneJob, spendReady, spent, startScenes, type SceneJob } from "./scenes";
 import { paidKeySet } from "./google";
 import { mix } from "./sound";
 import { makeVoice, ownVoice, VOICES } from "./voice";
@@ -100,6 +100,20 @@ export function registerAds(app: Express, MEDIA: string, PUB: string) {
     } finally { if (kind !== "audio" || !res.headersSent) fs.rmSync(rf, { force: true }); }
   }));
 
+  // the phone sends back a file it kept, under its own name (after a redeploy emptied this folder)
+  app.post("/api/ads/restore/:name", wrap(async (req, res) => {
+    const n = String(req.params.name), f = path.join(DIR, n), part = `${f}.${id()}.part`;
+    if (!/^(?:clip|photo|voice|ad)-[0-9a-f]{16}\.(?:mp4|jpg|wav)$/.test(n)) throw new UserError("ያልታወቀ ፋይል።");
+    if (fs.existsSync(f)) return res.json({ ok: true });
+    let size = 0;
+    try {
+      await pipeline(req, new Transform({ transform(c, _e, cb) { size += c.length; size > LIMIT.video ? cb(new UserError("ፋይሉ በጣም ትልቅ ነው።", 413)) : cb(null, c); } }), fs.createWriteStream(part));
+      const type = String(await run("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", part]).catch(() => ""));
+      if (!type.includes(n.endsWith(".wav") ? "audio" : "video")) throw new UserError("ፋይሉ ተበላሽቷል።", 415);
+      fs.renameSync(part, f); res.json({ ok: true });
+    } finally { fs.rmSync(part, { force: true }); }
+  }));
+
   app.get("/api/ads/media/:name", wrap(async (req, res) => {
     const n = have(req.params.name), dl = req.query.dl === "1";
     res.setHeader("Cache-Control", "private, max-age=86400"); res.setHeader("X-Content-Type-Options", "nosniff");
@@ -116,16 +130,16 @@ export function registerAds(app: Express, MEDIA: string, PUB: string) {
   }));
 
   // storyboard scenes: start answers at once, the page asks for progress
-  const view = (j: SceneJob) => ({ job: j.id, done: j.items.every((x) => x.state === "done" || x.state === "error"), items: j.items.map((x) => ({ id: x.id, state: x.state, clip: x.clip || null, message: x.message || "" })) });
-  app.get("/api/ads/ai", (_req, res) => res.json({ paidKey: paidKeySet(), daily: DAILY, spent: spent(DIR), stockVideo: !!(process.env.PEXELS_API_KEY || process.env.PIXABAY_API_KEY) }));
+  const view = (j: SceneJob) => ({ job: j.id, done: j.items.every((x) => x.state === "done" || x.state === "error"), items: j.items.map((x) => ({ id: x.id, state: x.state, clip: x.clip || null, message: x.message || "", op: x.op || "" })) });
+  app.get("/api/ads/ai", wrap(async (_req, res) => { await spendReady(DIR); res.json({ paidKey: paidKeySet(), daily: DAILY, spent: spent(DIR), stockVideo: !!(process.env.PEXELS_API_KEY || process.env.PIXABAY_API_KEY) }); }));
   app.post("/api/ads/scenes", wrap(async (req, res) => {
     const engine = ["video", "image", "stock"].includes(req.body?.engine) ? req.body.engine : "stock", hex = /^[0-9a-f]{8}$/;
-    const list = (Array.isArray(req.body?.scenes) ? req.body.scenes : []).slice(0, MAX_STORY).map((s: any) => ({ id: String(s?.id || ""), prompt: str(s?.prompt, 900), search: str(s?.search, 60) })).filter((s: any) => hex.test(s.id) && s.prompt);
+    const list = (Array.isArray(req.body?.scenes) ? req.body.scenes : []).slice(0, MAX_STORY).map((s: any) => ({ id: String(s?.id || ""), prompt: str(s?.prompt, 900), search: str(s?.search, 60), ...(engine === "video" && s?.op ? { op: str(s.op, 300) } : {}) })).filter((s: any) => hex.test(s.id) && s.prompt);
     if (!list.length) throw new UserError("የሚሠራ ትዕይንት የለም።");
     const ref = req.body?.ref ? have(req.body.ref, /^(?:clip|photo)-[0-9a-f]{16}\.(?:mp4|jpg)$/) : "";
-    res.json(view(startScenes(DIR, engine, str(req.body?.cast, 300), ref, list)));
+    await spendReady(DIR); res.json(view(startScenes(DIR, engine, str(req.body?.cast, 300), ref, list)));
   }));
-  app.get("/api/ads/scenes/:id", wrap(async (req, res) => { const j = sceneJob(DIR, String(req.params.id)); if (!j) throw new UserError("የትዕይንት ሥራው አልተገኘም። እንደገና ጀምር።", 410); res.json(view(j)); }));
+  app.get("/api/ads/scenes/:id", wrap(async (req, res) => { const j = await sceneJob(DIR, String(req.params.id)); if (!j) throw new UserError("የትዕይንት ሥራው አልተገኘም። እንደገና ጀምር።", 410); res.json(view(j)); }));
 
   app.post("/api/ads/voice", wrap(async (req, res) => {
     const p = product(req.body?.product), s = script(req.body?.parts, p);
